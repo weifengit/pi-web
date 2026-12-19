@@ -306,7 +306,12 @@ export interface SessionInfo {
   /** True while the runtime session exists only in memory and its JSONL file
    *  has not been created yet. Disk-backed actions must wait until this clears. */
   transient?: boolean;
+  /** How the session's last agent run ended, from its transcript's last message (absent while running or for an empty session). */
+  lastRunState?: SessionRunState;
 }
+
+/** How a session's last run ended, read from its transcript tail: finished, stopped (aborted), errored, or cut off. */
+export type SessionRunState = "completed" | "aborted" | "failed" | "interrupted";
 
 export interface SessionContext {
   messages: AgentMessage[];

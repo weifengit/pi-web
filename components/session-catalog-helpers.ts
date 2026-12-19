@@ -18,6 +18,7 @@ export function mergeCatalogRow(current: SessionInfo, refreshed: SessionInfo): S
     relation: refreshed.relation,
     branch: refreshed.branch,
     isWorktree: refreshed.isWorktree,
+    lastRunState: refreshed.lastRunState,
   };
 }
 

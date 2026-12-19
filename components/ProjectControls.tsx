@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import type { ProjectListItem } from "@/lib/project-controls";
+import { sessionRunState, sessionRunStateColor, sessionRunStateLabelKey } from "@/lib/session-run-state";
 import type { SessionInfo } from "@/lib/types";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { sessionRowTitle } from "./SessionTree";
@@ -268,70 +269,112 @@ export function ProjectControls({
         </span>
       </div>
       <div style={panelListStyle}>
-        {projects.map((project) => {
+        {projects.map((project, index) => {
           const current = project.key === activeProjectKey;
           const missing = project.missing === true;
-          const latest = project.sessions[0];
-          const latestTitle = latest ? sessionRowTitle(latest) : "";
           return (
-            <div key={project.key} style={{ display: "flex", alignItems: "stretch" }}>
-              <button
-                type="button"
-                role="option"
-                aria-selected={current}
-                disabled={missing}
-                onClick={() => {
-                  setOpen(null);
-                  onSwitchProject(project);
-                }}
-                title={`${project.name}\n${project.root}`}
-                style={{ ...rowStyle(current), flex: 1, minWidth: 0, ...(missing ? { opacity: 0.55, cursor: "default" } : {}) }}
-                onMouseEnter={(event) => { if (!current && !missing) event.currentTarget.style.background = "var(--bg-hover)"; }}
-                onMouseLeave={(event) => { event.currentTarget.style.background = current ? "var(--bg-selected)" : "transparent"; }}
-              >
-                <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
-                    {project.name}
-                  </span>
-                  {current && (
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                </span>
-                <span style={{ color: "var(--text-dim)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {project.root}
-                </span>
-                <span style={{ display: "flex", alignItems: "center", gap: 5, color: "var(--text-muted)", fontSize: 11, minWidth: 0 }}>
-                  <span style={{ flexShrink: 0 }}>
-                    {missing ? t("projectBar.projectMissing") : t("projectBar.sessionsCount", { count: project.sessions.length })}
-                  </span>
-                  {!missing && project.running > 0 ? <span style={{ flexShrink: 0 }}>· {t("projectBar.running", { count: project.running })}</span> : null}
-                  {!missing && latest ? (
-                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)" }} title={latestTitle}>
-                      · {t("projectBar.latest", { title: latestTitle })}
-                    </span>
-                  ) : null}
-                </span>
-              </button>
-              {project.added ? (
+            <div
+              key={project.key}
+              style={{ borderBottom: index < projects.length - 1 ? "1px solid var(--border)" : undefined }}
+            >
+              <div style={{ display: "flex", alignItems: "stretch" }}>
                 <button
                   type="button"
-                  onClick={() => onRemoveProject(project.key)}
-                  title={t("projectBar.removeProject", { name: project.name })}
-                  aria-label={t("projectBar.removeProject", { name: project.name })}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
-                    cursor: "pointer", flexShrink: 0,
+                  role="option"
+                  aria-selected={current}
+                  disabled={missing}
+                  onClick={() => {
+                    setOpen(null);
+                    onSwitchProject(project);
                   }}
-                  onMouseEnter={(event) => { event.currentTarget.style.color = "var(--danger)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
-                  onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                  title={project.root}
+                  style={{ ...rowStyle(current), flex: 1, minWidth: 0, ...(missing ? { opacity: 0.55, cursor: "default" } : {}) }}
+                  onMouseEnter={(event) => { if (!current && !missing) event.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(event) => { event.currentTarget.style.background = current ? "var(--bg-selected)" : "transparent"; }}
                 >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                    <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
-                  </svg>
+                  <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
+                      {project.name}
+                    </span>
+                    {current && (
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="20 6 9 17 4 12" />
+                      </svg>
+                    )}
+                  </span>
+                  <span style={{ display: "flex", alignItems: "center", gap: 5, color: "var(--text-muted)", fontSize: 11, minWidth: 0 }}>
+                    <span style={{ flexShrink: 0 }}>
+                      {missing ? t("projectBar.projectMissing") : t("projectBar.sessionsCount", { count: project.sessions.length })}
+                    </span>
+                    {!missing && project.running > 0 ? <span style={{ flexShrink: 0 }}>· {t("projectBar.running", { count: project.running })}</span> : null}
+                  </span>
                 </button>
+                {project.added ? (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveProject(project.key)}
+                    title={t("projectBar.removeProject", { name: project.name })}
+                    aria-label={t("projectBar.removeProject", { name: project.name })}
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
+                      cursor: "pointer", flexShrink: 0,
+                    }}
+                    onMouseEnter={(event) => { event.currentTarget.style.color = "var(--danger)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                    onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+                    </svg>
+                  </button>
+                ) : null}
+              </div>
+              {!missing && project.sessions.length > 0 ? (
+                <div style={{ paddingBottom: 4 }}>
+                  {project.sessions.map((session) => {
+                    const sessionTitle = sessionRowTitle(session);
+                    const active = session.id === currentSessionId;
+                    const state = sessionRunState(session, runningSessionIds);
+                    return (
+                      <button
+                        key={session.id}
+                        type="button"
+                        onClick={() => {
+                          setOpen(null);
+                          onOpenSession(session.id);
+                        }}
+                        title={sessionTitle}
+                        style={{
+                          display: "flex",
+                          alignItems: "center",
+                          gap: 8,
+                          width: "100%",
+                          padding: "4px 10px 4px 22px",
+                          background: active ? "var(--bg-selected)" : "transparent",
+                          border: "none",
+                          color: "var(--text)",
+                          cursor: "pointer",
+                          fontSize: 11.5,
+                          textAlign: "left",
+                        }}
+                        onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
+                        onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
+                      >
+                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
+                          {sessionTitle}
+                        </span>
+                        {state ? (
+                          <span style={{ flexShrink: 0, color: sessionRunStateColor(state), fontSize: 11 }}>
+                            {t(sessionRunStateLabelKey(state))}
+                          </span>
+                        ) : null}
+                        <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 11 }}>
+                          {formatRelativeTime(session.modified, locale)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               ) : null}
             </div>
           );
@@ -362,8 +405,8 @@ export function ProjectControls({
         <div style={panelListStyle}>
           {history.map((session) => {
             const active = session.id === currentSessionId;
-            const running = runningSessionIds.has(session.id);
             const title = sessionRowTitle(session);
+            const state = sessionRunState(session, runningSessionIds);
             return (
               <button
                 key={session.id}
@@ -383,13 +426,11 @@ export function ProjectControls({
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
                     {title}
                   </span>
-                  {running && (
-                    <span
-                      title={t("projectBar.runningNow")}
-                      aria-label={t("projectBar.runningNow")}
-                      style={{ width: 6, height: 6, borderRadius: "50%", background: "var(--success)", flexShrink: 0 }}
-                    />
-                  )}
+                  {state ? (
+                    <span style={{ color: sessionRunStateColor(state), fontSize: 11, flexShrink: 0 }}>
+                      {t(sessionRunStateLabelKey(state))}
+                    </span>
+                  ) : null}
                   <span style={{ color: "var(--text-dim)", fontSize: 11, flexShrink: 0 }}>
                     {formatRelativeTime(session.modified, locale)}
                   </span>

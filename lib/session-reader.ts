@@ -273,6 +273,7 @@ function mapScannedSession(
           : {}),
     transient: false,
     ...(detailsPending ? { detailsPending: true } : {}),
+    ...(scanned.lastRunState ? { lastRunState: scanned.lastRunState } : {}),
   };
 }
 

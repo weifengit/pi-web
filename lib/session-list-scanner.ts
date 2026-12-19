@@ -19,6 +19,7 @@ import { basename, join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { writePrivateFileAtomicSync } from "./atomic-file";
 import { isRecord } from "./is-record";
+import type { SessionRunState } from "./types";
 
 export interface ScannedSessionInfo {
 	path: string;
@@ -32,6 +33,8 @@ export interface ScannedSessionInfo {
 	parentSessionPath?: string;
 	/** True when only header/stat metadata was available for this listing. */
 	detailsPending?: boolean;
+	/** How the last agent run ended, when the transcript says so. */
+	lastRunState?: SessionRunState;
 }
 
 interface Fingerprint {
@@ -60,6 +63,9 @@ interface ResumePoint {
 	/** False while no user message had text: the row shows "(no messages)". */
 	hasFirstMessage: boolean;
 	lastActivityTime?: number;
+	/** The role and assistant stop reason of the last non-system message, for the run state. */
+	lastRole?: string;
+	lastStopReason?: string;
 }
 
 interface IndexEntry {
@@ -72,7 +78,7 @@ type RawEntry = Record<string, unknown>;
 
 // Bump on any change to what foldEntry() counts: a resumed scan adds to totals
 // counted under the rules its prefix was scanned with.
-const INDEX_FORMAT_VERSION = 1;
+const INDEX_FORMAT_VERSION = 2;
 /** A trailing throttle: a run's rescans rewrite the index once per window. */
 const INDEX_PERSIST_DELAY_MS = 5_000;
 const RESUME_SAMPLE_BYTES = 512;
@@ -240,6 +246,8 @@ interface ScanTotals {
 	messageCount: number;
 	firstMessage: string;
 	lastActivityTime?: number;
+	lastRole?: string;
+	lastStopReason?: string;
 }
 
 function readHeader(entry: RawEntry, head: Buffer | undefined): SessionHeader {
@@ -253,6 +261,24 @@ function readHeader(entry: RawEntry, head: Buffer | undefined): SessionHeader {
 		// faithfully only for a string id and timestamp.
 		head: typeof entry.id === "string" && typeof entry.timestamp === "string" ? head : undefined,
 	};
+}
+
+/** How a transcript's last message ended, as the run state a session row shows. */
+export function lastRunStateFrom(lastRole: string | undefined, lastStopReason: string | undefined): SessionRunState | undefined {
+	if (!lastRole) return undefined;
+	if (lastRole !== "assistant") return "interrupted";
+	switch (lastStopReason) {
+		case "stop":
+		case "length":
+		case "deferred":
+			return "completed";
+		case "aborted":
+			return "aborted";
+		case "error":
+			return "failed";
+		default:
+			return "interrupted";
+	}
 }
 
 // Uses the SDK's buildSessionInfo() semantics for displayed metadata. A change
@@ -272,15 +298,19 @@ function foldEntry(totals: ScanTotals, entry: RawEntry): void {
 		totals.lastActivityTime = Math.max(totals.lastActivityTime ?? 0, activityTime);
 	}
 
-	if (totals.firstMessage) return;
 	const message = entry.message as RawEntry | undefined;
-	if (
-		!message ||
-		typeof message.role !== "string" ||
-		!("content" in message)
-	)
-		return;
-	if (message.role !== "user") return;
+	const role = message && typeof message.role === "string" ? message.role : "";
+	// system messages are the initial prompt dump; the run state follows the real turns.
+	if (role === "user" || role === "assistant" || role === "toolResult") {
+		totals.lastRole = role;
+		if (role === "assistant") {
+			totals.lastStopReason = typeof message?.stopReason === "string" ? message.stopReason : undefined;
+		}
+	}
+
+	if (totals.firstMessage) return;
+	if (!message || !role || !("content" in message)) return;
+	if (role !== "user") return;
 	totals.firstMessage = extractTextContent(message);
 }
 
@@ -421,6 +451,8 @@ async function scanSessionFile(
 			totals.messageCount = info.messageCount;
 			totals.firstMessage = resume.hasFirstMessage ? info.firstMessage : "";
 			totals.lastActivityTime = resume.lastActivityTime;
+			totals.lastRole = resume.lastRole;
+			totals.lastStopReason = resume.lastStopReason;
 		}
 
 		let restCounted = false;
@@ -456,6 +488,7 @@ async function scanSessionFile(
 					? new Date(time)
 					: stats.mtime;
 
+		const lastRunState = lastRunStateFrom(totals.lastRole, totals.lastStopReason);
 		return {
 			info: {
 				path: filePath,
@@ -467,6 +500,7 @@ async function scanSessionFile(
 				modified,
 				messageCount: totals.messageCount,
 				firstMessage: totals.firstMessage || "(no messages)",
+				...(lastRunState ? { lastRunState } : {}),
 			},
 			// An inode of 0 (no stable one on this filesystem) never resumes.
 			resume: head && headerEnd > 0 && !restCounted && stats.ino > 0
@@ -477,6 +511,8 @@ async function scanSessionFile(
 					check: sampleCheck(head, scan.sample),
 					hasFirstMessage: totals.firstMessage !== "",
 					...(totals.lastActivityTime !== undefined ? { lastActivityTime: totals.lastActivityTime } : {}),
+					...(totals.lastRole !== undefined ? { lastRole: totals.lastRole } : {}),
+					...(totals.lastStopReason !== undefined ? { lastStopReason: totals.lastStopReason } : {}),
 				}
 				: undefined,
 		};
@@ -540,17 +576,25 @@ function indexFilePath(agentDir = getAgentDir()): string {
 	return join(agentDir, "pi-web-session-index.json");
 }
 
+const SESSION_RUN_STATES: readonly SessionRunState[] = ["completed", "aborted", "failed", "interrupted"];
+
+function isSessionRunState(value: unknown): value is SessionRunState {
+	return typeof value === "string" && (SESSION_RUN_STATES as readonly string[]).includes(value);
+}
+
 /** A persisted resume point, or undefined when it is missing or malformed (the entry stays). */
 function readResumePoint(value: unknown): ResumePoint | undefined {
 	if (!isRecord(value)) return undefined;
-	const { ino, offset, headerEnd, check, hasFirstMessage, lastActivityTime } = value;
+	const { ino, offset, headerEnd, check, hasFirstMessage, lastActivityTime, lastRole, lastStopReason } = value;
 	if (
 		typeof ino !== "number" || !Number.isFinite(ino) || ino <= 0 ||
 		typeof headerEnd !== "number" || !Number.isSafeInteger(headerEnd) || headerEnd <= 0 ||
 		typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < headerEnd ||
 		typeof check !== "string" ||
 		typeof hasFirstMessage !== "boolean" ||
-		(lastActivityTime !== undefined && (typeof lastActivityTime !== "number" || !Number.isFinite(lastActivityTime)))
+		(lastActivityTime !== undefined && (typeof lastActivityTime !== "number" || !Number.isFinite(lastActivityTime))) ||
+		(lastRole !== undefined && typeof lastRole !== "string") ||
+		(lastStopReason !== undefined && typeof lastStopReason !== "string")
 	) return undefined;
 	return {
 		ino,
@@ -559,6 +603,8 @@ function readResumePoint(value: unknown): ResumePoint | undefined {
 		check,
 		hasFirstMessage,
 		...(lastActivityTime !== undefined ? { lastActivityTime } : {}),
+		...(lastRole !== undefined ? { lastRole } : {}),
+		...(lastStopReason !== undefined ? { lastStopReason } : {}),
 	};
 }
 
@@ -584,7 +630,8 @@ function loadPersistedIndex(): void {
 				(info.name !== undefined && typeof info.name !== "string") ||
 				(info.parentSessionPath !== undefined && typeof info.parentSessionPath !== "string") ||
 				typeof info.messageCount !== "number" || !Number.isSafeInteger(info.messageCount) || info.messageCount < 0 ||
-				typeof info.created !== "string" || typeof info.modified !== "string"
+				typeof info.created !== "string" || typeof info.modified !== "string" ||
+				(info.lastRunState !== undefined && !isSessionRunState(info.lastRunState))
 			) continue;
 			const created = new Date(info.created);
 			const modified = new Date(info.modified);
@@ -599,6 +646,7 @@ function loadPersistedIndex(): void {
 					parentSessionPath: info.parentSessionPath,
 					firstMessage: info.firstMessage,
 					messageCount: info.messageCount,
+					...(info.lastRunState !== undefined ? { lastRunState: info.lastRunState } : {}),
 					created,
 					modified,
 				},
