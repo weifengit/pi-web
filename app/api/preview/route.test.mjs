@@ -34,7 +34,14 @@ test("a project's live declared dev server is answered for its allowed folder", 
   const response = await route.GET(new NextRequest(`http://localhost/api/preview?cwd=${encodeURIComponent(project)}`));
   assert.equal(response.status, 200);
   assert.equal(response.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await response.json(), { url, candidates: [url] });
+  assert.deepEqual(await response.json(), { url, candidates: [url], loopbackOnly: null });
+});
+
+test("another device gets the LAN URL, or the loopback-only notice when the dev server is bound to loopback", async () => {
+  // The declared server answers on 127.0.0.1 only: a browser on another machine cannot reach it there.
+  const remote = await route.GET(new NextRequest(`http://192.0.2.10:30141/api/preview?cwd=${encodeURIComponent(project)}`));
+  assert.equal(remote.status, 200);
+  assert.deepEqual(await remote.json(), { url: null, candidates: [], loopbackOnly: url });
 });
 
 test("a request without a folder or outside the allowed roots is refused", async () => {

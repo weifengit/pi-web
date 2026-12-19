@@ -34,3 +34,30 @@ const LABEL_KEYS: Record<SessionRunDisplayState, MessageKey> = {
 export function sessionRunStateLabelKey(state: SessionRunDisplayState): MessageKey {
   return LABEL_KEYS[state];
 }
+
+/** Like the desk sidebar's breathing light: at most three dots for the sessions that need a glance. */
+export const BREATHING_DOT_LIMIT = 3;
+
+/** Running sessions and those needing attention (interrupted or failed); settled ones (completed, aborted) stay dark. */
+export function summarizeRunStates(
+  sessions: readonly Pick<SessionInfo, "id" | "lastRunState">[],
+  runningIds: ReadonlySet<string>,
+): { running: number; warn: number } {
+  let running = 0;
+  let warn = 0;
+  for (const session of sessions) {
+    const state = sessionRunState(session, runningIds);
+    if (state === "running") running++;
+    else if (state === "interrupted" || state === "failed") warn++;
+  }
+  return { running, warn };
+}
+
+/** The dots to draw: running (chasing) first, then warn (breathing), capped at BREATHING_DOT_LIMIT; none when all settled. */
+export function breathingDots(running: number, warn: number): ("running" | "warn")[] {
+  const dots: ("running" | "warn")[] = [];
+  for (let index = 0; index < Math.min(running, BREATHING_DOT_LIMIT); index++) dots.push("running");
+  const warnRoom = Math.max(0, BREATHING_DOT_LIMIT - dots.length);
+  for (let index = 0; index < Math.min(warn, warnRoom); index++) dots.push("warn");
+  return dots;
+}

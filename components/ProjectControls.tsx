@@ -5,7 +5,8 @@ import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import type { ProjectListItem } from "@/lib/project-controls";
-import { sessionRunState, sessionRunStateColor, sessionRunStateLabelKey } from "@/lib/session-run-state";
+import { breathingDots, sessionRunState, sessionRunStateColor, sessionRunStateLabelKey, summarizeRunStates } from "@/lib/session-run-state";
+import { SessionRunStateIcon } from "./SessionRunStateIcon";
 import type { SessionInfo } from "@/lib/types";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { sessionRowTitle } from "./SessionTree";
@@ -34,6 +35,8 @@ const PANEL_MARGIN = 8;
 const PANEL_GAP = 6;
 /** Where the add-project folder picker starts, whatever project is open. */
 const ADD_PROJECT_START_PATH = "/Users/sonoma/code";
+/** Session rows shown per project before "Show more · N"; more expand on demand. */
+const VISIBLE_PROJECT_SESSIONS = 3;
 
 /** A popover under (or over) its button, clamped inside the viewport; portaled to body. */
 function usePopoverStyle(
@@ -121,6 +124,32 @@ function rowStyle(active: boolean): CSSProperties {
   };
 }
 
+/** The desk sidebar's breathing light: up to three dots for running (chasing) and attention (breathing) sessions. */
+function BreathingDots({ running, warn }: { running: number; warn: number }) {
+  const dots = breathingDots(running, warn);
+  if (dots.length === 0) return null;
+  return (
+    <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+      {dots.map((kind, index) => (
+        <i
+          key={index}
+          style={{
+            display: "block",
+            width: 6,
+            height: 6,
+            borderRadius: "50%",
+            background: kind === "running" ? "var(--accent)" : "var(--warning)",
+            boxShadow: `0 0 6px ${kind === "running" ? "var(--accent)" : "var(--warning)"}`,
+            animation: kind === "running"
+              ? `pulse 1.05s ease-in-out ${index * 0.16}s infinite`
+              : `pulse 1.6s ease-in-out ${index * 0.16}s infinite`,
+          }}
+        />
+      ))}
+    </span>
+  );
+}
+
 function buttonStyle(active: boolean, mobile: boolean): CSSProperties {
   return {
     display: "flex",
@@ -175,6 +204,7 @@ export function ProjectControls({
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
   const rootRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
   const historyButtonRef = useRef<HTMLButtonElement>(null);
@@ -182,6 +212,11 @@ export function ProjectControls({
   const historyPanelRef = useRef<HTMLDivElement>(null);
   const projectStyle = usePopoverStyle(open === "projects", projectButtonRef, projectPanelRef, 320);
   const historyStyle = usePopoverStyle(open === "history", historyButtonRef, historyPanelRef, 320);
+
+  // Closing the popup folds every project's session list back to its first few rows.
+  useEffect(() => {
+    if (!open) setExpandedProjects((current) => (current.size === 0 ? current : new Set()));
+  }, [open]);
 
   // A click outside the button and its panel closes the popup; Escape closes
   // it before the page's own Escape (Stop) sees the key.
@@ -272,6 +307,18 @@ export function ProjectControls({
         {projects.map((project, index) => {
           const current = project.key === activeProjectKey;
           const missing = project.missing === true;
+          const counts = summarizeRunStates(project.sessions, runningSessionIds);
+          const expanded = expandedProjects.has(project.key);
+          const shown = expanded ? project.sessions : project.sessions.slice(0, VISIBLE_PROJECT_SESSIONS);
+          const hiddenCount = project.sessions.length - shown.length;
+          const toggleExpanded = () => {
+            setExpandedProjects((previous) => {
+              const next = new Set(previous);
+              if (next.has(project.key)) next.delete(project.key);
+              else next.add(project.key);
+              return next;
+            });
+          };
           return (
             <div
               key={project.key}
@@ -288,26 +335,30 @@ export function ProjectControls({
                     onSwitchProject(project);
                   }}
                   title={project.root}
-                  style={{ ...rowStyle(current), flex: 1, minWidth: 0, ...(missing ? { opacity: 0.55, cursor: "default" } : {}) }}
+                  style={{
+                    ...rowStyle(current),
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    flex: 1,
+                    minWidth: 0,
+                    ...(missing ? { opacity: 0.55, cursor: "default" } : {}),
+                  }}
                   onMouseEnter={(event) => { if (!current && !missing) event.currentTarget.style.background = "var(--bg-hover)"; }}
                   onMouseLeave={(event) => { event.currentTarget.style.background = current ? "var(--bg-selected)" : "transparent"; }}
                 >
-                  <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
-                      {project.name}
-                    </span>
-                    {current && (
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <polyline points="20 6 9 17 4 12" />
-                      </svg>
-                    )}
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
+                    {project.name}
                   </span>
-                  <span style={{ display: "flex", alignItems: "center", gap: 5, color: "var(--text-muted)", fontSize: 11, minWidth: 0 }}>
-                    <span style={{ flexShrink: 0 }}>
-                      {missing ? t("projectBar.projectMissing") : t("projectBar.sessionsCount", { count: project.sessions.length })}
-                    </span>
-                    {!missing && project.running > 0 ? <span style={{ flexShrink: 0 }}>· {t("projectBar.running", { count: project.running })}</span> : null}
+                  {!missing && <BreathingDots running={counts.running} warn={counts.warn} />}
+                  <span style={{ color: "var(--text-muted)", fontSize: 11, flexShrink: 0 }}>
+                    {missing ? t("projectBar.projectMissing") : t("projectBar.sessionsCount", { count: project.sessions.length })}
                   </span>
+                  {current && (
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
                 </button>
                 {project.added ? (
                   <button
@@ -329,9 +380,9 @@ export function ProjectControls({
                   </button>
                 ) : null}
               </div>
-              {!missing && project.sessions.length > 0 ? (
+              {!missing && shown.length > 0 ? (
                 <div style={{ paddingBottom: 4 }}>
-                  {project.sessions.map((session) => {
+                  {shown.map((session) => {
                     const sessionTitle = sessionRowTitle(session);
                     const active = session.id === currentSessionId;
                     const state = sessionRunState(session, runningSessionIds);
@@ -347,7 +398,7 @@ export function ProjectControls({
                         style={{
                           display: "flex",
                           alignItems: "center",
-                          gap: 8,
+                          gap: 6,
                           width: "100%",
                           padding: "4px 10px 4px 22px",
                           background: active ? "var(--bg-selected)" : "transparent",
@@ -360,20 +411,41 @@ export function ProjectControls({
                         onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
                         onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
                       >
+                        <span
+                          title={state ? t(sessionRunStateLabelKey(state)) : undefined}
+                          style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
+                        >
+                          {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
+                        </span>
                         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
                           {sessionTitle}
                         </span>
-                        {state ? (
-                          <span style={{ flexShrink: 0, color: sessionRunStateColor(state), fontSize: 11 }}>
-                            {t(sessionRunStateLabelKey(state))}
-                          </span>
-                        ) : null}
                         <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 11 }}>
                           {formatRelativeTime(session.modified, locale)}
                         </span>
                       </button>
                     );
                   })}
+                  {project.sessions.length > VISIBLE_PROJECT_SESSIONS ? (
+                    <button
+                      type="button"
+                      onClick={toggleExpanded}
+                      style={{
+                        width: "100%",
+                        padding: "3px 10px 3px 22px",
+                        background: "transparent",
+                        border: "none",
+                        color: "var(--text-muted)",
+                        cursor: "pointer",
+                        fontSize: 11,
+                        textAlign: "left",
+                      }}
+                      onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+                      onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
+                    >
+                      {expanded ? t("sidebar.showLess") : t("sidebar.showMore", { count: hiddenCount })}
+                    </button>
+                  ) : null}
                 </div>
               ) : null}
             </div>
@@ -422,15 +494,16 @@ export function ProjectControls({
                 onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
                 onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
               >
-                <span style={{ display: "flex", alignItems: "center", gap: 8, minWidth: 0 }}>
+                <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <span
+                    title={state ? t(sessionRunStateLabelKey(state)) : undefined}
+                    style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
+                  >
+                    {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
+                  </span>
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
                     {title}
                   </span>
-                  {state ? (
-                    <span style={{ color: sessionRunStateColor(state), fontSize: 11, flexShrink: 0 }}>
-                      {t(sessionRunStateLabelKey(state))}
-                    </span>
-                  ) : null}
                   <span style={{ color: "var(--text-dim)", fontSize: 11, flexShrink: 0 }}>
                     {formatRelativeTime(session.modified, locale)}
                   </span>
