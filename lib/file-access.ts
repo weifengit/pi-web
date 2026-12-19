@@ -1,6 +1,7 @@
 import { getAdditionalAllowedRoots, normalizeSlashes } from "./allowed-roots";
 import { isExistingPathWithinRoots, isPathWithinRoots } from "./path-security";
 import { listAllSessions } from "./session-reader";
+import { readAddedProjects } from "./added-projects-store";
 export { allowFileRoot, normalizeSlashes } from "./allowed-roots";
 export { isWindowsAbsolutePath } from "./paths";
 
@@ -29,6 +30,12 @@ export async function getAllowedFileRoots(): Promise<Set<string>> {
   }
 
   for (const root of getAdditionalAllowedRoots()) roots.add(root);
+  // Folders added to the top bar's project list, persisted in the agent dir:
+  // their files answer right after a restart, before any validation request.
+  for (const project of readAddedProjects()) {
+    roots.add(normalizeSlashes(project.cwd));
+    roots.add(normalizeSlashes(project.root));
+  }
 
   globalThis.__piAllowedRootsCache = { roots, expiresAt: now + ALLOWED_ROOTS_TTL_MS };
   return roots;

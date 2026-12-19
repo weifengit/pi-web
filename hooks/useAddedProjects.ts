@@ -3,84 +3,90 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ADDED_PROJECTS_KEY, addAddedProject, parseAddedProjects, removeAddedProject, type AddedProject } from "@/lib/added-projects";
 
-function loadSaved(): AddedProject[] {
+async function addOnServer(cwd: string): Promise<AddedProject | null> {
   try {
-    return parseAddedProjects(window.localStorage.getItem(ADDED_PROJECTS_KEY));
+    const response = await fetch("/api/added-projects", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "add", cwd }),
+    });
+    if (!response.ok) return null;
+    const body = await response.json() as { project?: AddedProject };
+    return body.project ?? null;
   } catch {
-    return [];
+    return null;
   }
 }
 
 /**
- * Project folders the user added to the top bar's switch list, kept in this
- * browser (localStorage). After a reload each saved folder is validated again
- * through /api/cwd/validate: that re-allows its root on the server (an
- * in-memory grant) and marks a folder that is gone, instead of offering a
- * switch that cannot open.
+ * Project folders added to the top bar's switch list. The list lives in the
+ * agent dir (`GET/POST /api/added-projects`), so its folders are allowed for
+ * files and previews right after a restart without waiting for a validation
+ * round trip; folders saved in localStorage by older builds are migrated once.
  */
 export function useAddedProjects() {
   const [projects, setProjects] = useState<AddedProject[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const validatedRef = useRef(false);
+  const migratedRef = useRef(false);
 
   useEffect(() => {
-    const initial = loadSaved();
-    setProjects(initial);
-    setLoaded(true);
-    if (!initial.length || validatedRef.current) return;
-    validatedRef.current = true;
     let cancelled = false;
-    void Promise.all(initial.map(async (entry): Promise<{ checked: AddedProject; from: string }> => {
+    void (async () => {
+      let serverProjects: AddedProject[] = [];
       try {
-        const response = await fetch("/api/cwd/validate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ cwd: entry.cwd }),
-        });
-        const data = await response.json().catch(() => ({})) as { cwd?: string; projectRoot?: string; projectKey?: string };
-        if (!response.ok || !data.cwd || !data.projectRoot || !data.projectKey) {
-          return { checked: { ...entry, missing: true }, from: entry.cwd };
+        const response = await fetch("/api/added-projects", { cache: "no-store" });
+        if (response.ok) {
+          const body = await response.json() as { projects?: AddedProject[] };
+          serverProjects = Array.isArray(body.projects) ? body.projects : [];
         }
-        return {
-          checked: {
-            cwd: data.cwd,
-            root: data.projectRoot,
-            key: data.projectKey,
-            name: entry.name || (data.projectRoot.split(/[\\/]+/).filter(Boolean).pop() ?? data.projectRoot),
-          },
-          from: entry.cwd,
-        };
       } catch {
-        return { checked: { ...entry, missing: true }, from: entry.cwd };
+        // Server list unavailable: keep whatever local storage holds.
       }
-    })).then((answers) => {
       if (cancelled) return;
-      const byCwd = new Map(answers.map((answer) => [answer.from, answer.checked]));
-      setProjects((current) => {
-        const next = current.map((entry) => byCwd.get(entry.cwd) ?? entry);
-        return parseAddedProjects(JSON.stringify(next));
-      });
-    });
+      if (serverProjects.length === 0 && !migratedRef.current) {
+        migratedRef.current = true;
+        let local: AddedProject[] = [];
+        try {
+          local = parseAddedProjects(window.localStorage.getItem(ADDED_PROJECTS_KEY));
+        } catch {
+          local = [];
+        }
+        const migrated: AddedProject[] = [];
+        for (const entry of local) {
+          const added = await addOnServer(entry.cwd);
+          if (added) migrated.push(added);
+        }
+        if (cancelled) return;
+        if (migrated.length > 0) {
+          try { window.localStorage.removeItem(ADDED_PROJECTS_KEY); } catch { /* storage optional */ }
+          setProjects(migrated);
+          return;
+        }
+      }
+      setProjects(serverProjects);
+    })();
     return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
-    if (!loaded) return;
-    try {
-      window.localStorage.setItem(ADDED_PROJECTS_KEY, JSON.stringify(projects.map(({ cwd, root, key, name, missing }) => ({
-        cwd, root, key, name, ...(missing ? { missing: true } : {}),
-      }))));
-    } catch {
-      // Persistence is best-effort.
+  const addProject = useCallback(async (target: { cwd: string; root: string; key: string }) => {
+    const added = await addOnServer(target.cwd);
+    if (added) {
+      setProjects((current) => [...current.filter((entry) => entry.key !== added.key), added]);
+      return;
     }
-  }, [projects, loaded]);
-
-  const addProject = useCallback((target: { cwd: string; root: string; key: string }) => {
     setProjects((current) => addAddedProject(current, target));
   }, []);
 
-  const removeProject = useCallback((key: string) => {
+  const removeProject = useCallback(async (key: string) => {
     setProjects((current) => removeAddedProject(current, key));
+    try {
+      await fetch("/api/added-projects", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "remove", key }),
+      });
+    } catch {
+      // The list refreshes on the next load.
+    }
   }, []);
 
   return { projects, addProject, removeProject };

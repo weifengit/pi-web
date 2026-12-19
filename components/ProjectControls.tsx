@@ -6,7 +6,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import type { ProjectListItem } from "@/lib/project-controls";
 import { breathingDots, sessionRunState, sessionRunStateColor, sessionRunStateLabelKey, summarizeRunStates } from "@/lib/session-run-state";
-import { cacheHitRatePercent } from "@/lib/session-stats-format";
+import { cacheHitRatePercent, formatCompactAge } from "@/lib/session-stats-format";
 import type { SessionUsageSummary } from "@/lib/session-stats";
 import { SessionRunStateIcon } from "./SessionRunStateIcon";
 import type { SessionInfo } from "@/lib/types";
@@ -499,10 +499,27 @@ export function ProjectControls({
     >
       <div style={panelHeaderStyle}>
         <span>{t("projectBar.historyHeader", { count: history.length })}</span>
-        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 160 }} title={currentSessionTitle}>
-          {currentSessionTitle}
-        </span>
       </div>
+      {history.length > 0 ? (
+        <div
+          aria-hidden="true"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: 6,
+            padding: "4px 38px 4px 28px",
+            borderBottom: "1px solid var(--border)",
+            color: "var(--text-dim)",
+            fontSize: 10.5,
+            flexShrink: 0,
+          }}
+        >
+          <span style={{ flex: 1, minWidth: 0 }} />
+          <span style={{ width: 58, textAlign: "right", flexShrink: 0 }}>{t("projectBar.colCache")}</span>
+          <span style={{ width: 46, textAlign: "right", flexShrink: 0 }}>{t("projectBar.colContext")}</span>
+          <span style={{ width: 44, textAlign: "right", flexShrink: 0 }}>{t("projectBar.colTime")}</span>
+        </div>
+      ) : null}
       {history.length === 0 ? (
         <div style={{ padding: 14, color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5 }}>
           {t("projectBar.historyEmpty")}
@@ -528,33 +545,34 @@ export function ProjectControls({
                     onOpenSession(session.id);
                   }}
                   title={title}
-                  style={{ ...rowStyle(active), flex: 1, minWidth: 0 }}
+                  style={{
+                    ...rowStyle(active),
+                    flexDirection: "row",
+                    alignItems: "center",
+                    gap: 6,
+                    flex: 1,
+                    minWidth: 0,
+                  }}
                   onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
                   onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
                 >
-                  <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                    <span
-                      title={state ? t(sessionRunStateLabelKey(state)) : undefined}
-                      style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
-                    >
-                      {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
-                    </span>
-                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
-                      {title}
-                    </span>
-                    {cacheRate ? (
-                      <span title={t("session.cacheHitRate")} style={{ color: "var(--text-muted)", fontSize: 10.5, flexShrink: 0 }}>
-                        {t("projectBar.statCache", { value: cacheRate })}
-                      </span>
-                    ) : null}
-                    {contextText ? (
-                      <span title={t("session.context")} style={{ color: "var(--text-muted)", fontSize: 10.5, flexShrink: 0 }}>
-                        {t("projectBar.statContext", { value: contextText })}
-                      </span>
-                    ) : null}
-                    <span style={{ color: "var(--text-dim)", fontSize: 11, flexShrink: 0 }}>
-                      {formatRelativeTime(session.modified, locale)}
-                    </span>
+                  <span
+                    title={state ? t(sessionRunStateLabelKey(state)) : undefined}
+                    style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
+                  >
+                    {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
+                  </span>
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
+                    {title}
+                  </span>
+                  <span title={t("session.cacheHitRate")} style={{ width: 58, textAlign: "right", flexShrink: 0, color: cacheRate ? "var(--text-muted)" : "var(--text-dim)", fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
+                    {cacheRate ?? "–"}
+                  </span>
+                  <span title={t("session.context")} style={{ width: 46, textAlign: "right", flexShrink: 0, color: contextText ? "var(--text-muted)" : "var(--text-dim)", fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
+                    {contextText ?? "–"}
+                  </span>
+                  <span style={{ width: 44, textAlign: "right", flexShrink: 0, color: "var(--text-dim)", fontSize: 11, fontVariantNumeric: "tabular-nums" }}>
+                    {formatCompactAge(session.modified)}
                   </span>
                 </button>
                 <button

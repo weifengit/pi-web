@@ -1923,7 +1923,7 @@ export function AppShell() {
   }, [selectedSession?.id, sessionCatalog, handleSelectSession]);
 
   const handleAddProject = useCallback(async (target: { cwd: string; root: string; key: string }) => {
-    addProject(target);
+    await addProject(target);
     // Enter the added project as picking it from the list does: its newest session, else a fresh composer.
     const latest = projectHistory(visibleSessions, target.key)[0];
     if (latest) {

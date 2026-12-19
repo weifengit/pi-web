@@ -47,3 +47,16 @@ export function formatActiveDuration(ms: number): string {
   if (m > 0) return `${m}m ${s}s`;
   return `${s}s`;
 }
+
+/** "10S" · "9M" · "4H" · "3d": age since `when` as a bare number and unit (days d, hours H, minutes M, seconds S). */
+export function formatCompactAge(when: string | number, now = Date.now()): string {
+  const time = typeof when === "number" ? when : Date.parse(when);
+  if (!Number.isFinite(time)) return "";
+  const seconds = Math.max(0, Math.floor((now - time) / 1000));
+  if (seconds < 60) return `${seconds}S`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}M`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours}H`;
+  return `${Math.floor(hours / 24)}d`;
+}
