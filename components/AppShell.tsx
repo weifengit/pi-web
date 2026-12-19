@@ -29,6 +29,8 @@ import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
 import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
+import { newPreviewTab, PREVIEW_TABS_KEY, restorePreviewTabs, type PreviewTab } from "./preview-tab-state";
+import { previewTabLabel } from "@/lib/preview-url";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
@@ -108,6 +110,7 @@ const SystemPromptPanel = dynamic(() => import("./SystemPromptPanel").then((mod)
 const ToolDefinitionsPanel = dynamic(() => import("./ToolDefinitionsPanel").then((mod) => mod.ToolDefinitionsPanel), { ssr: false });
 const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugPanel), { ssr: false });
 const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
+const PreviewPanel = dynamic(() => import("./PreviewPanel").then((mod) => mod.PreviewPanel), { ssr: false });
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 type AutoNameStatus =
@@ -670,6 +673,8 @@ export function AppShell() {
   const fileWorkspaceGenerationRef = useRef(0);
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
   const [terminalsRestored, setTerminalsRestored] = useState(false);
+  const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
+  const [previewTabsRestored, setPreviewTabsRestored] = useState(false);
   // Subagent tabs remain open within a project; side tabs follow their main session.
   const [agentTabs, setAgentTabs] = useState<{ sessionId: string; label: string; side?: boolean }[]>([]);
   const sideTabOwnerRef = useRef<string | null>(null);
@@ -693,6 +698,12 @@ export function AppShell() {
       filePath: tab.cwd,
       kind: "terminal" as const,
       closing: Boolean(tab.closing),
+    })),
+    ...previewTabs.map((tab) => ({
+      id: tab.id,
+      label: previewTabLabel(tab.url) || translate("preview.title"),
+      filePath: tab.url || translate("preview.title"),
+      kind: "preview" as const,
     })),
     ...agentTabs.map((tab) => {
       const session = tab.side ? sessionCatalog.find((item) => item.id === tab.sessionId) : undefined;
@@ -725,13 +736,19 @@ export function AppShell() {
   useEffect(() => {
     try {
       const saved = restoreTerminalTabs(window.sessionStorage.getItem(TERMINAL_TABS_KEY));
+      const savedPreviews = restorePreviewTabs(window.sessionStorage.getItem(PREVIEW_TABS_KEY));
       setTerminalTabs(saved.tabs);
+      setPreviewTabs(savedPreviews.tabs);
       if (saved.activeId) {
         setActiveFileTabId(saved.activeId);
         setRightPanelOpen(saved.open);
+      } else if (savedPreviews.activeId) {
+        setActiveFileTabId(savedPreviews.activeId);
+        setRightPanelOpen(savedPreviews.open);
       }
     } catch { /* storage is optional */ }
     setTerminalsRestored(true);
+    setPreviewTabsRestored(true);
   }, []);
 
   useEffect(() => {
@@ -744,6 +761,17 @@ export function AppShell() {
       }));
     } catch { /* storage is optional */ }
   }, [terminalTabs, activeFileTabId, rightPanelOpen, terminalsRestored]);
+
+  useEffect(() => {
+    if (!previewTabsRestored) return;
+    try {
+      window.sessionStorage.setItem(PREVIEW_TABS_KEY, JSON.stringify({
+        tabs: previewTabs.map(({ id, url, cwd }) => ({ id, url, cwd })),
+        activeId: activeFileTabId,
+        open: rightPanelOpen,
+      }));
+    } catch { /* storage is optional */ }
+  }, [previewTabs, activeFileTabId, rightPanelOpen, previewTabsRestored]);
 
   const rememberSideTabs = useCallback((key: string) => {
     try {
@@ -1492,6 +1520,21 @@ export function AppShell() {
     if (isMobile) setSidebarOpen(false);
   }, [terminalTabs, isMobile]);
 
+  // The project preview: one tab per project folder, an iframe on its dev server.
+  const handleOpenPreview = useCallback((cwd: string | null) => {
+    const target = cwd ?? activeCwd;
+    const existing = previewTabs.find((tab) => tab.cwd === target);
+    const tab = existing ?? newPreviewTab(target);
+    if (!existing) setPreviewTabs((tabs) => [...tabs, tab]);
+    setActiveFileTabId(tab.id);
+    setRightPanelOpen(true);
+    if (isMobile) setSidebarOpen(false);
+  }, [previewTabs, activeCwd, isMobile]);
+
+  const handlePreviewUrlChange = useCallback((id: string, url: string) => {
+    setPreviewTabs((tabs) => tabs.map((tab) => (tab.id === id ? { ...tab, url } : tab)));
+  }, []);
+
   // A terminal's + button: another shell in the same folder, in a tab of its own.
   const handleNewTerminal = useCallback((cwd: string) => {
     const tab = newTerminalTab(cwd);
@@ -1634,6 +1677,13 @@ export function AppShell() {
       setTerminalTabs((tabs) => tabs.map((tab) => tab.id === tabId && !tab.closing ? { ...tab, closing: "close" } : tab));
       return;
     }
+    if (previewTabs.some((tab) => tab.id === tabId)) {
+      setPreviewTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
+      const next = panelTabAfterClosing(panelStripIds, [tabId]);
+      setActiveFileTabId((cur) => (cur === tabId ? next : cur));
+      if (!next) setRightPanelOpen(false);
+      return;
+    }
     // A file with unsaved edits asks first; closing its tab ends the edit.
     const fileTab = tabId.startsWith("file:") ? fileTabs.find((tab) => tab.id === tabId) : undefined;
     if (fileTab?.filePath) {
@@ -1651,7 +1701,7 @@ export function AppShell() {
     }
     setActiveFileTabId((cur) => (cur === tabId ? next : cur));
     if (!next) setRightPanelOpen(false);
-  }, [terminalTabs, longLivedUiFeed, panelStripIds, fileTabs, translate]);
+  }, [terminalTabs, previewTabs, longLivedUiFeed, panelStripIds, fileTabs, translate]);
 
   // An extension's ctx.shutdown() ended the session's runtime, as pi quits: leave it the
   // way a deleted session is left (the refreshed list shows whether its file remains).
@@ -1843,6 +1893,7 @@ export function AppShell() {
   // Subagent work tabs: like files, only the active one is mounted.
   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+  const activePreviewTab = previewTabs.find((tab) => tab.id === activeFileTabId) ?? null;
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
 
@@ -2544,6 +2595,42 @@ export function AppShell() {
     );
   };
 
+  // Opens the project preview beside the chat: one right-panel tab, an iframe on the
+  // project's dev server (found on open, or typed into the preview's address bar).
+  const renderPreviewButton = (mobile: boolean) => {
+    if (!showChat) return null;
+    const cwd = activeCwd ?? selectedSession?.cwd ?? null;
+    const disabled = !cwd;
+    return (
+      <button
+        type="button"
+        onClick={() => { if (cwd) handleOpenPreview(cwd); }}
+        disabled={disabled}
+        aria-controls="file-panel"
+        aria-expanded={rightPanelOpen && activePreviewTab !== null}
+        title={translate("preview.open")}
+        aria-label={translate("preview.open")}
+        data-mobile-toolbar-preview={mobile ? "true" : undefined}
+        style={{
+          marginLeft: !mobile && !showChat ? "auto" : 0,
+          display: "flex", alignItems: "center", justifyContent: "center",
+          width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+          background: "none",
+          border: "none", borderLeft: mobile ? undefined : "1px solid var(--border)",
+          color: "var(--text-muted)",
+          cursor: disabled ? "default" : "pointer", flexShrink: 0,
+          opacity: disabled ? 0.45 : 1,
+        }}
+        onMouseEnter={(event) => { if (!disabled) event.currentTarget.style.color = "var(--text)"; }}
+        onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
+      >
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" />
+        </svg>
+      </button>
+    );
+  };
+
   const renderMainFileToggle = (mobile: boolean) => {
     const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
     return (
@@ -2786,6 +2873,7 @@ export function AppShell() {
                     backdropFilter: "blur(10px)",
                   }}
                 >
+                  {renderPreviewButton(true)}
                   {renderChatToolbarActions(true)}
                   {renderDebugButton(true)}
                 </div>
@@ -2801,6 +2889,7 @@ export function AppShell() {
               {renderSessionStatsButton(false)}
             </>
           )}
+          {!isMobile && renderPreviewButton(false)}
           {!isMobile && renderMainFileToggle(false)}
           {isMobile && sessionHasBranches && (
             <BranchNavigator
@@ -3320,7 +3409,7 @@ export function AppShell() {
               </div>
             );
           })}
-          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && (
+          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePreviewTab && (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
                {translate("files.noneOpen")}
             </div>
@@ -3334,6 +3423,16 @@ export function AppShell() {
                 onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: "restart" } : item))}
                 onClosed={() => handleTerminalClosed(tab)}
                 onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: undefined } : item))}
+              />
+            </div>
+          ))}
+          {previewTabs.map((tab) => (
+            <div key={tab.id} hidden={tab.id !== activeFileTabId} style={{ width: "100%", height: "100%" }}>
+              <PreviewPanel
+                tab={tab}
+                active={rightPanelOpen && tab.id === activeFileTabId}
+                cwd={tab.cwd ?? activeCwd}
+                onUrlChange={handlePreviewUrlChange}
               />
             </div>
           ))}

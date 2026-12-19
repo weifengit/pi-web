@@ -14,6 +14,7 @@ Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi)
 - **Two ways to branch**: **New session** creates an independent session file from an earlier message; **Edit from here** creates a branch inside the current session.
 - **Reference another session**: type `#` in the composer, choose a conversation, and include its bounded transcript as historical context in your message.
 - **Project file tools**: browse and upload files, inspect Git diffs, and preview source, Markdown, images, audio, PDFs, and DOCX files with automatic refresh.
+- **Project preview**: a right-panel tab with an iframe on the project's dev server beside the chat; the address is found from the project's scripts or typed in, and the page reloads on demand.
 - **Git worktrees**: switch checkouts from the sidebar while keeping sessions from the same repository grouped together.
 - **Web-based configuration**: manage provider login and API keys, models, model tests, plugin packages, and skills without leaving Pi Web.
 - **English, Simplified Chinese, Traditional Chinese, Korean, and Russian UI**: Pi Web follows the browser language initially. Change it under Settings → General → Language.

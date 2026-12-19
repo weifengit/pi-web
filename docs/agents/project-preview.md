@@ -1,0 +1,9 @@
+# Project preview (right-panel tab)
+
+The project preview shows a project's running dev server in a right-panel tab beside the chat.
+
+- **Opening it.** The top bar's monitor button, left of the file panel toggle (in the phone's "more" overlay), calls `handleOpenPreview()`: one preview tab per project folder, focused again when reopened, restored across reloads from sessionStorage `pi-web:preview-tabs` like terminal tabs (`components/preview-tab-state.ts`). The tab closes directly (no closing state) in `handleCloseFileTab`.
+- **Address bar.** `components/PreviewPanel.tsx` holds an address input (Enter or blur commits, Esc reverts), reload, and open-in-new-window. `normalizePreviewUrl()` (`lib/preview-url.ts`) accepts http(s) only and adds `http://` to a bare `localhost:5173`; anything else stays out of the iframe.
+- **Detection.** Without an address the active tab asks `GET /api/preview?cwd=` every 2 s until one answers. `lib/preview-probe.ts` reads the folder's `package.json`: `previewUrl` first, else an explicit `--port` / `-p` / `PORT=` in the `dev`/`start`/`serve`/`preview` script and probes it over TCP. Without a live declared URL it probes `PREVIEW_DEFAULT_PORTS` (no framework-default guessing). The route checks `cwdAccessRefusal()` (the `/api/files` allow-list) and answers `{ url, candidates }` with `Cache-Control: no-store`.
+- **Iframe.** Not sandboxed: a dev server's page is the user's own code and needs its own origin, storage and module loading. This is client code in the app, not a pi plugin, so the web card sandbox rules of [web-plugins.md](web-plugins.md) do not apply.
+- **Files.** `lib/preview-url.ts`, `lib/preview-probe.ts`, `app/api/preview/route.ts`, `components/preview-tab-state.ts`, `components/PreviewPanel.tsx`, tab wiring in `components/AppShell.tsx` and `components/TabBar.tsx`.
