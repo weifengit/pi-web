@@ -1,0 +1,10 @@
+# Project controls in the top bar
+
+The top bar's compact project controls, ported from the DSH desk workbench: switch project, history, new session. They sit next to the chat toolbar on desktop and inside the phone's "more" overlay (`renderProjectControls()` in `components/AppShell.tsx`).
+
+- **Model (`lib/project-controls.ts`).** `isProjectSession()` keeps forks and drops side chats and subagents from project lists. `listProjects()` groups top-level sessions by `workspaceKeyOf` (projectKey, else root/cwd) newest activity first, with top-level session count and running count. `projectHistory()` lists one project's sessions newest first. `projectSwitchTarget()` is the newest session, or null to start a fresh composer. The current project is included even with no sessions (AppShell adds it).
+- **Switch project.** The folder button lists every project (name, path, session count, running count, current checked). Clicking one opens its newest session through `sidebarControl.openSession()` (fallback `handleSelectSession`), or starts a fresh composer there (`startNewSessionIn`) when it has none.
+- **History.** The clock button lists the current project's sessions with title (`sessionRowTitle`), relative time (`formatRelativeTime`) and a running dot; clicking one switches to it the same way. `currentSessionTitle` shows in the header.
+- **New session.** `startNewSessionIn()` in the current project (`selectedSession.cwd ?? newSessionCwd ?? activeCwd`, its project key/root), so the sidebar's cwd and the composer draft follow as its own "+" does.
+- **Popups.** Both are `createPortal`ed to `document.body` with a fixed position clamped inside the viewport (they open upward from the bottom bar). Escape in the capture phase closes them before the page's Stop shortcut. On a phone the more overlay's outside-pointerdown handler in `AppShell` treats `[data-project-controls-popup]` as inside the toolbar, so a click on a row does not close the overlay before the click lands.
+- **Files.** `lib/project-controls.ts`, `components/ProjectControls.tsx`, `renderProjectControls()` and the `projectBar.*` messages in `lib/i18n/messages/`.

@@ -8,6 +8,7 @@ import { useGlobalKeyboardShortcuts } from "@/hooks/useKeyboardShortcuts";
 import { OpenSessionContext } from "./open-session-context";
 import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
 import { sessionRowTitle } from "./SessionTree";
+import { projectNameOf } from "@/lib/session-tree";
 import { ChatWindow } from "./ChatWindow";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
@@ -31,6 +32,8 @@ import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
 import { newPreviewTab, PREVIEW_TABS_KEY, restorePreviewTabs, type PreviewTab } from "./preview-tab-state";
 import { previewTabLabel } from "@/lib/preview-url";
+import { listProjects, projectHistory, projectSwitchTarget, type ProjectSummary } from "@/lib/project-controls";
+import { ProjectControls } from "./ProjectControls";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
@@ -594,7 +597,10 @@ export function AppShell() {
 
     const handlePointerDown = (event: PointerEvent) => {
       const toolbar = mobileToolbarRef.current;
-      if (toolbar && event.composedPath().includes(toolbar)) return;
+      const path = event.composedPath();
+      if (toolbar && path.includes(toolbar)) return;
+      // A project control's popup is portaled to body: a click in it belongs to the toolbar it came from.
+      if (path.some((node) => node instanceof HTMLElement && node.dataset.projectControlsPopup !== undefined)) return;
       setMobileToolbarMoreOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -1814,6 +1820,55 @@ export function AppShell() {
       onCreateWorktree={handleCreateNewSessionWorktree}
     />
   ) : null;
+  // The current project's controls (top bar): switch project, history, new session.
+  const currentProjectCwd = selectedSession?.cwd ?? effectiveNewSessionCwd ?? activeCwd ?? null;
+  const currentProjectRoot = selectedSession?.projectRoot ?? selectedSession?.cwd ?? currentProjectCwd;
+  const currentProjectKey = selectedSession
+    ? workspaceKeyOf(selectedSession)
+    : currentProjectCwd
+      ? (activeProjectKeyRef.current ?? currentProjectCwd)
+      : null;
+  const currentProjectName = currentProjectRoot ? projectNameOf(currentProjectRoot) : "";
+  const projectList = useMemo(() => {
+    const list = listProjects(sessionCatalog, runningSessionIds);
+    if (!currentProjectKey || !currentProjectRoot || list.some((project) => project.key === currentProjectKey)) return list;
+    return [{ key: currentProjectKey, root: currentProjectRoot, name: currentProjectName, sessions: [], running: 0, latest: 0 }, ...list];
+  }, [sessionCatalog, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName]);
+  const projectHistorySessions = useMemo(
+    () => (currentProjectKey ? projectHistory(sessionCatalog, currentProjectKey) : []),
+    [sessionCatalog, currentProjectKey],
+  );
+  const currentProjectSessionTitle = selectedSession ? sessionRowTitle(selectedSession) : translate("projectBar.newSession");
+
+  const handleOpenProjectSession = useCallback((sessionId: string) => {
+    if (selectedSession?.id === sessionId) return;
+    if (sidebarControlRef.current?.openSession(sessionId)) return;
+    const target = sessionCatalog.find((session) => session.id === sessionId);
+    if (target) handleSelectSession(target);
+  }, [selectedSession?.id, sessionCatalog, handleSelectSession]);
+
+  const handleProjectNewSession = useCallback(() => {
+    if (!currentProjectCwd) return;
+    if (sidebarControlRef.current) {
+      sidebarControlRef.current.startNewSessionIn({ cwd: currentProjectCwd, projectKey: currentProjectKey ?? undefined, projectRoot: currentProjectRoot ?? undefined });
+    } else {
+      handleNewSession(`ui-${Date.now()}`, currentProjectCwd, currentProjectKey);
+    }
+  }, [currentProjectCwd, currentProjectRoot, currentProjectKey, handleNewSession]);
+
+  // Entering another project from the switch list: its newest session, or a fresh composer when it has none.
+  const handleSwitchProject = useCallback((project: ProjectSummary) => {
+    const latest = projectSwitchTarget(project);
+    if (latest) {
+      if (!sidebarControlRef.current?.openSession(latest.id)) handleSelectSession(latest);
+    } else if (sidebarControlRef.current) {
+      sidebarControlRef.current.startNewSessionIn({ cwd: project.root, projectKey: project.key, projectRoot: project.root });
+    } else {
+      handleNewSession(`ui-${Date.now()}`, project.root, project.key);
+    }
+    if (isMobile) setSidebarOpen(false);
+  }, [handleSelectSession, handleNewSession, isMobile]);
+
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
   // While restoring initial session from URL, don't show the placeholder
@@ -2595,6 +2650,25 @@ export function AppShell() {
     );
   };
 
+  const renderProjectControls = (mobile: boolean) => {
+    if (!showChat || !currentProjectCwd) return null;
+    return (
+      <ProjectControls
+        mobile={mobile}
+        projects={projectList}
+        history={projectHistorySessions}
+        activeProjectKey={currentProjectKey}
+        activeProjectName={currentProjectName}
+        currentSessionId={selectedSession?.id ?? null}
+        currentSessionTitle={currentProjectSessionTitle}
+        runningSessionIds={runningSessionIds}
+        onOpenSession={handleOpenProjectSession}
+        onNewSession={handleProjectNewSession}
+        onSwitchProject={handleSwitchProject}
+      />
+    );
+  };
+
   // Opens the project preview beside the chat: one right-panel tab, an iframe on the
   // project's dev server (found on open, or typed into the preview's address bar).
   const renderPreviewButton = (mobile: boolean) => {
@@ -2843,6 +2917,7 @@ export function AppShell() {
                   )}
                 </button>
               )}
+              {!isNarrowMobile && renderProjectControls(true)}
               {!isNarrowMobile && renderChatToolbarActions(true)}
               {!isNarrowMobile && renderDebugButton(true)}
               {renderSessionStatsButton(true)}
@@ -2873,6 +2948,7 @@ export function AppShell() {
                     backdropFilter: "blur(10px)",
                   }}
                 >
+                  {renderProjectControls(true)}
                   {renderPreviewButton(true)}
                   {renderChatToolbarActions(true)}
                   {renderDebugButton(true)}
@@ -2887,6 +2963,7 @@ export function AppShell() {
               {renderTopBarSessionTitle()}
               {renderDebugButton(false)}
               {renderSessionStatsButton(false)}
+              {renderProjectControls(false)}
             </>
           )}
           {!isMobile && renderPreviewButton(false)}
