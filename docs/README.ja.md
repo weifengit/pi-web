@@ -67,14 +67,14 @@ pi-web update [--check] # グローバル npm インストールを更新
 | --- | --- | --- |
 | `--help`、`-h` | 起動オプションを表示して終了 | — |
 | `--port <port>`、`-p <port>`、または `PORT` | サーバーポート | `30141` |
-| `--hostname <host>`、`-H <host>`、または `PI_WEB_HOSTNAME` | バインドするホスト名 | `127.0.0.1` |
+| `--hostname <host>`、`-H <host>`、または `PI_WEB_HOSTNAME` | バインドするホスト名。設定に保存した値より優先 | `127.0.0.1` |
 | `--no-open` または `PI_WEB_NO_OPEN=1` | ブラウザーを自動的に開かない | 自動的に開く |
 | `PI_WEB_APP_NAME` | インストールした PWA の名前 | `Pi Web` |
 | `PI_WEB_SKIP_VERSION_CHECK=1` | Pi Web の更新チェックを無効化 | 未設定 |
 | `PI_WEB_ALLOWED_HOSTS` | Pi Web が受け付けるほかのホスト名（リバースプロキシのものなど）、カンマ区切り | 未設定 |
 | `PI_WEB_FRAME_ANCESTORS` | Pi Web を iframe に埋め込めるオリジン、カンマ区切り | 同一オリジンのみ |
 | `PI_WEB_WORKTREE_BASE_SUFFIX` | 新しい worktree を作成するフォルダ名の末尾 | `-worktrees` |
-| `PI_WEB_PASSWORD` | ログイン用のパスワード。API クライアントはユーザー名 `pi` の Basic Auth を使用 | パスワードなし |
+| `PI_WEB_PASSWORD` | ログイン用のパスワード。設定に保存した値より優先。API クライアントはユーザー名 `pi` の Basic Auth を使用 | パスワードなし |
 | `PI_WEB_IDLE_TIMEOUT_MS` | アイドル状態のセッションを閉じるまでのミリ秒。`0` で閉じない | `600000`（10 分） |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | 拡張機能が `session_shutdown` を処理できるミリ秒 | `5000`（5 秒） |
 | `PI_CODEMODE_MAX_WORKERS` | すべてのセッションで同時に実行できる codemode スクリプト数。各スクリプトは最大 256 MB | `8` |
@@ -86,9 +86,11 @@ pi-web -p 8080 --no-open
 PI_WEB_APP_NAME='Work Pi' pi-web
 ```
 
+設定 › 一般 › LAN アクセスでは、ログインパスワードを設定し、LAN アクセスを切り替えられます。どちらも pi のエージェントディレクトリー（`~/.pi/agent`、または `PI_CODING_AGENT_DIR`）の `pi-web.json` に保存されます。パスワードはすぐに有効になり、LAN のバインドは `pi-web` の再起動後に有効になります。`PI_WEB_PASSWORD` と `PI_WEB_HOSTNAME` は保存した値より優先されます。
+
 ### リモートアクセス
 
-Pi Web にアクセスできる人は、エージェントを通じてこのコンピューターでコマンドを実行できます。デスクトップアプリでは、メニューの **Allow Access from Other Devices** を選んでパスワードを設定します。npm から実行する場合は、十分に長いランダムなパスワードを設定し、信頼できるネットワークでのみループバック以外のアドレスにバインドしてください：
+Pi Web にアクセスできる人は、エージェントを通じてこのコンピューターでコマンドを実行できます。デスクトップアプリでは、メニューの **Allow Access from Other Devices** を選んでパスワードを設定します。npm から実行する場合は、設定 › 一般 › LAN アクセスでパスワードを設定して LAN アクセスを有効にしてから `pi-web` を再起動するか、十分に長いランダムなパスワードを設定して信頼できるネットワークでのみループバック以外のアドレスにバインドしてください：
 
 ```bash
 PI_WEB_PASSWORD='十分に長いランダムなパスワード' pi-web --hostname 0.0.0.0

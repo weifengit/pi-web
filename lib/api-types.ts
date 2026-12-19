@@ -17,6 +17,16 @@ export interface HttpProxySettingsResponse {
   sources: { http: string; https: string };
 }
 
+/** Settings › General › Web access: the sign-in password and the launcher's bind hostname. */
+export interface WebSettingsResponse {
+  /** `source` is who decides the password: `PI_WEB_PASSWORD`, the saved settings, or no one (no password). */
+  password: { configured: boolean; source: "env" | "settings" | null };
+  /** `enabled` means the launcher binds an address other devices can reach (`0.0.0.0`). */
+  lanAccess: { enabled: boolean; source: "env" | "settings" | "default" };
+  /** Addresses another device on a shared network can open, for the QR code: physical interfaces first. */
+  addresses: { name: string; address: string; url: string }[];
+}
+
 /** Code mode's one choice (ADR 0006): Automatic writes nothing, Always on adds `+codemode` to the global defaultTools. */
 export type McpCodemodePreference = "automatic" | "always";
 

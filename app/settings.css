@@ -2905,3 +2905,70 @@ select.mcp-add-input {
     }
   }
 }
+
+/* Settings › General › Web access: the QR code and the addresses it can hold. */
+.settings-web-access-qr {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-start;
+  margin-top: 10px;
+}
+
+.settings-web-access-code {
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.settings-web-access-code svg {
+  display: block;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+.settings-web-access-links {
+  display: flex;
+  flex: 1 1 180px;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-web-access-addresses {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.settings-web-access-address {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-panel);
+  color: var(--text);
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-web-access-address[aria-pressed="true"] {
+  border-color: var(--accent);
+}
+
+.settings-web-access-iface {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.settings-web-access-url {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}

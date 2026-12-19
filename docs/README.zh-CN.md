@@ -71,14 +71,14 @@ pi-web update [--check] # 更新全局 npm 安装
 | --- | --- | --- |
 | `--help`、`-h` | 打印启动选项并退出 | — |
 | `--port <端口>`、`-p <端口>` 或 `PORT` | 服务端口 | `30141` |
-| `--hostname <主机>`、`-H <主机>` 或 `PI_WEB_HOSTNAME` | 监听主机名 | `127.0.0.1` |
+| `--hostname <主机>`、`-H <主机>` 或 `PI_WEB_HOSTNAME` | 监听主机名；优先于设置里保存的值 | `127.0.0.1` |
 | `--no-open` 或 `PI_WEB_NO_OPEN=1` | 不自动打开浏览器 | 自动打开 |
 | `PI_WEB_APP_NAME` | 安装后的 PWA 名称 | `Pi Web` |
 | `PI_WEB_SKIP_VERSION_CHECK=1` | 关闭 Pi Web 的更新检查 | 未设置 |
 | `PI_WEB_ALLOWED_HOSTS` | Pi Web 还接受的主机名，例如反向代理的主机名，用逗号分隔 | 未设置 |
 | `PI_WEB_FRAME_ANCESTORS` | 允许用 iframe 嵌入 Pi Web 的来源，用逗号分隔 | 仅限同源 |
 | `PI_WEB_WORKTREE_BASE_SUFFIX` | 新建 worktree 所在文件夹名的后缀 | `-worktrees` |
-| `PI_WEB_PASSWORD` | 登录密码；API 客户端用 Basic Auth，用户名 `pi` | 不设密码 |
+| `PI_WEB_PASSWORD` | 登录密码；优先于设置里保存的值。API 客户端用 Basic Auth，用户名 `pi` | 不设密码 |
 | `PI_WEB_IDLE_TIMEOUT_MS` | 会话空闲多少毫秒后关闭；`0` 表示不关闭 | `600000`（10 分钟） |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | 留给扩展处理 `session_shutdown` 的毫秒数 | `5000`（5 秒） |
 | `PI_CODEMODE_MAX_WORKERS` | 所有会话合计可同时运行的 codemode 脚本数；每个脚本最多用 256 MB | `8` |
@@ -90,9 +90,11 @@ pi-web -p 8080 --no-open
 PI_WEB_APP_NAME='工作 Pi' pi-web
 ```
 
+设置 › 通用 › 局域网访问可以自定义登录密码，并开关局域网访问。两项都保存在 pi 智能体目录（`~/.pi/agent`，或 `PI_CODING_AGENT_DIR`）下的 `pi-web.json` 里：密码立即生效，局域网监听则在 `pi-web` 重启后生效。`PI_WEB_PASSWORD` 和 `PI_WEB_HOSTNAME` 优先于保存的值。
+
 ### 远程访问
 
-能访问 Pi Web 的人，都能通过智能体在你的电脑上执行命令。桌面版在菜单里选**允许其他设备访问**并设置密码即可。通过 npm 运行时，只有设置了足够长的随机密码、并且在可信网络中，才监听非回环地址：
+能访问 Pi Web 的人，都能通过智能体在你的电脑上执行命令。桌面版在菜单里选**允许其他设备访问**并设置密码即可。通过 npm 运行时，可以在 设置 › 通用 › 局域网访问 里设置密码并开启局域网访问再重启 `pi-web`，或者设置足够长的随机密码、在可信网络中监听非回环地址：
 
 ```bash
 PI_WEB_PASSWORD='足够长的随机密码' pi-web --hostname 0.0.0.0

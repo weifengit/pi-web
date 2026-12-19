@@ -9,6 +9,7 @@ import {
   isApiRequestHostAllowed,
   isHtmlPreviewRequest,
 } from "@/lib/request-security";
+import { resolveWebPassword } from "@/lib/web-config";
 import { pageFramingHeaders } from "@/lib/frame-ancestors";
 import {
   isValidWebSessionToken,
@@ -62,7 +63,7 @@ function routeRequest(request: NextRequest): NextResponse {
     return NextResponse.json({ error: "Untrusted API request" }, { status: 403 });
   }
 
-  const password = process.env.PI_WEB_PASSWORD;
+  const password = resolveWebPassword();
   if (!isWebPasswordEnabled(password)) {
     if (request.nextUrl.pathname === "/login") {
       return NextResponse.redirect(new URL("/", request.url));

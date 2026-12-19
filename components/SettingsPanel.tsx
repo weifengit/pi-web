@@ -41,6 +41,7 @@ import { McpConfig } from "./McpConfig";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
 import { FontSettings } from "./FontSettings";
 import { HttpProxyForm } from "./HttpProxyForm";
+import { WebAccessForm } from "./WebAccessForm";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
@@ -549,6 +550,10 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
 
       <section className="settings-general-section">
         <HttpProxyForm label={t("settings.httpProxy")} />
+      </section>
+
+      <section className="settings-general-section">
+        <WebAccessForm />
       </section>
 
       <section className="settings-general-section">

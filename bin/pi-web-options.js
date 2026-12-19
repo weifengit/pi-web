@@ -53,7 +53,8 @@ Commands:
 
 Options:
   -p, --port <port>          Server port (default: 30141, or PORT)
-  -H, --hostname <host>      Bind hostname (default: 127.0.0.1, or PI_WEB_HOSTNAME)
+  -H, --hostname <host>      Bind hostname (default: 127.0.0.1, or PI_WEB_HOSTNAME,
+                             or the hostname saved in Settings)
       --no-open              Do not open a browser automatically
   -h, --help                 Show this help message and exit
 
@@ -63,6 +64,7 @@ Environment:
   PI_WEB_NO_OPEN             Set to 1/true/yes/on to disable browser open
   PI_WEB_APP_NAME            PWA manifest name (trimmed; default Pi Web)
   PI_WEB_PASSWORD            Enable browser password login and API Basic Auth
+                             (overrides the password saved in Settings)
   PI_WEB_ALLOWED_HOSTS       Extra exact proxy/custom hostnames, comma-separated
   PI_WEB_FRAME_ANCESTORS     Other origins allowed to embed Pi Web in an iframe, comma-separated
   PI_WEB_SKIP_VERSION_CHECK  Set to 1 to disable Pi Web update checks
@@ -80,11 +82,11 @@ function toParseError(error) {
 
 // Returns { command: "start", ...launch options } for a bare launch, or
 // { command, help, port?, check? } for a subcommand.
-function parseCommandLine(args = process.argv.slice(2), env = process.env) {
+function parseCommandLine(args = process.argv.slice(2), env = process.env, config = {}) {
   const first = args[0];
   const command = first === "-v" || first === "--version" ? "version" : first;
   if (!Object.hasOwn(COMMAND_OPTIONS, command)) {
-    return { command: "start", ...parseLaunchOptions(args, env) };
+    return { command: "start", ...parseLaunchOptions(args, env, config) };
   }
 
   let values;
@@ -107,7 +109,7 @@ function parseCommandLine(args = process.argv.slice(2), env = process.env) {
   };
 }
 
-function parseLaunchOptions(args = process.argv.slice(2), env = process.env) {
+function parseLaunchOptions(args = process.argv.slice(2), env = process.env, config = {}) {
   let values;
   let positionals;
   try {
@@ -131,10 +133,16 @@ function parseLaunchOptions(args = process.argv.slice(2), env = process.env) {
     );
   }
 
+  // -H and PI_WEB_HOSTNAME win over the hostname saved in Settings (pi-web.json).
+  const savedHostname = typeof config.hostname === "string" && config.hostname.trim() ? config.hostname.trim() : undefined;
+  const hostnameSource = values.hostname !== undefined || env.PI_WEB_HOSTNAME
+    ? "env"
+    : savedHostname ? "settings" : "default";
   return {
     help: false,
     port: normalizePort(values.port ?? env.PORT ?? "30141"),
-    hostname: values.hostname ?? env.PI_WEB_HOSTNAME ?? "127.0.0.1",
+    hostname: values.hostname ?? env.PI_WEB_HOSTNAME ?? savedHostname ?? "127.0.0.1",
+    hostnameSource,
     openBrowser: !values["no-open"] && !isEnabled(env.PI_WEB_NO_OPEN),
   };
 }

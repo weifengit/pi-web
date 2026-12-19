@@ -12,6 +12,8 @@ if (!isNodeVersionSupported(process.versions.node)) {
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { spawn } = require("child_process");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
+const os = require("os");
+// eslint-disable-next-line @typescript-eslint/no-require-imports
 const path = require("path");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const fs = require("fs");
@@ -32,9 +34,32 @@ const { getPackageVersion, runCommand } = require("./pi-web-commands");
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { formatReachableAddresses } = require("./network-addresses");
 
+// Pi Web's saved settings live beside pi's own in the agent directory:
+// PI_CODING_AGENT_DIR when set, else ~/.pi/agent. A missing or unreadable file
+// is no saved settings; the server reports a damaged one when a request needs it.
+function getAgentDir(env = process.env) {
+  const envDir = (env.PI_CODING_AGENT_DIR ?? "").trim();
+  if (!envDir) return path.join(os.homedir(), ".pi", "agent");
+  if (envDir === "~") return os.homedir();
+  if (envDir.startsWith("~/") || envDir.startsWith("~\\")) return path.join(os.homedir(), envDir.slice(2));
+  return envDir;
+}
+
+function readWebConfig(env = process.env) {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(getAgentDir(env), "pi-web.json"), "utf8"));
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch (error) {
+    if (error && error.code !== "ENOENT") {
+      console.warn(`Warning: cannot read pi-web.json: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return {};
+  }
+}
+
 let launchOptions;
 try {
-  launchOptions = parseCommandLine();
+  launchOptions = parseCommandLine(process.argv.slice(2), process.env, readWebConfig());
 } catch (error) {
   fs.writeSync(
     process.stderr.fd,
@@ -70,7 +95,7 @@ function exitWhenIdle(code) {
   setTimeout(() => process.exit(code), 2_000).unref();
 }
 
-function startServer({ port, hostname, openBrowser }) {
+function startServer({ port, hostname, hostnameSource, openBrowser }) {
   ignoreClosedOutput();
 
   const pkgDir = path.join(__dirname, "..");
@@ -92,7 +117,8 @@ function startServer({ port, hostname, openBrowser }) {
   }
 
   const loopbackHostnames = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-  const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD);
+  const savedPassword = readWebConfig().password;
+  const passwordEnabled = Boolean(process.env.PI_WEB_PASSWORD) || (typeof savedPassword === "string" && savedPassword.length > 0);
 
   if (!fs.existsSync(nextDir)) {
     console.error("Build artifacts not found. Please report this issue.");
@@ -133,7 +159,15 @@ function startServer({ port, hostname, openBrowser }) {
   const child = spawn(process.execPath, getNextNodeArgs(nextBin, nextArgs), {
     cwd: pkgDir,
     stdio: ["inherit", "pipe", "inherit", "ipc"],
-    env: { ...process.env, PI_WEB_HOSTNAME: hostname, PI_WEB_LAUNCHER_IPC: "1" },
+    // PI_WEB_HOSTNAME carries the resolved bind hostname; PI_WEB_HOSTNAME_SOURCE
+    // tells the server whether the operator chose it (flag or environment) or
+    // it came from Settings, so Settings › Web access knows what it may change.
+    env: {
+      ...process.env,
+      PI_WEB_HOSTNAME: hostname,
+      PI_WEB_HOSTNAME_SOURCE: hostnameSource ?? "env",
+      PI_WEB_LAUNCHER_IPC: "1",
+    },
     windowsHide: true,
   });
   wireChildProcessLifecycle(child);

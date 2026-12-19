@@ -69,14 +69,14 @@ Options of the `pi-web` command. A command-line option overrides its environment
 | --- | --- | --- |
 | `--help`, `-h` | Print startup options and exit | — |
 | `--port <port>`, `-p <port>`, or `PORT` | Server port | `30141` |
-| `--hostname <host>`, `-H <host>`, or `PI_WEB_HOSTNAME` | Bind hostname | `127.0.0.1` |
+| `--hostname <host>`, `-H <host>`, or `PI_WEB_HOSTNAME` | Bind hostname; overrides the one saved in Settings | `127.0.0.1` |
 | `--no-open` or `PI_WEB_NO_OPEN=1` | Do not open a browser automatically | Browser opens |
 | `PI_WEB_APP_NAME` | Name of the installed PWA | `Pi Web` |
 | `PI_WEB_SKIP_VERSION_CHECK=1` | Disable Pi Web update checks | Unset |
 | `PI_WEB_ALLOWED_HOSTS` | Other hostnames Pi Web answers to, such as a reverse proxy's, comma-separated | Unset |
 | `PI_WEB_FRAME_ANCESTORS` | Origins allowed to embed Pi Web in an iframe, comma-separated | Same origin only |
 | `PI_WEB_WORKTREE_BASE_SUFFIX` | Suffix of the folder new worktrees are created in | `-worktrees` |
-| `PI_WEB_PASSWORD` | Password to sign in with; API clients use Basic Auth with username `pi` | No password |
+| `PI_WEB_PASSWORD` | Password to sign in with; overrides the one saved in Settings. API clients use Basic Auth with username `pi` | No password |
 | `PI_WEB_IDLE_TIMEOUT_MS` | Milliseconds before an idle session closes; `0` keeps it open | `600000` (10 min) |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | Milliseconds extensions get to handle `session_shutdown` | `5000` (5 s) |
 | `PI_CODEMODE_MAX_WORKERS` | Codemode scripts running at once, across all sessions; each may use up to 256 MB | `8` |
@@ -88,9 +88,11 @@ pi-web -p 8080 --no-open
 PI_WEB_APP_NAME='Work Pi' pi-web
 ```
 
+Settings › General › Web access sets a sign-in password and turns LAN access on or off. Both are saved in `pi-web.json` in the pi agent directory (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): the password applies immediately, while the LAN bind takes effect after `pi-web` restarts. With LAN access on, the panel shows a QR code for each address another device can use, including VPN tunnels. `PI_WEB_PASSWORD` and `PI_WEB_HOSTNAME` override the saved values.
+
 ### Remote Access
 
-Anyone who can reach Pi Web can run commands on your computer through the agent. In the desktop app, choose **Allow Access from Other Devices** in its menu and set a password. From npm, bind to a non-loopback address only with a long random password, and only on a network you trust:
+Anyone who can reach Pi Web can run commands on your computer through the agent. In the desktop app, choose **Allow Access from Other Devices** in its menu and set a password. From npm, use Settings › General › Web access (turn LAN access on with a password saved, then restart `pi-web`), or bind to a non-loopback address with a long random password, only on a network you trust:
 
 ```bash
 PI_WEB_PASSWORD='a-long-random-password' pi-web --hostname 0.0.0.0
