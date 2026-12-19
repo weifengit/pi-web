@@ -6,6 +6,8 @@ import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import type { ProjectListItem } from "@/lib/project-controls";
 import { breathingDots, sessionRunState, sessionRunStateColor, sessionRunStateLabelKey, summarizeRunStates } from "@/lib/session-run-state";
+import { cacheHitRatePercent } from "@/lib/session-stats-format";
+import type { SessionUsageSummary } from "@/lib/session-stats";
 import { SessionRunStateIcon } from "./SessionRunStateIcon";
 import type { SessionInfo } from "@/lib/types";
 import { DirectoryPicker } from "./DirectoryPicker";
@@ -27,6 +29,8 @@ interface Props {
   onSwitchProject: (project: ProjectListItem) => void;
   onAddProject: (target: { cwd: string; root: string; key: string }) => void;
   onRemoveProject: (key: string) => void;
+  /** Archive a session from its history row (it leaves the list on success). */
+  onArchiveSession: (sessionId: string) => void;
 }
 
 type OpenMenu = "projects" | "history" | null;
@@ -198,6 +202,7 @@ export function ProjectControls({
   onSwitchProject,
   onAddProject,
   onRemoveProject,
+  onArchiveSession,
 }: Props) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState<OpenMenu>(null);
@@ -205,13 +210,42 @@ export function ProjectControls({
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
+  const [statsById, setStatsById] = useState<Record<string, SessionUsageSummary>>({});
   const rootRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
   const historyButtonRef = useRef<HTMLButtonElement>(null);
   const projectPanelRef = useRef<HTMLDivElement>(null);
   const historyPanelRef = useRef<HTMLDivElement>(null);
   const projectStyle = usePopoverStyle(open === "projects", projectButtonRef, projectPanelRef, 320);
-  const historyStyle = usePopoverStyle(open === "history", historyButtonRef, historyPanelRef, 320);
+  const historyStyle = usePopoverStyle(open === "history", historyButtonRef, historyPanelRef, 380);
+
+  // History rows carry each session's cache hit rate and context share: fetched once per
+  // opening (and when the list changes) from the stats route that answers many ids at once.
+  useEffect(() => {
+    if (open !== "history" || history.length === 0) return;
+    const controller = new AbortController();
+    void (async () => {
+      const results: Record<string, SessionUsageSummary> = {};
+      try {
+        for (let index = 0; index < history.length; index += 200) {
+          const ids = history.slice(index, index + 200).map((session) => session.id);
+          const response = await fetch("/api/sessions/stats", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids }),
+            signal: controller.signal,
+          });
+          if (!response.ok) continue;
+          const body = await response.json() as { stats?: Record<string, SessionUsageSummary> };
+          Object.assign(results, body.stats ?? {});
+        }
+      } catch {
+        // Stats stay out of the rows when the route does not answer.
+      }
+      if (!controller.signal.aborted) setStatsById(results);
+    })();
+    return () => controller.abort();
+  }, [open, history]);
 
   // Closing the popup folds every project's session list back to its first few rows.
   useEffect(() => {
@@ -479,36 +513,71 @@ export function ProjectControls({
             const active = session.id === currentSessionId;
             const title = sessionRowTitle(session);
             const state = sessionRunState(session, runningSessionIds);
+            const summary = statsById[session.id];
+            const cacheRate = summary ? cacheHitRatePercent(summary.tokens) : null;
+            const contextPercent = summary?.context?.percent;
+            const contextText = typeof contextPercent === "number" ? `${Math.round(contextPercent)}%` : null;
             return (
-              <button
-                key={session.id}
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => {
-                  setOpen(null);
-                  onOpenSession(session.id);
-                }}
-                title={title}
-                style={rowStyle(active)}
-                onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
-                onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
-              >
-                <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                  <span
-                    title={state ? t(sessionRunStateLabelKey(state)) : undefined}
-                    style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
-                  >
-                    {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
+              <div key={session.id} style={{ display: "flex", alignItems: "stretch" }}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={active}
+                  onClick={() => {
+                    setOpen(null);
+                    onOpenSession(session.id);
+                  }}
+                  title={title}
+                  style={{ ...rowStyle(active), flex: 1, minWidth: 0 }}
+                  onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
+                >
+                  <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                    <span
+                      title={state ? t(sessionRunStateLabelKey(state)) : undefined}
+                      style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
+                    >
+                      {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
+                    </span>
+                    <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
+                      {title}
+                    </span>
+                    {cacheRate ? (
+                      <span title={t("session.cacheHitRate")} style={{ color: "var(--text-muted)", fontSize: 10.5, flexShrink: 0 }}>
+                        {t("projectBar.statCache", { value: cacheRate })}
+                      </span>
+                    ) : null}
+                    {contextText ? (
+                      <span title={t("session.context")} style={{ color: "var(--text-muted)", fontSize: 10.5, flexShrink: 0 }}>
+                        {t("projectBar.statContext", { value: contextText })}
+                      </span>
+                    ) : null}
+                    <span style={{ color: "var(--text-dim)", fontSize: 11, flexShrink: 0 }}>
+                      {formatRelativeTime(session.modified, locale)}
+                    </span>
                   </span>
-                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
-                    {title}
-                  </span>
-                  <span style={{ color: "var(--text-dim)", fontSize: 11, flexShrink: 0 }}>
-                    {formatRelativeTime(session.modified, locale)}
-                  </span>
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onArchiveSession(session.id)}
+                  title={t("projectBar.archiveSession")}
+                  aria-label={`${t("projectBar.archiveSession")}: ${title}`}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
+                    cursor: "pointer", flexShrink: 0,
+                  }}
+                  onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3 13h5l1 2h6l1-2h5" />
+                    <path d="M5 5h14l2 8v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z" />
+                    <polyline points="9 10 12 13 15 10" />
+                    <line x1="12" y1="7" x2="12" y2="13" />
+                  </svg>
+                </button>
+              </div>
             );
           })}
         </div>

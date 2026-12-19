@@ -117,12 +117,6 @@ const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.
 const PreviewPanel = dynamic(() => import("./PreviewPanel").then((mod) => mod.PreviewPanel), { ssr: false });
 
 type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
-type AutoNameStatus =
-  | { kind: "idle" }
-  | { kind: "naming" }
-  | { kind: "success" }
-  | { kind: "error"; message: string };
-
 // app/globals.css: 36px, 44px on a phone or touch screen.
 const TOP_BAR_ICON_BUTTON_SIZE = "var(--top-bar-height)";
 
@@ -240,6 +234,23 @@ export function AppShell() {
     [selectedSession?.id, sessionsWithSelection],
   );
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  // Sessions archived from the history list: kept on the server's ui state, mirrored here so the list drops them at once.
+  const [archivedSessionIds, setArchivedSessionIds] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/sessions/ui-state", { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { state?: { sessions?: Record<string, { archivedAt?: number }> } } | null) => {
+        if (cancelled || !data?.state?.sessions) return;
+        const archived = new Set<string>();
+        for (const [id, flags] of Object.entries(data.state.sessions)) {
+          if (flags && typeof flags.archivedAt === "number") archived.add(id);
+        }
+        setArchivedSessionIds(archived);
+      })
+      .catch(() => { /* stay with what the list showed */ });
+    return () => { cancelled = true; };
+  }, []);
   const handleRunningSessionIdsChange = useCallback((ids: Set<string>) => {
     setRunningSessionIds((previous) => {
       if (previous.size === ids.size && [...ids].every((id) => previous.has(id))) return previous;
@@ -474,8 +485,6 @@ export function AppShell() {
     startPageVisibilityTracking();
   }, []);
 
-  const [autoNameStatus, setAutoNameStatus] = useState<AutoNameStatus>({ kind: "idle" });
-  const autoNameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const activeSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);
   activeSessionIdRef.current = selectedSession?.id ?? null;
   const [copiedSessionField, setCopiedSessionField] = useState<SessionCopyField | null>(null);
@@ -493,7 +502,6 @@ export function AppShell() {
   useEffect(() => {
     return () => {
       if (sessionCopyTimerRef.current) clearTimeout(sessionCopyTimerRef.current);
-      if (autoNameTimerRef.current) clearTimeout(autoNameTimerRef.current);
     };
   }, []);
 
@@ -516,6 +524,19 @@ export function AppShell() {
   useEffect(() => {
     if (rightPanelFullWidth) setActiveTopPanel(null);
   }, [rightPanelFullWidth]);
+
+  // A floating top panel (system prompt, tools, agents, branches, session info, debug)
+  // closes on a press anywhere outside it and its toggle buttons, not only on its own button.
+  useEffect(() => {
+    if (!activeTopPanel) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const path = event.composedPath();
+      if (path.some((node) => node instanceof HTMLElement && (node.dataset.topPanel !== undefined || node.dataset.topPanelToggle !== undefined))) return;
+      setActiveTopPanel(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [activeTopPanel]);
 
   // The full-screen minimap and the other phone panels never stack.
   useEffect(() => {
@@ -1366,42 +1387,6 @@ export function AppShell() {
     });
   }, [deliverSessionNotification, selectedSession, translate]);
 
-  const handleAutoName = useCallback(async () => {
-    const sessionId = selectedSession?.id;
-    if (!sessionId || autoNameStatus.kind === "naming") return;
-    if (autoNameTimerRef.current) clearTimeout(autoNameTimerRef.current);
-    setActiveTopPanel(null);
-    setAutoNameStatus({ kind: "naming" });
-
-    try {
-      const response = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/auto-name`, {
-        method: "POST",
-      });
-      const body = (await response.json().catch(() => ({}))) as { title?: string; error?: string };
-      if (!response.ok || !body.title) {
-        throw new Error(body.error || `HTTP ${response.status}`);
-      }
-
-      const title = body.title.trim();
-      setRefreshKey((key) => key + 1);
-      if (activeSessionIdRef.current !== sessionId) return;
-      setSelectedSession((current) => current?.id === sessionId ? { ...current, name: title } : current);
-      toolbarFeedRef.current?.renameSession(sessionId, title);
-      setAutoNameStatus({ kind: "success" });
-      autoNameTimerRef.current = setTimeout(() => setAutoNameStatus({ kind: "idle" }), 1800);
-    } catch (error) {
-      if (activeSessionIdRef.current !== sessionId) return;
-      const message = errorMessage(error);
-      setAutoNameStatus({ kind: "error", message });
-      autoNameTimerRef.current = setTimeout(() => setAutoNameStatus({ kind: "idle" }), 5000);
-    }
-  }, [autoNameStatus.kind, selectedSession?.id]);
-
-  useEffect(() => {
-    if (autoNameTimerRef.current) clearTimeout(autoNameTimerRef.current);
-    setAutoNameStatus({ kind: "idle" });
-  }, [selectedSession?.id]);
-
   const handleExplorerRefresh = useCallback(() => {
     setExplorerRefreshKey((k) => k + 1);
   }, []);
@@ -1885,16 +1870,50 @@ export function AppShell() {
       : null;
   const currentProjectName = currentProjectRoot ? projectNameOf(currentProjectRoot) : "";
   const { projects: addedProjects, addProject, removeProject } = useAddedProjects();
+  const visibleSessions = useMemo(
+    () => sessionCatalog.filter((session) => !archivedSessionIds.has(session.id)),
+    [sessionCatalog, archivedSessionIds],
+  );
   const projectList = useMemo(() => {
-    const merged = mergeProjects(listProjects(sessionCatalog, runningSessionIds), addedProjects);
+    const merged = mergeProjects(listProjects(visibleSessions, runningSessionIds), addedProjects);
     if (!currentProjectKey || !currentProjectRoot || merged.some((project) => project.key === currentProjectKey)) return merged;
     return [{ key: currentProjectKey, root: currentProjectRoot, name: currentProjectName, sessions: [], running: 0, latest: 0 }, ...merged];
-  }, [sessionCatalog, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName, addedProjects]);
+  }, [visibleSessions, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName, addedProjects]);
   const projectHistorySessions = useMemo(
-    () => (currentProjectKey ? projectHistory(sessionCatalog, currentProjectKey) : []),
-    [sessionCatalog, currentProjectKey],
+    () => (currentProjectKey ? projectHistory(visibleSessions, currentProjectKey) : []),
+    [visibleSessions, currentProjectKey],
   );
   const currentProjectSessionTitle = selectedSession ? sessionRowTitle(selectedSession) : translate("projectBar.newSession");
+
+  // Archive from the history list: the server's ui state records it (pinned/archived families),
+  // the list drops the session at once, and archiving the open session moves to its project's next one.
+  const handleArchiveSession = useCallback(async (sessionId: string) => {
+    try {
+      const response = await fetch("/api/sessions/ui-state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "set", ids: [sessionId], archived: true }),
+      });
+      if (!response.ok) return;
+    } catch {
+      return;
+    }
+    setArchivedSessionIds((previous) => {
+      const next = new Set(previous);
+      next.add(sessionId);
+      return next;
+    });
+    if (selectedSession?.id !== sessionId) return;
+    const next = projectHistory(
+      visibleSessions.filter((session) => session.id !== sessionId),
+      workspaceKeyOf(selectedSession),
+    )[0];
+    if (next) {
+      if (!sidebarControlRef.current?.openSession(next.id)) handleSelectSession(next);
+      return;
+    }
+    handleNewSession(`archive-${Date.now()}`, selectedSession.cwd, workspaceKeyOf(selectedSession));
+  }, [selectedSession, visibleSessions, handleSelectSession, handleNewSession]);
 
   const handleOpenProjectSession = useCallback((sessionId: string) => {
     if (selectedSession?.id === sessionId) return;
@@ -1906,7 +1925,7 @@ export function AppShell() {
   const handleAddProject = useCallback(async (target: { cwd: string; root: string; key: string }) => {
     addProject(target);
     // Enter the added project as picking it from the list does: its newest session, else a fresh composer.
-    const latest = projectHistory(sessionCatalog, target.key)[0];
+    const latest = projectHistory(visibleSessions, target.key)[0];
     if (latest) {
       if (!sidebarControlRef.current?.openSession(latest.id)) handleSelectSession(latest);
     } else if (sidebarControlRef.current) {
@@ -1918,7 +1937,7 @@ export function AppShell() {
     // A running dev server shows its preview right away; a project without one gets no preview tab.
     const url = (await probePreview(target.cwd)).url ?? (target.root !== target.cwd ? (await probePreview(target.root)).url : null);
     if (url) showPreviewTab(target.cwd, url);
-  }, [addProject, sessionCatalog, handleSelectSession, handleNewSession, isMobile, showPreviewTab]);
+  }, [addProject, visibleSessions, handleSelectSession, handleNewSession, isMobile, showPreviewTab]);
 
   const handleRemoveProject = useCallback((key: string) => {
     removeProject(key);
@@ -2064,6 +2083,7 @@ export function AppShell() {
         onFileEntryMoved={handleFileEntryMoved}
         onFileEntryDeleted={handleFileEntryDeleted}
         onOpenTerminal={handleOpenTerminal}
+        filesOnly
         explorerRefreshKey={explorerRefreshKey}
         onExplorerRefresh={handleExplorerRefresh}
         onAtMention={handleAtMention}
@@ -2213,6 +2233,7 @@ export function AppShell() {
     <button
       ref={agentsButtonRef}
       type="button"
+      data-top-panel-toggle="true"
       // On a narrow phone it sits outside the More menu, so it leaves that menu as it is.
       onClick={() => toggleTopPanel("agents", mobile && !isNarrowMobile)}
       disabled={!activeSessionFamily}
@@ -2306,87 +2327,11 @@ export function AppShell() {
           </svg>
           {!mobile && <span>{translate("history.label")}</span>}
         </button>
-        {(() => {
-          // 上下文压缩后当前消息可能不再包含 user 消息，需同时参考会话文件的消息总数。
-          const hasMessages = Boolean(
-            selectedSession
-            && ((sessionStats?.userMessages ?? 0) > 0 || selectedSession.messageCount > 0),
-          );
-          const disabled = !selectedSession || selectedSession.transient || !hasMessages || autoNameStatus.kind === "naming";
-          const isSuccess = autoNameStatus.kind === "success";
-          const isError = autoNameStatus.kind === "error";
-          const label = autoNameStatus.kind === "naming"
-            ? translate("title.generating")
-            : isSuccess
-              ? translate("title.updated")
-              : isError
-                ? translate("title.failed")
-                : translate("title.generate");
-          const title = !selectedSession || selectedSession.transient
-            ? translate("title.unsaved")
-            : !hasMessages
-              ? translate("title.noMessages")
-              : isError
-                ? autoNameStatus.message
-                : translate("title.generateSession");
-
-          return (
-            <button
-              type="button"
-              onClick={() => {
-                void handleAutoName();
-                if (mobile && isNarrowMobile) setMobileToolbarMoreOpen(true);
-              }}
-              disabled={disabled}
-              title={title}
-              aria-label={label}
-              style={{
-                display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-                width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
-                height: "100%", padding: mobile ? 0 : "0 12px",
-                background: "none", border: "none",
-                borderTop: "2px solid transparent",
-                borderRight: "1px solid var(--border)",
-                color: isError ? "var(--danger)" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)",
-                cursor: disabled ? "not-allowed" : "pointer",
-                opacity: disabled && autoNameStatus.kind !== "naming" ? 0.45 : 1,
-                flexShrink: 0, fontSize: 11, whiteSpace: "nowrap",
-              }}
-              onMouseEnter={(event) => {
-                if (disabled) return;
-                event.currentTarget.style.color = isError ? "var(--danger)" : "var(--text)";
-                event.currentTarget.style.background = "var(--bg-hover)";
-              }}
-              onMouseLeave={(event) => {
-                event.currentTarget.style.color = isError ? "var(--danger)" : isSuccess ? "var(--accent)" : disabled ? "var(--text-dim)" : "var(--text-muted)";
-                event.currentTarget.style.background = "none";
-              }}
-              data-mobile-toolbar-action={mobile ? "name" : undefined}
-            >
-              {autoNameStatus.kind === "naming" ? (
-                <svg className="animate-spin" width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-                  <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.25" />
-                  <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                </svg>
-              ) : isSuccess ? (
-                <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-              ) : (
-                <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="m15 4 5 5L7 22l-5-5Z" />
-                  <path d="m14 5 5 5" />
-                  <path d="M6 4V2M5 3H3M19 19v3M17.5 20.5h3" />
-                </svg>
-              )}
-              {!mobile && <span>{label}</span>}
-            </button>
-          );
-        })()}
         {!(mobile && isNarrowMobile) && renderAgentsButton(mobile)}
         {sessionHasBranches && (mobile ? (
           <button
             type="button"
+            data-top-panel-toggle="true"
             onClick={() => toggleTopPanel("branches", true)}
             title={translate("i18n.branches")}
             aria-label={translate("i18n.branches")}
@@ -2426,6 +2371,7 @@ export function AppShell() {
         <button
           ref={systemBtnRef}
           type="button"
+          data-top-panel-toggle="true"
           onClick={() => handleSystemInfoToggle("system", mobile)}
           disabled={mobile && !showChat}
           title={translate("system.prompt")}
@@ -2463,6 +2409,7 @@ export function AppShell() {
         </button>
         <button
           type="button"
+          data-top-panel-toggle="true"
           onClick={() => handleSystemInfoToggle("tools", mobile)}
           disabled={mobile && !showChat}
           title={translate("tools.title")}
@@ -2544,6 +2491,7 @@ export function AppShell() {
     return (
       <button
         type="button"
+        data-top-panel-toggle="true"
         onClick={() => toggleTopPanel("session")}
         disabled={!showChat || covered}
         tabIndex={covered ? -1 : undefined}
@@ -2714,6 +2662,7 @@ export function AppShell() {
       <button
         ref={debugButtonRef}
         type="button"
+        data-top-panel-toggle="true"
         onClick={() => toggleTopPanel("debug", mobile)}
         title={translate("debug.title")}
         aria-label={translate("debug.title")}
@@ -2763,6 +2712,7 @@ export function AppShell() {
         onSwitchProject={handleSwitchProject}
         onAddProject={handleAddProject}
         onRemoveProject={handleRemoveProject}
+        onArchiveSession={handleArchiveSession}
       />
     );
   };
@@ -3083,7 +3033,7 @@ export function AppShell() {
           )}
           {/* Top panel dropdown — shared, only one active at a time */}
           {activeTopPanel && topPanelPos && (
-            <div key={activeTopPanel} className="motion-open-down" style={{
+            <div key={activeTopPanel} data-top-panel="true" className="motion-open-down" style={{
               position: "fixed",
               top: topPanelPos.top,
               left: topPanelPos.left,

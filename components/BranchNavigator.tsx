@@ -347,12 +347,13 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
            title={t("i18n.branches")}
            aria-label={t("i18n.branches")}
           aria-pressed={open}
+          data-top-panel-toggle="true"
         >
           {branchIcon}
            {!compact && <span>{t("i18n.branches")}</span>}
         </button>
         {open && dropdownPos && (
-          <div style={{
+          <div data-top-panel="true" style={{
             position: "fixed",
             top: dropdownPos.top,
             left: dropdownPos.left,
@@ -413,7 +414,7 @@ export function BranchNavigator({ tree, activeLeafId, onLeafChange, inline, cont
 
       {/* Tree panel - overlay */}
       {open && (
-        <div className="motion-open-down" style={{
+        <div data-top-panel="true" className="motion-open-down" style={{
           position: "absolute",
           top: "100%",
           left: 0,

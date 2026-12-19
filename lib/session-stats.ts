@@ -21,6 +21,13 @@ export const MAX_SESSION_STATS_IDS = 200;
 /** Sessions the stats route reads before it yields the event loop to other requests. */
 export const SESSION_STATS_BATCH_SIZE = 20;
 
+/** How full the session's context window is, from the last assistant usage and its model's window. */
+export interface SessionContextUsageSummary {
+  tokens: number | null;
+  contextWindow: number | null;
+  percent: number | null;
+}
+
 /** One session's totals for the agent switcher (POST /api/sessions/stats). */
 export interface SessionUsageSummary {
   tokens: SessionFileStats["tokens"];
@@ -31,6 +38,8 @@ export interface SessionUsageSummary {
   /** Recorded settings of this session's active branch, not its profile defaults. */
   model?: SessionContext["model"];
   thinkingLevel?: string;
+  /** Context occupancy of the active branch; tokens/percent are null without a usable assistant usage. */
+  context?: SessionContextUsageSummary;
 }
 
 function emptyStats(): SessionFileStats {

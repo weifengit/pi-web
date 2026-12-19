@@ -1,4 +1,6 @@
 import { NextResponse } from "next/server";
+import { calculateContextTokens, getLastAssistantUsage } from "@earendil-works/pi-coding-agent";
+import { getModelRuntimeWithExtensions } from "@/lib/model-runtime";
 import { getRpcSession } from "@/lib/rpc-manager";
 import { getSessionSettings, openSessionManager, resolveSessionPath } from "@/lib/session-reader";
 import { computeSessionStats, MAX_SESSION_STATS_IDS, SESSION_STATS_BATCH_SIZE, type SessionUsageSummary } from "@/lib/session-stats";
@@ -24,6 +26,26 @@ interface CachedSummary {
 }
 
 const summaries = new WeakMap<SessionManagerLike, CachedSummary>();
+/** Model context windows by `provider/modelId`, from the shared runtime (fetched at most once per success). */
+let modelContextWindows: Map<string, number> | null = null;
+
+async function contextWindowFor(provider?: string, modelId?: string): Promise<number | null> {
+  if (!provider || !modelId) return null;
+  try {
+    if (!modelContextWindows) {
+      const runtime = await getModelRuntimeWithExtensions();
+      const available = await runtime.getAvailable();
+      const map = new Map<string, number>();
+      for (const model of available) {
+        if (model.contextWindow && model.contextWindow > 0) map.set(`${model.provider}/${model.id}`, model.contextWindow);
+      }
+      modelContextWindows = map;
+    }
+    return modelContextWindows.get(`${provider}/${modelId}`) ?? null;
+  } catch {
+    return null;
+  }
+}
 
 async function readSummary(id: string): Promise<SessionUsageSummary | null> {
   const rpc = getRpcSession(id);
@@ -43,13 +65,26 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
 
   const ownEntries = sideOwnEntries(entries);
   const stats = computeSessionStats(ownEntries);
+  const settings = getSessionSettings(entries, leafId);
   const summary: SessionUsageSummary = {
     tokens: stats.tokens,
     cost: stats.cost,
     toolCalls: stats.toolCalls,
     totalActiveMs: computeSessionTotalActiveMs(ownEntries as typeof entries),
-    ...getSessionSettings(entries, leafId),
+    ...settings,
   };
+  // Context occupancy like the chat's top bar: the last assistant usage over the model's window.
+  let contextTokens: number | null = null;
+  try {
+    const branch = typeof sm.getBranch === "function" ? sm.getBranch() : entries;
+    const usage = getLastAssistantUsage(branch as typeof entries);
+    contextTokens = usage ? calculateContextTokens(usage) : null;
+  } catch {
+    contextTokens = null;
+  }
+  const contextWindow = settings.model ? await contextWindowFor(settings.model.provider, settings.model.modelId) : null;
+  const contextPercent = contextTokens !== null && contextWindow ? (contextTokens / contextWindow) * 100 : null;
+  summary.context = { tokens: contextTokens, contextWindow, percent: contextPercent };
   summaries.set(sm, { entryCount: entries.length, lastEntryId, leafId, summary });
   return summary;
 }

@@ -26,6 +26,7 @@ function render(props = {}) {
     onSwitchProject: noop,
     onAddProject: noop,
     onRemoveProject: noop,
+    onArchiveSession: noop,
     ...props,
   })));
 }
