@@ -31,8 +31,9 @@ import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
 import { newPreviewTab, PREVIEW_TABS_KEY, restorePreviewTabs, type PreviewTab } from "./preview-tab-state";
-import { previewTabLabel } from "@/lib/preview-url";
-import { listProjects, projectHistory, projectSwitchTarget, type ProjectSummary } from "@/lib/project-controls";
+import { previewTabTitle } from "@/lib/preview-url";
+import { listProjects, mergeProjects, projectHistory, projectSwitchTarget, type ProjectSummary } from "@/lib/project-controls";
+import { useAddedProjects } from "@/hooks/useAddedProjects";
 import { ProjectControls } from "./ProjectControls";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
@@ -89,7 +90,7 @@ import type { BlockingExtensionUiRequest, SessionInfo } from "@/lib/types";
 import type { McpErrorResponse, ProjectTrustStatus } from "@/lib/api-types";
 import type { ChatInputHandle } from "./ChatInput";
 import type { AgentEndInfo, NewSessionChoices } from "@/hooks/useAgentSession";
-import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
+import { cacheHitRatePercent, formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
@@ -599,8 +600,8 @@ export function AppShell() {
       const toolbar = mobileToolbarRef.current;
       const path = event.composedPath();
       if (toolbar && path.includes(toolbar)) return;
-      // A project control's popup is portaled to body: a click in it belongs to the toolbar it came from.
-      if (path.some((node) => node instanceof HTMLElement && node.dataset.projectControlsPopup !== undefined)) return;
+      // A project control's popup and folder picker are portaled to body: a click in them belongs to the toolbar it came from.
+      if (path.some((node) => node instanceof HTMLElement && (node.dataset.projectControlsPopup !== undefined || node.dataset.directoryPicker !== undefined))) return;
       setMobileToolbarMoreOpen(false);
     };
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -707,7 +708,7 @@ export function AppShell() {
     })),
     ...previewTabs.map((tab) => ({
       id: tab.id,
-      label: previewTabLabel(tab.url) || translate("preview.title"),
+      label: previewTabTitle(tab.cwd, tab.url) || translate("preview.title"),
       filePath: tab.url || translate("preview.title"),
       kind: "preview" as const,
     })),
@@ -1829,11 +1830,12 @@ export function AppShell() {
       ? (activeProjectKeyRef.current ?? currentProjectCwd)
       : null;
   const currentProjectName = currentProjectRoot ? projectNameOf(currentProjectRoot) : "";
+  const { projects: addedProjects, addProject, removeProject } = useAddedProjects();
   const projectList = useMemo(() => {
-    const list = listProjects(sessionCatalog, runningSessionIds);
-    if (!currentProjectKey || !currentProjectRoot || list.some((project) => project.key === currentProjectKey)) return list;
-    return [{ key: currentProjectKey, root: currentProjectRoot, name: currentProjectName, sessions: [], running: 0, latest: 0 }, ...list];
-  }, [sessionCatalog, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName]);
+    const merged = mergeProjects(listProjects(sessionCatalog, runningSessionIds), addedProjects);
+    if (!currentProjectKey || !currentProjectRoot || merged.some((project) => project.key === currentProjectKey)) return merged;
+    return [{ key: currentProjectKey, root: currentProjectRoot, name: currentProjectName, sessions: [], running: 0, latest: 0 }, ...merged];
+  }, [sessionCatalog, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName, addedProjects]);
   const projectHistorySessions = useMemo(
     () => (currentProjectKey ? projectHistory(sessionCatalog, currentProjectKey) : []),
     [sessionCatalog, currentProjectKey],
@@ -1847,6 +1849,14 @@ export function AppShell() {
     if (target) handleSelectSession(target);
   }, [selectedSession?.id, sessionCatalog, handleSelectSession]);
 
+  const handleAddProject = useCallback((target: { cwd: string; root: string; key: string }) => {
+    addProject(target);
+  }, [addProject]);
+
+  const handleRemoveProject = useCallback((key: string) => {
+    removeProject(key);
+  }, [removeProject]);
+
   const handleProjectNewSession = useCallback(() => {
     if (!currentProjectCwd) return;
     if (sidebarControlRef.current) {
@@ -1859,6 +1869,8 @@ export function AppShell() {
   // Entering another project from the switch list: its newest session, or a fresh composer when it has none.
   const handleSwitchProject = useCallback((project: ProjectSummary) => {
     const latest = projectSwitchTarget(project);
+    // Already on this project's fresh composer: keep the draft there instead of starting another.
+    if (!latest && project.key === currentProjectKey) return;
     if (latest) {
       if (!sidebarControlRef.current?.openSession(latest.id)) handleSelectSession(latest);
     } else if (sidebarControlRef.current) {
@@ -1867,7 +1879,7 @@ export function AppShell() {
       handleNewSession(`ui-${Date.now()}`, project.root, project.key);
     }
     if (isMobile) setSidebarOpen(false);
-  }, [handleSelectSession, handleNewSession, isMobile]);
+  }, [handleSelectSession, handleNewSession, isMobile, currentProjectKey]);
 
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
@@ -2426,6 +2438,7 @@ export function AppShell() {
     const tokens = sessionStats?.tokens;
     const cost = sessionStats?.cost ?? 0;
     const costText = formatCostShort(cost);
+    const cacheHitRate = tokens ? cacheHitRatePercent(tokens) : null;
 
     let contextColor = "var(--text-muted)";
     let desktopContextText: string | null = null;
@@ -2457,6 +2470,7 @@ export function AppShell() {
     const hasMobileValues = Boolean(
       (tokens && (tokens.input > 0 || tokens.output > 0))
       || costText
+      || cacheHitRate
       || mobileContextText,
     );
 
@@ -2517,6 +2531,15 @@ export function AppShell() {
                 {formatCompactCount(tokens.output)}
               </span>
             )}
+            {cacheHitRate && (
+              <span
+                className="mobile-session-stat-cache"
+                title={`${translate("session.cacheHitRate")}: ${cacheHitRate}`}
+                style={{ flexShrink: 0 }}
+              >
+                {cacheHitRate}
+              </span>
+            )}
             {costText && (
               <span className="mobile-session-stat-cost" style={{ color: "var(--text)", fontWeight: 500, flexShrink: 0 }}>
                 {costText}
@@ -2551,12 +2574,18 @@ export function AppShell() {
                 {formatCompactCount(tokens.output)}
               </span>
             )}
-            {tokens && tokens.cacheRead > 0 && (
-              <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+            {tokens && (tokens.cacheRead > 0 || cacheHitRate) && (
+              <span
+                title={cacheHitRate
+                  ? `${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}  |  ${translate("session.cacheHitRate")}: ${cacheHitRate}`
+                  : `${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`}
+                style={{ display: "flex", alignItems: "center", gap: 4 }}
+              >
                 <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M8.5 5a3.5 3.5 0 1 1-1-2.45" /><polyline points="6.5 1.5 8.5 2.5 7.5 4.5" />
                 </svg>
-                {formatCompactCount(tokens.cacheRead)}
+                {tokens.cacheRead > 0 ? formatCompactCount(tokens.cacheRead) : null}
+                {cacheHitRate ? <span>{tokens.cacheRead > 0 ? "· " : ""}{cacheHitRate}</span> : null}
               </span>
             )}
             {costText && (
@@ -2665,6 +2694,8 @@ export function AppShell() {
         onOpenSession={handleOpenProjectSession}
         onNewSession={handleProjectNewSession}
         onSwitchProject={handleSwitchProject}
+        onAddProject={handleAddProject}
+        onRemoveProject={handleRemoveProject}
       />
     );
   };
@@ -3070,8 +3101,8 @@ export function AppShell() {
                        ...(sessionStats.cost > 0 ? [[translate("session.cost"), `$${sessionStats.cost.toFixed(4)}`]] : []),
                        ...(ctx?.contextWindow ? [[translate("session.context"), `${ctx.percent !== null ? `${ctx.percent.toFixed(1)}%` : "?"} / ${formatCompactCount(ctx.contextWindow)}`]] : []),
                        // Cache hit rate = cache reads / (input + cache writes + cache reads) — the denominator covers all input-class tokens.
-                       ...(sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite > 0 && sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite + sessionStats.tokens.input > 0
-                         ? [[translate("session.cacheHitRate"), `${(sessionStats.tokens.cacheRead / (sessionStats.tokens.cacheRead + sessionStats.tokens.cacheWrite + sessionStats.tokens.input) * 100).toFixed(1)}%`]]
+                       ...(cacheHitRatePercent(sessionStats.tokens)
+                        ? [[translate("session.cacheHitRate"), cacheHitRatePercent(sessionStats.tokens) as string]]
                          : []),
                     ];
                     const section = (

@@ -1,6 +1,7 @@
 import type { SessionInfo } from "./types";
 import { projectNameOf } from "./session-tree";
 import { workspaceKeyOf } from "./workspace-memory";
+import type { AddedProject } from "./added-projects";
 
 /**
  * Pure model behind the top bar's project switch, history and new-session
@@ -68,4 +69,35 @@ export function listProjects(sessions: readonly SessionInfo[], runningIds: Reado
 /** What entering a project opens: its newest session, or null to start a fresh composer there. */
 export function projectSwitchTarget(project: ProjectSummary): SessionInfo | null {
   return project.sessions[0] ?? null;
+}
+
+/** A project row in the switch popup: a session-derived project, or one the user added. */
+export interface ProjectListItem extends ProjectSummary {
+  /** True for a folder added from the popup that no session names yet (it can be removed). */
+  added?: boolean;
+  /** True when an added folder no longer validates. */
+  missing?: boolean;
+}
+
+/**
+ * The switch list's projects: every project sessions name (newest activity
+ * first), then added folders no session names yet (by name). An added folder a
+ * session already names is that project's row.
+ */
+export function mergeProjects(sessionProjects: readonly ProjectSummary[], added: readonly AddedProject[]): ProjectListItem[] {
+  const named = new Set(sessionProjects.map((project) => project.key));
+  const extras: ProjectListItem[] = added
+    .filter((entry) => !named.has(entry.key))
+    .map((entry) => ({
+      key: entry.key,
+      root: entry.root,
+      name: entry.name,
+      sessions: [],
+      running: 0,
+      latest: 0,
+      added: true,
+      ...(entry.missing ? { missing: true } : {}),
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return [...sessionProjects, ...extras];
 }

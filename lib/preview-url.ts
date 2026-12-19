@@ -1,3 +1,5 @@
+import { projectNameOf } from "./session-tree";
+
 /** Pure helpers for the project preview tab: accepted URLs and tab labels. */
 
 /**
@@ -29,4 +31,10 @@ export function previewTabLabel(url: string): string {
   } catch {
     return "";
   }
+}
+
+/** A preview tab's name: the project folder's name, else the address host. */
+export function previewTabTitle(cwd: string | null, url: string): string {
+  const name = cwd ? projectNameOf(cwd) : "";
+  return name || previewTabLabel(url);
 }

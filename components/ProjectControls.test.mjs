@@ -24,6 +24,8 @@ function render(props = {}) {
     onOpenSession: noop,
     onNewSession: noop,
     onSwitchProject: noop,
+    onAddProject: noop,
+    onRemoveProject: noop,
     ...props,
   })));
 }

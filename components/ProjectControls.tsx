@@ -4,14 +4,15 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
-import type { ProjectSummary } from "@/lib/project-controls";
+import type { ProjectListItem } from "@/lib/project-controls";
 import type { SessionInfo } from "@/lib/types";
+import { DirectoryPicker } from "./DirectoryPicker";
 import { sessionRowTitle } from "./SessionTree";
 
 interface Props {
   mobile: boolean;
-  /** Every project, newest activity first (the current project included even without sessions). */
-  projects: readonly ProjectSummary[];
+  /** Every project: session-derived ones newest activity first, then added folders; the current project included. */
+  projects: readonly ProjectListItem[];
   /** The current project's top-level sessions, newest first. */
   history: readonly SessionInfo[];
   activeProjectKey: string | null;
@@ -21,7 +22,9 @@ interface Props {
   runningSessionIds: ReadonlySet<string>;
   onOpenSession: (sessionId: string) => void;
   onNewSession: () => void;
-  onSwitchProject: (project: ProjectSummary) => void;
+  onSwitchProject: (project: ProjectListItem) => void;
+  onAddProject: (target: { cwd: string; root: string; key: string }) => void;
+  onRemoveProject: (key: string) => void;
 }
 
 type OpenMenu = "projects" | "history" | null;
@@ -161,15 +164,20 @@ export function ProjectControls({
   onOpenSession,
   onNewSession,
   onSwitchProject,
+  onAddProject,
+  onRemoveProject,
 }: Props) {
   const { t, locale } = useI18n();
   const [open, setOpen] = useState<OpenMenu>(null);
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [pickerBusy, setPickerBusy] = useState(false);
+  const [pickerError, setPickerError] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const projectButtonRef = useRef<HTMLButtonElement>(null);
   const historyButtonRef = useRef<HTMLButtonElement>(null);
   const projectPanelRef = useRef<HTMLDivElement>(null);
   const historyPanelRef = useRef<HTMLDivElement>(null);
-  const projectStyle = usePopoverStyle(open === "projects", projectButtonRef, projectPanelRef, 280);
+  const projectStyle = usePopoverStyle(open === "projects", projectButtonRef, projectPanelRef, 320);
   const historyStyle = usePopoverStyle(open === "history", historyButtonRef, historyPanelRef, 320);
 
   // A click outside the button and its panel closes the popup; Escape closes
@@ -198,6 +206,31 @@ export function ProjectControls({
 
   const toggle = (menu: Exclude<OpenMenu, null>) => setOpen((current) => (current === menu ? null : menu));
 
+  const addFromFolder = async (path: string) => {
+    if (pickerBusy) return;
+    setPickerBusy(true);
+    setPickerError(null);
+    try {
+      const response = await fetch("/api/cwd/validate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: path }),
+      });
+      const data = await response.json().catch(() => ({})) as { cwd?: string; projectRoot?: string; projectKey?: string; error?: string };
+      if (!response.ok || data.error || !data.cwd || !data.projectRoot || !data.projectKey) {
+        setPickerError(data.error ?? `HTTP ${response.status}`);
+        return;
+      }
+      onAddProject({ cwd: data.cwd, root: data.projectRoot, key: data.projectKey });
+      setPickerOpen(false);
+      setOpen("projects");
+    } catch (error) {
+      setPickerError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setPickerBusy(false);
+    }
+  };
+
   const projectPanel = open === "projects" ? (
     <div
       ref={projectPanelRef}
@@ -208,44 +241,97 @@ export function ProjectControls({
     >
       <div style={panelHeaderStyle}>
         <span>{t("projectBar.switchProject")}</span>
-        <span>{t("projectBar.projectCount", { count: projects.length })}</span>
+        <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
+          <span>{t("projectBar.projectCount", { count: projects.length })}</span>
+          <button
+            type="button"
+            onClick={() => { setPickerError(null); setPickerOpen(true); }}
+            title={t("projectBar.addProjectHint")}
+            aria-label={t("projectBar.addProject")}
+            style={{
+              background: "none",
+              border: "1px solid var(--border)",
+              borderRadius: 4,
+              color: "var(--text-muted)",
+              cursor: "pointer",
+              fontSize: 11,
+              padding: "2px 6px",
+              whiteSpace: "nowrap",
+            }}
+            onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
+          >
+            {t("projectBar.addProject")}
+          </button>
+        </span>
       </div>
       <div style={panelListStyle}>
         {projects.map((project) => {
           const current = project.key === activeProjectKey;
+          const missing = project.missing === true;
+          const latest = project.sessions[0];
+          const latestTitle = latest ? sessionRowTitle(latest) : "";
           return (
-            <button
-              key={project.key}
-              type="button"
-              role="option"
-              aria-selected={current}
-              onClick={() => {
-                setOpen(null);
-                onSwitchProject(project);
-              }}
-              title={`${project.name}\n${project.root}`}
-              style={rowStyle(current)}
-              onMouseEnter={(event) => { if (!current) event.currentTarget.style.background = "var(--bg-hover)"; }}
-              onMouseLeave={(event) => { event.currentTarget.style.background = current ? "var(--bg-selected)" : "transparent"; }}
-            >
-              <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-                <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
-                  {project.name}
+            <div key={project.key} style={{ display: "flex", alignItems: "stretch" }}>
+              <button
+                type="button"
+                role="option"
+                aria-selected={current}
+                disabled={missing}
+                onClick={() => {
+                  setOpen(null);
+                  onSwitchProject(project);
+                }}
+                title={`${project.name}\n${project.root}`}
+                style={{ ...rowStyle(current), flex: 1, minWidth: 0, ...(missing ? { opacity: 0.55, cursor: "default" } : {}) }}
+                onMouseEnter={(event) => { if (!current && !missing) event.currentTarget.style.background = "var(--bg-hover)"; }}
+                onMouseLeave={(event) => { event.currentTarget.style.background = current ? "var(--bg-selected)" : "transparent"; }}
+              >
+                <span style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
+                    {project.name}
+                  </span>
+                  {current && (
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
                 </span>
-                {current && (
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <polyline points="20 6 9 17 4 12" />
+                <span style={{ color: "var(--text-dim)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                  {project.root}
+                </span>
+                <span style={{ display: "flex", alignItems: "center", gap: 5, color: "var(--text-muted)", fontSize: 11, minWidth: 0 }}>
+                  <span style={{ flexShrink: 0 }}>
+                    {missing ? t("projectBar.projectMissing") : t("projectBar.sessionsCount", { count: project.sessions.length })}
+                  </span>
+                  {!missing && project.running > 0 ? <span style={{ flexShrink: 0 }}>· {t("projectBar.running", { count: project.running })}</span> : null}
+                  {!missing && latest ? (
+                    <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text-dim)" }} title={latestTitle}>
+                      · {t("projectBar.latest", { title: latestTitle })}
+                    </span>
+                  ) : null}
+                </span>
+              </button>
+              {project.added ? (
+                <button
+                  type="button"
+                  onClick={() => onRemoveProject(project.key)}
+                  title={t("projectBar.removeProject", { name: project.name })}
+                  aria-label={t("projectBar.removeProject", { name: project.name })}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
+                    cursor: "pointer", flexShrink: 0,
+                  }}
+                  onMouseEnter={(event) => { event.currentTarget.style.color = "var(--danger)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
                   </svg>
-                )}
-              </span>
-              <span style={{ color: "var(--text-dim)", fontSize: 11, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                {project.root}
-              </span>
-              <span style={{ color: "var(--text-muted)", fontSize: 11 }}>
-                {t("projectBar.sessionsCount", { count: project.sessions.length })}
-                {project.running > 0 ? ` · ${t("projectBar.running", { count: project.running })}` : ""}
-              </span>
-            </button>
+                </button>
+              ) : null}
+            </div>
           );
         })}
       </div>
@@ -315,7 +401,7 @@ export function ProjectControls({
   ) : null;
 
   return (
-    <div ref={rootRef} style={{ display: "flex", alignItems: "stretch", height: "100%" }} data-project-controls="true">
+    <div ref={rootRef} style={{ display: "flex", alignItems: "stretch", height: "100%", borderLeft: mobile ? undefined : "1px solid var(--border)" }} data-project-controls="true">
       <button
         ref={projectButtonRef}
         type="button"
@@ -383,6 +469,20 @@ export function ProjectControls({
       </button>
       {projectPanel && typeof document !== "undefined" ? createPortal(projectPanel, document.body) : null}
       {historyPanel && typeof document !== "undefined" ? createPortal(historyPanel, document.body) : null}
+      {pickerOpen ? (
+        <DirectoryPicker
+          initialPath={projects.find((project) => project.key === activeProjectKey)?.root}
+          busy={pickerBusy}
+          error={pickerError}
+          onCancel={() => {
+            if (!pickerBusy) {
+              setPickerOpen(false);
+              setPickerError(null);
+            }
+          }}
+          onSelect={(path) => { void addFromFolder(path); }}
+        />
+      ) : null}
     </div>
   );
 }

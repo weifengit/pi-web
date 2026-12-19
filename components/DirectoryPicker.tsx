@@ -236,6 +236,7 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
 
   return createPortal(
     <div
+      data-directory-picker="true"
       className="directory-picker-backdrop motion-open-backdrop"
       role="dialog"
       aria-modal="true"

@@ -25,6 +25,17 @@ export function formatSessionSummary(stats: { totalMessages: number; tokens: { t
   return [summary, ...(cost ? [cost] : [])].join(" · ");
 }
 
+/**
+ * Cache reads as a share of all input-class tokens (input + cache writes + cache
+ * reads): "85.3%". Null until any caching happened (cache reads or writes).
+ */
+export function cacheHitRatePercent(tokens: { input: number; cacheRead: number; cacheWrite: number }): string | null {
+  if (!(tokens.cacheRead + tokens.cacheWrite > 0)) return null;
+  const total = tokens.input + tokens.cacheRead + tokens.cacheWrite;
+  if (!(total > 0)) return null;
+  return `${(tokens.cacheRead / total * 100).toFixed(1)}%`;
+}
+
 /** 0s · 42s · 3m 5s · 1h 20m */
 export function formatActiveDuration(ms: number): string {
   if (ms <= 0) return "0s";
