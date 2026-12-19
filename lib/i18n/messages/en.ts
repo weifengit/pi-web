@@ -952,6 +952,7 @@ export const enMessages = {
   "preview.invalidUrl": "Enter an http:// or https:// address",
   "preview.waiting": "Waiting for the dev server…",
   "preview.waitingHint": "Start it in the terminal (for example npm run dev), and this page loads when it answers.",
+  "preview.empty": "Enter a dev server address above.",
   "preview.noProject": "Open a project to preview it.",
   "projectBar.switchProject": "Switch project",
   "projectBar.projectCount": "{count} · click a row to enter",

@@ -1,7 +1,7 @@
 import net from "node:net";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { normalizePreviewUrl } from "./preview-url";
+import { isLoopbackPreviewHostname, isLoopbackPreviewUrl, normalizePreviewUrl, rewriteLoopbackPreviewUrl } from "./preview-url";
 
 /**
  * Ports a dev server commonly listens on when the project names none. Only a
@@ -111,4 +111,47 @@ export async function detectPreview(cwd: string): Promise<{ url: string | null; 
   const live = await Promise.all(urls.map(async (url) => (await probePreviewUrl(url)) ? url : null));
   const candidates = live.filter((url): url is string => url !== null);
   return { url: candidates[0] ?? null, candidates };
+}
+
+export interface PreviewDetection {
+  url: string | null;
+  candidates: string[];
+  /**
+   * The loopback address of a dev server that answers only on this computer:
+   * a browser on another device cannot reach it at that address, and must be
+   * told to expose the dev server instead. Null when a candidate works for the
+   * requester or nothing answers.
+   */
+  loopbackOnly: string | null;
+}
+
+/**
+ * The preview a browser that reached Pi Web as `hostname` can load. A loopback
+ * candidate (`http://localhost:5173/`) is first pointed at `hostname` and
+ * probed there: a dev server listening on all interfaces then loads on the
+ * phone, while one bound to loopback alone is reported as `loopbackOnly` for
+ * the panel to explain. A loopback requester (same computer) gets the plain
+ * detection.
+ */
+export async function detectPreviewForHost(cwd: string, hostname: string | null): Promise<PreviewDetection> {
+  const detected = await detectPreview(cwd);
+  if (!hostname || isLoopbackPreviewHostname(hostname)) {
+    return { ...detected, loopbackOnly: null };
+  }
+  const reachable: string[] = [];
+  let loopbackOnly: string | null = null;
+  for (const candidate of detected.candidates) {
+    if (!isLoopbackPreviewUrl(candidate)) {
+      reachable.push(candidate);
+      continue;
+    }
+    const rewritten = rewriteLoopbackPreviewUrl(candidate, hostname);
+    if (await probePreviewUrl(rewritten)) reachable.push(rewritten);
+    else loopbackOnly ??= candidate;
+  }
+  return {
+    url: reachable[0] ?? null,
+    candidates: reachable,
+    loopbackOnly: reachable.length > 0 ? null : loopbackOnly,
+  };
 }

@@ -952,6 +952,7 @@ export const ruLocale: LocalePlugin = {
     "preview.invalidUrl": "Введите адрес http:// или https://",
     "preview.waiting": "Ожидание dev-сервера…",
     "preview.waitingHint": "Запустите его в терминале (например, npm run dev) — страница загрузится, когда он ответит.",
+    "preview.empty": "Введите выше адрес dev-сервера.",
     "preview.noProject": "Откройте проект, чтобы увидеть предпросмотр.",
     "projectBar.switchProject": "Сменить проект",
     "projectBar.projectCount": "{count} · нажмите строку, чтобы войти",

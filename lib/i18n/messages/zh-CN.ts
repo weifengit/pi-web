@@ -952,6 +952,7 @@ export const zhCNLocale: LocalePlugin = {
     "preview.invalidUrl": "请输入 http:// 或 https:// 地址",
     "preview.waiting": "正在等待开发服务器…",
     "preview.waitingHint": "在终端里启动它（例如 npm run dev），就绪后这里会自动加载。",
+    "preview.empty": "在上方输入开发服务器地址。",
     "preview.noProject": "打开一个项目后即可预览。",
     "projectBar.switchProject": "切换项目",
     "projectBar.projectCount": "{count} 个 · 点一行进入",

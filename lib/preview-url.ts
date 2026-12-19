@@ -38,3 +38,44 @@ export function previewTabTitle(cwd: string | null, url: string): string {
   const name = cwd ? projectNameOf(cwd) : "";
   return name || previewTabLabel(url);
 }
+
+/**
+ * Hostnames that name the computer running Pi Web rather than the browser's own
+ * device: a preview URL on one of them never works on a phone or another
+ * machine until it is rewritten to the address the browser reached Pi Web by.
+ */
+export function isLoopbackPreviewHostname(hostname: string): boolean {
+  const host = hostname.trim().replace(/^\[|\]$/g, "").toLowerCase();
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (host === "::1" || host === "0.0.0.0" || host === "::") return true;
+  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host);
+}
+
+export function isLoopbackPreviewUrl(url: string): boolean {
+  try {
+    return isLoopbackPreviewHostname(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Point a loopback preview URL at `hostname`, the host the browser is using to
+ * reach Pi Web, keeping its scheme, port and path. Other URLs, and a loopback
+ * `hostname` (the browser is on the same computer as Pi Web), come back as they
+ * are.
+ */
+export function rewriteLoopbackPreviewUrl(url: string, hostname: string): string {
+  const target = hostname.trim().replace(/^\[|\]$/g, "");
+  if (!target || isLoopbackPreviewHostname(target)) return url;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    return url;
+  }
+  if (!isLoopbackPreviewHostname(parsed.hostname)) return url;
+  const host = target.includes(":") ? `[${target}]` : target;
+  const port = parsed.port ? `:${parsed.port}` : "";
+  return `${parsed.protocol}//${host}${port}${parsed.pathname}${parsed.search}${parsed.hash}`;
+}

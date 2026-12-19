@@ -125,6 +125,25 @@ type AutoNameStatus =
 
 // app/globals.css: 36px, 44px on a phone or touch screen.
 const TOP_BAR_ICON_BUTTON_SIZE = "var(--top-bar-height)";
+
+/**
+ * The project's live dev server from the server's probe: the address this
+ * browser can load (`url`), or the loopback address of a dev server that
+ * answers only on this computer (`loopbackOnly`), which the panel explains.
+ */
+async function probePreview(cwd: string): Promise<{ url: string | null; loopbackOnly: string | null }> {
+  try {
+    const response = await fetch(`/api/preview?cwd=${encodeURIComponent(cwd)}`, { cache: "no-store" });
+    if (!response.ok) return { url: null, loopbackOnly: null };
+    const data = await response.json() as { url?: string | null; loopbackOnly?: string | null };
+    return {
+      url: typeof data.url === "string" && data.url ? data.url : null,
+      loopbackOnly: typeof data.loopbackOnly === "string" && data.loopbackOnly ? data.loopbackOnly : null,
+    };
+  } catch {
+    return { url: null, loopbackOnly: null };
+  }
+}
 const AGENT_PANEL_WIDTH = 420;
 // pi's built-in tools that never change a file; any other tool may (#1144).
 const READ_ONLY_TOOL_NAMES = new Set(PRESET_READ_ONLY);
@@ -682,6 +701,8 @@ export function AppShell() {
   const [terminalsRestored, setTerminalsRestored] = useState(false);
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
   const [previewTabsRestored, setPreviewTabsRestored] = useState(false);
+  // A preview tab whose dev server answers only on this computer's loopback: its address, for the panel's notice.
+  const [previewBlockedUrls, setPreviewBlockedUrls] = useState<Record<string, string>>({});
   // Subagent tabs remain open within a project; side tabs follow their main session.
   const [agentTabs, setAgentTabs] = useState<{ sessionId: string; label: string; side?: boolean }[]>([]);
   const sideTabOwnerRef = useRef<string | null>(null);
@@ -1528,18 +1549,51 @@ export function AppShell() {
   }, [terminalTabs, isMobile]);
 
   // The project preview: one tab per project folder, an iframe on its dev server.
-  const handleOpenPreview = useCallback((cwd: string | null) => {
+  // Shows the right-panel preview tab for a project folder: the existing one, or a
+  // new one on the given address. `blockedUrl` marks a dev server that answers
+  // only on this computer's loopback, for the panel's notice instead of an iframe.
+  const showPreviewTab = useCallback((cwd: string | null, url: string, blockedUrl = "") => {
     const target = cwd ?? activeCwd;
     const existing = previewTabs.find((tab) => tab.cwd === target);
-    const tab = existing ?? newPreviewTab(target);
+    const tab = existing ?? newPreviewTab(target, url);
     if (!existing) setPreviewTabs((tabs) => [...tabs, tab]);
+    else if (!existing.url) setPreviewTabs((tabs) => tabs.map((item) => (item.id === tab.id ? { ...item, url } : item)));
     setActiveFileTabId(tab.id);
     setRightPanelOpen(true);
     if (isMobile) setSidebarOpen(false);
+    setPreviewBlockedUrls((current) => {
+      if (blockedUrl) return { ...current, [tab.id]: blockedUrl };
+      if (!(tab.id in current)) return current;
+      const next = { ...current };
+      delete next[tab.id];
+      return next;
+    });
   }, [previewTabs, activeCwd, isMobile]);
+
+  // The preview button: only a project whose dev server answers gets a preview tab;
+  // without one nothing opens — no empty "waiting for the dev server" panel.
+  const handleOpenPreview = useCallback(async (cwd: string | null) => {
+    const target = cwd ?? activeCwd;
+    if (!target) return;
+    const existing = previewTabs.find((tab) => tab.cwd === target);
+    if (existing?.url) {
+      showPreviewTab(target, existing.url);
+      return;
+    }
+    const probed = await probePreview(target);
+    if (probed.url) showPreviewTab(target, probed.url);
+    else if (probed.loopbackOnly) showPreviewTab(target, probed.loopbackOnly, probed.loopbackOnly);
+  }, [previewTabs, activeCwd, showPreviewTab]);
 
   const handlePreviewUrlChange = useCallback((id: string, url: string) => {
     setPreviewTabs((tabs) => tabs.map((tab) => (tab.id === id ? { ...tab, url } : tab)));
+    if (!url) return;
+    setPreviewBlockedUrls((current) => {
+      if (!(id in current)) return current;
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
   }, []);
 
   // A terminal's + button: another shell in the same folder, in a tab of its own.
@@ -1849,9 +1903,22 @@ export function AppShell() {
     if (target) handleSelectSession(target);
   }, [selectedSession?.id, sessionCatalog, handleSelectSession]);
 
-  const handleAddProject = useCallback((target: { cwd: string; root: string; key: string }) => {
+  const handleAddProject = useCallback(async (target: { cwd: string; root: string; key: string }) => {
     addProject(target);
-  }, [addProject]);
+    // Enter the added project as picking it from the list does: its newest session, else a fresh composer.
+    const latest = projectHistory(sessionCatalog, target.key)[0];
+    if (latest) {
+      if (!sidebarControlRef.current?.openSession(latest.id)) handleSelectSession(latest);
+    } else if (sidebarControlRef.current) {
+      sidebarControlRef.current.startNewSessionIn({ cwd: target.cwd, projectKey: target.key, projectRoot: target.root });
+    } else {
+      handleNewSession(`ui-${Date.now()}`, target.cwd, target.key);
+    }
+    if (isMobile) setSidebarOpen(false);
+    // A running dev server shows its preview right away; a project without one gets no preview tab.
+    const url = (await probePreview(target.cwd)).url ?? (target.root !== target.cwd ? (await probePreview(target.root)).url : null);
+    if (url) showPreviewTab(target.cwd, url);
+  }, [addProject, sessionCatalog, handleSelectSession, handleNewSession, isMobile, showPreviewTab]);
 
   const handleRemoveProject = useCallback((key: string) => {
     removeProject(key);
@@ -2709,7 +2776,7 @@ export function AppShell() {
     return (
       <button
         type="button"
-        onClick={() => { if (cwd) handleOpenPreview(cwd); }}
+        onClick={() => { if (cwd) void handleOpenPreview(cwd); }}
         disabled={disabled}
         aria-controls="file-panel"
         aria-expanded={rightPanelOpen && activePreviewTab !== null}
@@ -3538,8 +3605,7 @@ export function AppShell() {
             <div key={tab.id} hidden={tab.id !== activeFileTabId} style={{ width: "100%", height: "100%" }}>
               <PreviewPanel
                 tab={tab}
-                active={rightPanelOpen && tab.id === activeFileTabId}
-                cwd={tab.cwd ?? activeCwd}
+                blockedUrl={previewBlockedUrls[tab.id]}
                 onUrlChange={handlePreviewUrlChange}
               />
             </div>

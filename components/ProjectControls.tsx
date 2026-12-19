@@ -31,6 +31,8 @@ type OpenMenu = "projects" | "history" | null;
 
 const PANEL_MARGIN = 8;
 const PANEL_GAP = 6;
+/** Where the add-project folder picker starts, whatever project is open. */
+const ADD_PROJECT_START_PATH = "/Users/sonoma/code";
 
 /** A popover under (or over) its button, clamped inside the viewport; portaled to body. */
 function usePopoverStyle(
@@ -223,7 +225,7 @@ export function ProjectControls({
       }
       onAddProject({ cwd: data.cwd, root: data.projectRoot, key: data.projectKey });
       setPickerOpen(false);
-      setOpen("projects");
+      setOpen(null);
     } catch (error) {
       setPickerError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -471,7 +473,7 @@ export function ProjectControls({
       {historyPanel && typeof document !== "undefined" ? createPortal(historyPanel, document.body) : null}
       {pickerOpen ? (
         <DirectoryPicker
-          initialPath={projects.find((project) => project.key === activeProjectKey)?.root}
+          initialPath={ADD_PROJECT_START_PATH}
           busy={pickerBusy}
           error={pickerError}
           onCancel={() => {

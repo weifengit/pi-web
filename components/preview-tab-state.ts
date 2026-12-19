@@ -24,7 +24,7 @@ function normalizeUrl(url: unknown): string {
   }
 }
 
-/** Restores saved preview tabs after a reload: a tab without a usable URL stays, waiting (empty). */
+/** Restores saved preview tabs after a reload: a tab without a usable http(s) URL is dropped, never an empty panel. */
 export function restorePreviewTabs(raw: string | null): { tabs: PreviewTab[]; activeId: string | null; open: boolean } {
   try {
     const saved = JSON.parse(raw ?? "null");
@@ -32,9 +32,11 @@ export function restorePreviewTabs(raw: string | null): { tabs: PreviewTab[]; ac
     for (const tab of Array.isArray(saved?.tabs) ? saved.tabs : []) {
       if (tab && typeof tab.id === "string" && /^[a-f0-9]{32}$/.test(tab.id)
         && !tabs.some((existing) => existing.id === tab.id)) {
+        const url = normalizeUrl(tab.url);
+        if (!url) continue;
         tabs.push({
           id: tab.id,
-          url: normalizeUrl(tab.url),
+          url,
           cwd: typeof tab.cwd === "string" && tab.cwd.trim() ? tab.cwd : null,
         });
       }

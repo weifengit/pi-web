@@ -952,6 +952,7 @@ export const koLocale: LocalePlugin = {
     "preview.invalidUrl": "http:// 또는 https:// 주소를 입력하세요",
     "preview.waiting": "개발 서버를 기다리는 중…",
     "preview.waitingHint": "터미널에서 실행하세요(예: npm run dev). 응답하면 여기에 자동으로 표시됩니다.",
+    "preview.empty": "위에 개발 서버 주소를 입력하세요.",
     "preview.noProject": "미리보려면 프로젝트를 여세요.",
     "projectBar.switchProject": "프로젝트 전환",
     "projectBar.projectCount": "{count}개 · 행을 눌러 이동",

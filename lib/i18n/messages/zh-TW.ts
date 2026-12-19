@@ -952,6 +952,7 @@ export const zhTWLocale: LocalePlugin = {
     "preview.invalidUrl": "請輸入 http:// 或 https:// 位址",
     "preview.waiting": "正在等待開發伺服器…",
     "preview.waitingHint": "在終端機中啟動它（例如 npm run dev），就緒後這裡會自動載入。",
+    "preview.empty": "在上方輸入開發伺服器位址。",
     "preview.noProject": "開啟一個專案後即可預覽。",
     "projectBar.switchProject": "切換專案",
     "projectBar.projectCount": "{count} 個 · 點一行進入",

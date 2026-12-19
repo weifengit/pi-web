@@ -7,7 +7,7 @@ const { newPreviewTab, PREVIEW_TABS_KEY, restorePreviewTabs } = await createJiti
 const idA = "a".repeat(32);
 const idB = "b".repeat(32);
 
-test("saved preview tabs come back with their URL and folder; a bad URL waits without one", () => {
+test("saved preview tabs come back with their URL and folder; a bad URL is dropped", () => {
   const raw = JSON.stringify({
     tabs: [
       { id: idA, url: "http://localhost:5173/", cwd: "/work/alpha" },
@@ -21,12 +21,10 @@ test("saved preview tabs come back with their URL and folder; a bad URL waits wi
   assert.deepEqual(restorePreviewTabs(raw), {
     tabs: [
       { id: idA, url: "http://localhost:5173/", cwd: "/work/alpha" },
-      { id: idB, url: "", cwd: "/work/beta" },
     ],
     activeId: idA,
     open: true,
   });
-  assert.equal(restorePreviewTabs(raw).tabs[1].url, "");
   assert.equal(PREVIEW_TABS_KEY, "pi-web:preview-tabs");
 });
 
