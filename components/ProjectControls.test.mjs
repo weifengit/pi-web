@@ -179,3 +179,15 @@ test("projects without a live preview still open a maximized empty preview view;
   assert.match(shellSource, /hiddenProjectKeys\.has\(project\.key\)/);
   assert.match(shellSource, /next\.add\(key\)/);
 });
+
+
+test("opening the add-project folder picker closes the project switch popup first", () => {
+  const addAt = projectControlsSource.indexOf('data-project-add="true"');
+  const addStart = projectControlsSource.lastIndexOf("<button", addAt);
+  const addEnd = projectControlsSource.indexOf("</button>", addAt);
+  const addButton = projectControlsSource.slice(addStart, addEnd);
+  assert.match(addButton, /setOpen\(false\)/);
+  assert.match(addButton, /setPickerOpen\(true\)/);
+  assert.ok(addButton.indexOf("setOpen(false)") < addButton.indexOf("setPickerOpen(true)"));
+  assert.match(projectControlsSource, /zIndex: 1200/);
+});

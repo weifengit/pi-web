@@ -437,7 +437,13 @@ export function ProjectControls({
         </button>
         <button
           type="button"
-          onClick={() => { setPickerError(null); setPickerOpen(true); }}
+          onClick={() => {
+            // The switch popup sits above the modal layer; close it first so it
+            // never covers the folder picker this action opens.
+            setOpen(false);
+            setPickerError(null);
+            setPickerOpen(true);
+          }}
           title={t("projectBar.addProjectHint")}
           aria-label={t("projectBar.addProject")}
           data-project-add="true"
