@@ -1,0 +1,106 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { createJiti } from "jiti";
+
+const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
+const React = await jiti.import("react");
+const { renderToStaticMarkup } = await jiti.import("react-dom/server");
+const { I18nProvider } = await jiti.import("@/hooks/useI18n");
+const { SessionUsagePanel } = await jiti.import("./SessionUsagePanel.tsx");
+
+const h = React.createElement;
+
+function stats(tokens, model = { provider: "commandcode", modelId: "deepseek/deepseek-v4.1-flash" }) {
+  return {
+    sessionId: "s1",
+    userMessages: 3,
+    assistantMessages: 3,
+    toolCalls: 2,
+    toolResults: 2,
+    totalMessages: 6,
+    tokens,
+    cost: 0,
+    costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    model,
+  };
+}
+
+const context = (percent) => ({ percent, contextWindow: 1_000_000, tokens: 1_000_000 });
+
+test("the usage panel shows a clear bill table with unit prices, costs and cost shares", () => {
+  const usage = stats({ input: 891_370, output: 200_171, cacheRead: 50_618_624, cacheWrite: 0, total: 51_710_165 });
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(51.1),
+    onRefreshPrice: () => {},
+  })));
+  assert.match(html, /Tokens &amp; cost/);
+  assert.match(html, /DeepSeek official peak price; off-peak is half price/);
+  for (const header of ["Item", "Tokens", "Unit price", "Cost", "Cost share"]) {
+    assert.ok(html.includes(`>${header}<`), header);
+  }
+  assert.match(html, /891,370/);
+  assert.match(html, /50,618,624/);
+  assert.match(html, /200,171/);
+  assert.match(html, /51,710,165/);
+  assert.match(html, /¥2\/M/);
+  assert.match(html, /¥0\.04\/M/);
+  assert.match(html, /¥8\/M/);
+  assert.match(html, /¥1\.78/);
+  assert.match(html, /¥2\.02/);
+  assert.match(html, /¥1\.60/);
+  assert.match(html, /¥5\.41/);
+  assert.match(html, /33\.0%/);
+  assert.match(html, /37\.4%/);
+  assert.match(html, /29\.6%/);
+  assert.match(html, /100%/);
+  assert.match(html, /Session health/);
+  assert.match(html, /Healthy/);
+  assert.doesNotMatch(html, /Switch recommended/);
+  assert.match(html, /¥7\.29|Off-peak cost/);
+  assert.match(html, /51\.1% \/ 1\.0M/);
+});
+
+test("the 79.13M / 94% example gets a switch-recommended flag and clear reasons", () => {
+  const usage = stats({ input: 4_396_291, output: 350_592, cacheRead: 74_383_360, cacheWrite: 0, total: 79_130_243 });
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(59),
+  })));
+  assert.match(html, /Switch recommended/);
+  assert.match(html, /Needs attention/);
+  assert.match(html, /Cache hit rate below 95% with uncached input over 5%/);
+  assert.match(html, /Unit token cost is high/);
+  assert.match(html, /¥14\.57/);
+  assert.match(html, /¥7\.29/);
+  assert.match(html, /¥0\.184\/M/);
+});
+
+test("a live models.dev price names its provider and prices in USD", () => {
+  const usage = stats(
+    { input: 1_000_000, output: 100_000, cacheRead: 1_000_000, cacheWrite: 0, total: 2_100_000 },
+    { provider: "commandcode", modelId: "openai/gpt-5.4" },
+  );
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(30),
+    livePrice: {
+      source: "models.dev",
+      currency: "USD",
+      providerId: "openai",
+      providerName: "OpenAI",
+      modelId: "gpt-5.4",
+      modelName: "GPT-5.4",
+      input: 2.5,
+      output: 15,
+      cacheRead: 0.25,
+      cacheWrite: 0,
+      fetchedAt: Date.now(),
+    },
+  })));
+  assert.match(html, /Live price: models\.dev \(OpenAI\) · updated/);
+  assert.match(html, /\$2\.5\/M/);
+  assert.match(html, /\$15\/M/);
+  assert.match(html, /\$4\.25/);
+  assert.match(html, /58\.8%/);
+});

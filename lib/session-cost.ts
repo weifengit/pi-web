@@ -22,6 +22,19 @@ export interface OfficialPriceTable extends SessionCostRates {
   offPeakFactor: number;
 }
 
+/** One model's live price list, fetched from models.dev or carried in from the route. */
+export interface LiveModelPrice extends SessionCostRates {
+  source: string;
+  currency: SessionCostCurrency;
+  modelId: string;
+  providerId?: string;
+  providerName?: string;
+  modelName?: string;
+  offPeakFactor?: number;
+  /** When the catalog snapshot behind this price was fetched (ms epoch). */
+  fetchedAt?: number;
+}
+
 /** DeepSeek V4.1 Flash official peak pricing, from the operator's price table. */
 export const DEEPSEEK_V41_FLASH_OFFICIAL: OfficialPriceTable = {
   currency: "CNY",
@@ -55,6 +68,8 @@ export interface SessionCostInput {
     cacheWrite: number;
   };
   model?: SessionCostModel | null;
+  /** Latest live price for the model (models.dev); wins over the built-in official list. */
+  price?: LiveModelPrice | null;
 }
 
 export interface SessionCostLine {
@@ -62,11 +77,18 @@ export interface SessionCostLine {
   tokens: number;
   cost: number | null;
   ratePerMillion: number | null;
+  /** This line's share of the total cost (0–100); null when no cost was billed. */
+  costShare: number | null;
 }
 
 export interface SessionCostEstimate {
   currency: SessionCostCurrency;
-  source: "official" | "usage";
+  source: "official" | "live" | "usage";
+  providerName?: string;
+  modelName?: string;
+  /** When the live price catalog was fetched (ms epoch). */
+  fetchedAt?: number;
+  offPeakFactor?: number;
   lines: SessionCostLine[];
   peakTotal: number;
   offPeakTotal?: number;
@@ -98,7 +120,9 @@ function tokenTotal(tokens: SessionCostTokens): number {
 function sharesAndRate(tokens: SessionCostTokens, total: number, peakTotal: number) {
   const inputClass = tokens.input + tokens.cacheRead + tokens.cacheWrite;
   return {
-    cacheHitRate: inputClass > 0 ? (tokens.cacheRead / inputClass) * 100 : null,
+    cacheHitRate: tokens.cacheRead + tokens.cacheWrite > 0 && inputClass > 0
+      ? (tokens.cacheRead / inputClass) * 100
+      : null,
     uncachedShare: total > 0 ? (tokens.input / total) * 100 : null,
     outputShare: total > 0 ? (tokens.output / total) * 100 : null,
     costPerMillion: total > 0 ? (peakTotal / total) * 1_000_000 : null,
@@ -118,25 +142,53 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
   const reportedCost = input.cost ?? 0;
   if (total <= 0 && !(reportedCost > 0)) return null;
 
+  const live = input.price && (
+    input.price.input > 0 || input.price.output > 0 || input.price.cacheRead > 0 || input.price.cacheWrite > 0
+  ) ? input.price : null;
   const official = officialPricingForModel(input.model);
-  if (official && total > 0) {
-    const lines: SessionCostLine[] = LINE_KEYS.map((key) => {
+  // A gateway re-listing DeepSeek V4.1 Flash does not replace DeepSeek's official
+  // CNY peak/off-peak list; only DeepSeek's own models.dev entry may update it live.
+  const liveIsOfficialProvider = Boolean(
+    official && live && (live.providerId ?? "").trim().toLowerCase() === "deepseek",
+  );
+  const list = live && (!official || liveIsOfficialProvider)
+    ? live
+    : official
+      ? {
+          ...official,
+          source: "official",
+          modelId: input.model?.modelId ?? "",
+          ...(input.model?.provider ? { providerId: input.model.provider } : {}),
+        }
+      : null;
+  if (list && total > 0) {
+    const rawLines: SessionCostLine[] = LINE_KEYS.map((key) => {
       const count = tokens[key];
-      const rate = official[key];
+      const rate = list[key];
       return {
         key,
         tokens: count,
         cost: (count * rate) / 1_000_000,
         ratePerMillion: rate,
+        costShare: null,
       };
     });
-    const peakTotal = lines.reduce((sum, line) => sum + (line.cost ?? 0), 0);
+    const peakTotal = rawLines.reduce((sum, line) => sum + (line.cost ?? 0), 0);
+    const lines = rawLines.map((line) => ({
+      ...line,
+      costShare: peakTotal > 0 && line.cost !== null ? (line.cost / peakTotal) * 100 : null,
+    }));
+    const officialSource = list.source === "official";
     return {
-      currency: official.currency,
-      source: "official",
+      currency: list.currency,
+      source: officialSource ? "official" : "live",
+      ...(list.providerName ? { providerName: list.providerName } : {}),
+      ...(list.modelName ? { modelName: list.modelName } : {}),
+      ...(list.fetchedAt !== undefined ? { fetchedAt: list.fetchedAt } : {}),
+      ...(list.offPeakFactor !== undefined ? { offPeakFactor: list.offPeakFactor } : {}),
       lines,
       peakTotal,
-      offPeakTotal: peakTotal * official.offPeakFactor,
+      ...(list.offPeakFactor !== undefined ? { offPeakTotal: peakTotal * list.offPeakFactor } : {}),
       ...sharesAndRate(tokens, total, peakTotal),
     };
   }
@@ -146,6 +198,7 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
     ? breakdown.input + breakdown.output + breakdown.cacheRead + breakdown.cacheWrite
     : 0;
   if (breakdown && breakdownSum > 0) {
+    const peakTotal = reportedCost > 0 ? reportedCost : breakdownSum;
     const lines: SessionCostLine[] = LINE_KEYS.map((key) => {
       const count = tokens[key];
       const cost = breakdown[key];
@@ -155,9 +208,9 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
         cost,
         // Effective price the provider charged for this line, per million tokens.
         ratePerMillion: count > 0 ? (cost / count) * 1_000_000 : null,
+        costShare: peakTotal > 0 ? (cost / peakTotal) * 100 : null,
       };
     });
-    const peakTotal = reportedCost > 0 ? reportedCost : breakdownSum;
     return {
       currency: "USD",
       source: "usage",
@@ -204,7 +257,7 @@ export function formatCostPerMillion(value: number, currency: SessionCostCurrenc
   return `${symbolOf(currency)}${trimNumber(value, 3)}/M`;
 }
 
-/** 5.56%: a share of tokens. */
-export function formatSharePercent(value: number | null | undefined): string | null {
-  return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(2)}%` : null;
+/** 5.56%: a share of tokens or cost; `digits` defaults to two decimals. */
+export function formatSharePercent(value: number | null | undefined, digits = 2): string | null {
+  return typeof value === "number" && Number.isFinite(value) ? `${value.toFixed(digits)}%` : null;
 }

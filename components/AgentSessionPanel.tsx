@@ -6,8 +6,9 @@ import { useI18n } from "@/hooks/useI18n";
 import { canDeleteFamilyMember, countRunningSubagents, sideChatTitle } from "@/lib/session-family";
 import { MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
 import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
-import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
+import { estimateSessionCost, formatSessionCost, type LiveModelPrice } from "@/lib/session-cost";
 import { sessionCostItemDetailLines, sessionCostMetricRows } from "@/lib/session-cost-display";
+import { useModelPrice } from "@/hooks/useModelPrice";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
 import { DeleteConfirm } from "./SessionTree";
 import { TrashIcon } from "./SidebarIcons";
@@ -97,13 +98,14 @@ function useAgentUsage(ids: readonly string[], runningKey: string): Record<strin
   return usage;
 }
 
-function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string): string {
+function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string, price: LiveModelPrice | null = null): string {
   const { tokens } = usage;
   const estimate = estimateSessionCost({
     tokens,
     cost: usage.cost,
     costBreakdown: usage.costBreakdown,
     model: usage.model ?? null,
+    price,
   });
   return [
     `${t("session.totalActive")}: ${formatActiveDuration(usage.totalActiveMs)}`,
@@ -126,18 +128,20 @@ function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string):
 
 function UsageLine({ usage, style }: { usage: SessionUsageSummary; style?: React.CSSProperties }) {
   const { locale, t } = useI18n();
+  const { price } = useModelPrice(usage.model ?? null);
   const estimate = estimateSessionCost({
     tokens: usage.tokens,
     cost: usage.cost,
     costBreakdown: usage.costBreakdown,
     model: usage.model ?? null,
+    price,
   });
   const cost = estimate
     ? formatSessionCost(estimate.peakTotal, estimate.currency)
     : formatCostShort(usage.cost);
   return (
     <span
-      title={usageTooltip(usage, t, locale)}
+      title={usageTooltip(usage, t, locale, price)}
       style={{ display: "flex", alignItems: "center", gap: 10, minWidth: 0, color: "var(--text-dim)", fontSize: 11, fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap", ...style }}
     >
       {usage.totalActiveMs > 0 && (

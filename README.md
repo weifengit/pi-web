@@ -10,7 +10,7 @@ Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi)
 
 ## Features
 
-- **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details. The token usage area breaks costs down by uncached input, cache read and output, with peak and off-peak estimates for DeepSeek V4.1 Flash.
+- **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details. The token usage area breaks costs down by uncached input, cache read and output with unit prices and cost shares, syncs live prices from models.dev across vendors (with a refresh button), keeps DeepSeek V4.1 Flash's official CNY peak/off-peak list, and scores the conversation 0–100 with a suggestion when it is time to switch chats.
 - **Two ways to branch**: **New session** creates an independent session file from an earlier message; **Edit from here** creates a branch inside the current session.
 - **Reference another session**: type `#` in the composer, choose a conversation, and include its bounded transcript as historical context in your message.
 - **Sound settings**: the composer's speaker key opens volume, separate completion/interruption sounds with preview, duration (once / 1 minute / until stopped / custom) and a stop key.

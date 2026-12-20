@@ -37,7 +37,8 @@ export function sessionCostItemDetailLines(estimate: SessionCostEstimate, t: Tra
     const rate = line.ratePerMillion !== null && line.ratePerMillion > 0
       ? formatRatePerMillion(line.ratePerMillion, estimate.currency)
       : null;
-    out.push(`${t(TOKEN_LABEL_KEYS[line.key])}: ${rate ? `${count} × ${rate} = ${cost}` : `${count} = ${cost}`}`);
+    const share = formatSharePercent(line.costShare, 1);
+    out.push(`${t(TOKEN_LABEL_KEYS[line.key])}: ${rate ? `${count} × ${rate} = ${cost}` : `${count} = ${cost}`}${share ? ` (${share})` : ""}`);
   }
   return out;
 }

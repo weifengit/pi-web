@@ -99,7 +99,10 @@ import type { ChatInputHandle } from "./ChatInput";
 import type { AgentEndInfo, NewSessionChoices } from "@/hooks/useAgentSession";
 import { cacheHitRatePercent, formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
 import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
-import { sessionCostItemDetailLines, sessionCostItemValue, sessionCostMetricRows, sessionTokenLabelKey } from "@/lib/session-cost-display";
+import { sessionCostItemDetailLines, sessionCostMetricRows } from "@/lib/session-cost-display";
+import { assessSessionHealth } from "@/lib/session-health";
+import { useModelPrice } from "@/hooks/useModelPrice";
+import { SessionUsagePanel } from "./SessionUsagePanel";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
@@ -488,6 +491,7 @@ export function AppShell() {
     () => EMPTY_CHAT_TOOLBAR_STATE,
   );
   const sessionHasBranches = hasSessionBranches(branchTree);
+  const sessionPrice = useModelPrice(sessionStats?.model ?? null);
 
   const handleBranchLeafChange = useCallback((leafId: string | null) => {
     toolbarFeedRef.current?.changeLeaf(leafId);
@@ -2635,11 +2639,26 @@ export function AppShell() {
 
     const tokens = sessionStats?.tokens;
     const cost = sessionStats?.cost ?? 0;
-    const costEstimate = sessionStats ? estimateSessionCost(sessionStats) : null;
+    const costEstimate = sessionStats
+      ? estimateSessionCost({
+          tokens: sessionStats.tokens,
+          cost: sessionStats.cost,
+          costBreakdown: sessionStats.costBreakdown,
+          model: sessionStats.model ?? null,
+          price: sessionPrice.price,
+        })
+      : null;
     const costText = costEstimate
       ? formatSessionCost(costEstimate.peakTotal, costEstimate.currency)
       : formatCostShort(cost);
     const cacheHitRate = tokens ? cacheHitRatePercent(tokens) : null;
+    const sessionHealth = sessionStats
+      ? assessSessionHealth({
+          tokens: sessionStats.tokens,
+          estimate: costEstimate,
+          contextPercent: (contextUsage ?? sessionStats.contextUsage)?.percent ?? null,
+        })
+      : null;
 
     let contextColor = "var(--text-muted)";
     let desktopContextText: string | null = null;
@@ -2672,13 +2691,20 @@ export function AppShell() {
       const percent = contextUsage.percent;
       tooltipParts.push(`${translate("session.context")}: ${percent !== null ? `${percent.toFixed(1)}%` : "?"} / ${contextUsage.contextWindow.toLocaleString(locale)}`);
     }
+    if (sessionHealth) {
+      tooltipParts.push(`${translate("sessionHealth.title")}: ${sessionHealth.score}/100 (${translate(sessionHealth.levelKey)})`);
+      if (sessionHealth.recommendSwitch) {
+        tooltipParts.push(`${translate("sessionHealth.title")}: ${translate(sessionHealth.urgent ? "sessionHealth.switchNow" : "sessionHealth.switchRecommended")}`);
+      }
+    }
     const tooltip = tooltipParts.join("  |  ");
     const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
     const hasMobileValues = Boolean(
       (tokens && (tokens.input > 0 || tokens.output > 0))
       || costText
       || cacheHitRate
-      || mobileContextText,
+      || mobileContextText
+      || sessionHealth?.recommendSwitch,
     );
 
     return (
@@ -2810,6 +2836,15 @@ export function AppShell() {
               </span>
             )}
           </>
+        )}
+        {sessionHealth?.recommendSwitch && (
+          <span
+            className={`session-switch-indicator${sessionHealth.urgent ? " is-urgent" : ""}`}
+            title={`${translate("sessionHealth.title")}: ${sessionHealth.score}/100 · ${translate(sessionHealth.urgent ? "sessionHealth.switchNow" : "sessionHealth.switchRecommended")}`}
+            aria-label={translate(sessionHealth.urgent ? "sessionHealth.switchNow" : "sessionHealth.switchRecommended")}
+          >
+            !
+          </span>
         )}
       </button>
     );
@@ -3353,30 +3388,7 @@ export function AppShell() {
                        [translate("session.toolResults"), sessionStats.toolResults.toLocaleString(locale)],
                        [translate("session.total"), sessionStats.totalMessages.toLocaleString(locale)],
                     ];
-                    const costEstimate = estimateSessionCost(sessionStats);
-                    const tokenValue = (count: number, key: "input" | "cacheRead" | "output" | "cacheWrite") => {
-                      const countText = count.toLocaleString(locale);
-                      const itemCost = costEstimate ? sessionCostItemValue(costEstimate, key) : null;
-                      return itemCost ? `${countText} · ${itemCost}` : countText;
-                    };
-                    const tokenRows = [
-                       [translate(sessionTokenLabelKey("input")), tokenValue(sessionStats.tokens.input, "input")],
-                       [translate(sessionTokenLabelKey("cacheRead")), tokenValue(sessionStats.tokens.cacheRead, "cacheRead")],
-                       [translate(sessionTokenLabelKey("output")), tokenValue(sessionStats.tokens.output, "output")],
-                       ...(sessionStats.tokens.cacheWrite > 0 ? [[translate(sessionTokenLabelKey("cacheWrite")), tokenValue(sessionStats.tokens.cacheWrite, "cacheWrite")]] : []),
-                       [translate("session.total"), sessionStats.tokens.total.toLocaleString(locale)],
-                    ];
                     const ctx = contextUsage ?? sessionStats.contextUsage;
-                    const cacheHitRateRow = cacheHitRatePercent(sessionStats.tokens);
-                    const extraTokenRows = [
-                       ...(cacheHitRateRow ? [[translate("session.cacheHitRate"), cacheHitRateRow]] : []),
-                       ...(costEstimate
-                         ? sessionCostMetricRows(costEstimate, translate)
-                         : sessionStats.cost > 0
-                           ? [[translate("session.cost"), `$${sessionStats.cost.toFixed(4)}`]]
-                           : []),
-                       ...(ctx?.contextWindow ? [[translate("session.context"), `${ctx.percent !== null ? `${ctx.percent.toFixed(1)}%` : "?"} / ${formatCompactCount(ctx.contextWindow)}`]] : []),
-                    ];
                     const section = (
                       title: string,
                       sectionRows: string[][],
@@ -3508,22 +3520,29 @@ export function AppShell() {
                     ) : null;
 
                     return (
-                      <div style={{
-                        display: "grid",
-                        gridTemplateColumns: isMobile
-                          ? "1fr"
-                          : "minmax(360px, 1.7fr) minmax(140px, 0.55fr) minmax(190px, 0.75fr)",
-                        gap: isMobile ? 16 : 24,
-                        fontSize: 12,
-                        lineHeight: 1.5,
-                        fontFamily: "var(--font-mono)",
-                      }}>
-                        <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 16 : 20 }}>
-                          {sessionInfoSection}
-                          {projectInfoSection}
+                      <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 16 : 20 }}>
+                        <div style={{
+                          display: "grid",
+                          gridTemplateColumns: isMobile ? "1fr" : "minmax(280px, 1fr) minmax(160px, 0.5fr)",
+                          gap: isMobile ? 16 : 24,
+                          fontSize: 12,
+                          lineHeight: 1.5,
+                          fontFamily: "var(--font-mono)",
+                        }}>
+                          <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 16 : 20 }}>
+                            {sessionInfoSection}
+                            {projectInfoSection}
+                          </div>
+                          {section(translate("session.messages"), messageRows)}
                         </div>
-                         {section(translate("session.messages"), messageRows)}
-                         {section(translate("session.tokens"), [...tokenRows, ...extraTokenRows], "right", true)}
+                        <SessionUsagePanel
+                          stats={sessionStats}
+                          context={ctx}
+                          livePrice={sessionPrice.price}
+                          priceRefreshing={sessionPrice.refreshing}
+                          priceStale={sessionPrice.stale}
+                          onRefreshPrice={sessionPrice.refresh}
+                        />
                       </div>
                     );
                   })() : (

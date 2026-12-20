@@ -104,3 +104,479 @@
     box-shadow: none;
   }
 }
+
+/* Session usage: the token/cost bill table, metrics and 100-point health card
+   inside the session info popover. */
+.session-usage {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.session-usage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.session-usage-heading {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-usage-title {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.session-usage-source {
+  color: var(--text-dim);
+  font-size: 10px;
+  overflow-wrap: anywhere;
+}
+
+.session-usage-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.session-health-pill {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.session-health-pill b {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.session-health-pill span,
+.session-health-pill i {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.session-health-pill.is-good {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  color: var(--success);
+}
+
+.session-health-pill.is-fair {
+  border-color: color-mix(in srgb, var(--warning) 45%, var(--border));
+  color: var(--warning);
+}
+
+.session-health-pill.is-poor {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--border));
+  color: var(--danger);
+}
+
+.session-health-pill.is-good i,
+.session-health-pill.is-fair i,
+.session-health-pill.is-poor i {
+  color: currentColor;
+}
+
+.session-usage-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.session-usage-refresh:hover,
+.session-usage-refresh:focus-visible {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.session-usage-refresh:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.session-usage-refresh.is-spinning svg {
+  animation: session-usage-spin 900ms linear infinite;
+}
+
+@keyframes session-usage-spin {
+  to { transform: rotate(360deg); }
+}
+
+.session-health-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--success);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 55%, transparent);
+}
+
+.session-health-card.is-fair {
+  border-left-color: var(--warning);
+}
+
+.session-health-card.is-poor,
+.session-health-card.recommends-switch {
+  border-left-color: var(--danger);
+}
+
+.session-health-card.recommends-switch:not(.is-poor) {
+  border-left-color: var(--warning);
+}
+
+.session-health-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.session-health-score {
+  flex: none;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  min-width: 78px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-health-score strong {
+  font-size: 24px;
+  line-height: 1;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.session-health-score span {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.session-health-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.session-health-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.session-health-name {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.session-health-level {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.session-health-level.is-good { color: var(--success); }
+.session-health-level.is-fair { color: var(--warning); }
+.session-health-level.is-poor { color: var(--danger); }
+
+.session-health-switch {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border: 1px solid color-mix(in srgb, var(--warning) 55%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  color: var(--warning);
+  font-size: 10px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.session-health-switch.is-urgent {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--danger);
+}
+
+.session-health-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.session-health-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--success);
+  transition: width 180ms ease-out;
+}
+
+.session-health-card.is-fair .session-health-bar span { background: var(--warning); }
+.session-health-card.is-poor .session-health-bar span { background: var(--danger); }
+
+.session-health-components {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.session-health-component {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 2px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-health-component b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.session-health-component span:last-child {
+  color: var(--text-dim);
+}
+
+.session-health-reasons {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11px;
+}
+
+.session-health-reasons li {
+  position: relative;
+  padding-left: 12px;
+  color: var(--text-muted);
+}
+
+.session-health-reasons li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0.62em;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--warning);
+}
+
+.session-health-reasons li.is-danger::before {
+  background: var(--danger);
+}
+
+.session-health-advice {
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.session-usage-table-wrap {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+.session-usage-table {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  overflow: hidden;
+}
+
+.session-usage-row {
+  display: grid;
+  grid-template-columns: minmax(112px, 1.5fr) minmax(98px, 1.1fr) minmax(64px, 0.8fr) minmax(64px, 0.8fr) minmax(58px, 0.75fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  color: var(--text);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.session-usage-table.is-no-cost .session-usage-row {
+  grid-template-columns: minmax(120px, 1fr) minmax(100px, 1fr);
+}
+
+.session-usage-row:last-child {
+  border-bottom: none;
+}
+
+.session-usage-row.is-header {
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--bg-subtle);
+}
+
+.session-usage-row.is-number,
+.session-usage-row .is-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-usage-item {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-usage-row.is-header .is-number,
+.session-usage-row .is-number {
+  text-align: right;
+}
+
+.session-usage-rate {
+  color: var(--text-muted);
+}
+
+.session-usage-cost {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.session-usage-share {
+  color: var(--text-muted);
+}
+
+.session-usage-row:not(.session-usage-total):not(.is-header) .session-usage-share {
+  color: var(--accent);
+}
+
+.session-usage-total {
+  font-weight: 700;
+  background: var(--bg-subtle);
+}
+
+.session-usage-total span:first-child {
+  color: var(--text);
+}
+
+.session-usage-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.session-usage-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.session-usage-metric span {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.session-usage-metric b {
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .session-usage-row {
+    grid-template-columns: minmax(96px, 1.4fr) minmax(84px, 1fr) minmax(58px, 0.75fr) minmax(58px, 0.75fr) minmax(52px, 0.7fr);
+    gap: 5px;
+    padding: 5px 7px;
+    font-size: 10.5px;
+  }
+  .session-usage-row.is-header {
+    font-size: 9.5px;
+  }
+  .session-health-score strong {
+    font-size: 21px;
+  }
+  .session-usage-metrics {
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .session-health-bar span {
+    transition: none;
+  }
+  .session-usage-refresh.is-spinning svg {
+    animation: none;
+  }
+}
+
+.session-switch-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  margin-left: 2px;
+  border: 1px solid color-mix(in srgb, var(--warning) 60%, var(--border));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.session-switch-indicator.is-urgent {
+  border-color: color-mix(in srgb, var(--danger) 60%, var(--border));
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+  color: var(--danger);
+}
