@@ -10,13 +10,15 @@ Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi)
 
 ## Features
 
-- **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details.
+- **Session workspace**: browse, resume, rename, export, and delete conversations grouped by project, with running state, context usage, cost, and compaction details. The token usage area breaks costs down by uncached input, cache read and output, with peak and off-peak estimates for DeepSeek V4.1 Flash.
 - **Two ways to branch**: **New session** creates an independent session file from an earlier message; **Edit from here** creates a branch inside the current session.
 - **Reference another session**: type `#` in the composer, choose a conversation, and include its bounded transcript as historical context in your message.
-- **Project file tools**: browse and upload files, inspect Git diffs, and preview source, Markdown, images, audio, PDFs, and DOCX files with automatic refresh.
-- **Project preview**: a right-panel tab with an iframe on the project's dev server beside the chat; the address is found from the project's scripts or typed in, and the page reloads on demand.
-- **Project controls**: the top bar switches projects (every project, newest activity first; add or remove project folders there), opens the current project's history to jump between sessions, and starts a new session in the project.
-- **Source control**: the left sidebar holds Files and a VS Code style Source Control view: branch switch/create, sync with ahead/behind counts, staged and unstaged changes (stage, unstage, open diff), a commit message box, and the commit history.
+- **Sound settings**: the composer's speaker key opens volume, separate completion/interruption sounds with preview, duration (once / 1 minute / until stopped / custom) and a stop key.
+- **Project file tools**: browse, upload and create files, inspect Git diffs, and preview source, Markdown, images, audio, PDFs, and DOCX files with automatic refresh.
+- **Project preview**: a right-panel tab with an iframe on the project's dev server; the monitor button opens it full-width with the chat in a floating, draggable panel (or corner ball) over the preview.
+- **Project switch**: one top-bar button holds every project and its sessions (new session and add/remove project included), with breathing lights and status count badges for running, interrupted/failed and unseen completed work, and a one-click Continue for interrupted sessions.
+- **Conversation search**: search every conversation or just the open one; questions, reply paragraphs and file names all match. Results group as session → turn → paragraph, with scope and date/turn filters (the last 14 days and latest 30 turns by default), click to jump to the paragraph and highlight the matched words. `Ctrl/Cmd+Alt+Q` opens the all-conversations page, `Ctrl/Cmd+Alt+K` (or `Ctrl/Cmd+F` outside files and editors) searches the open chat; recent searches and filters persist in the browser.
+- **Search, Files and Source Control**: the left sidebar holds Files, a full-text Search view (keyword or regular expression, case/whole-word flags, include/exclude filters, matches grouped per file with line jumps and Replace All) and a VS Code style Source Control view: branch switch/create, sync with ahead/behind counts, staged and unstaged changes (stage, unstage, open diff), a commit message box, and the commit history.
 - **Git worktrees**: switch checkouts from the sidebar while keeping sessions from the same repository grouped together.
 - **Web-based configuration**: manage provider login and API keys, models, model tests, plugin packages, and skills without leaving Pi Web.
 - **English, Simplified Chinese, Traditional Chinese, Korean, and Russian UI**: Pi Web follows the browser language initially. Change it under Settings → General → Language.

@@ -41,7 +41,7 @@ import { streamFile } from "@/lib/file-stream-response";
 import { grantHtmlPreview, htmlPreviewRoot, htmlPreviewUrl } from "@/lib/html-preview";
 import { EXT_TO_LANGUAGE } from "@/lib/file-languages";
 import { errorMessage } from "@/lib/errors";
-import { createDirectory, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
+import { createDirectory, createFile, deleteEntry, FileManageError, moveEntry, resolveManagedDirectory } from "@/lib/file-manage";
 import { MAX_TEXT_EDIT_REQUEST_BYTES, TextEditError } from "@/lib/text-edit";
 import { resolveEditableFile, writeEditedTextFile } from "@/lib/text-edit-write";
 
@@ -108,11 +108,11 @@ async function allowLinkedDirectory(
   return NextResponse.json({ path: approval.target });
 }
 
-const MANAGE_TYPES = new Set(["mkdir", "move", "delete"]);
+const MANAGE_TYPES = new Set(["mkdir", "newFile", "move", "delete"]);
 
-// mkdir: the path is the parent folder, body { name }. move: the path is the
-// entry, body { destination, name } (a rename keeps its folder). delete: the
-// path is the entry. The explorer refreshes itself afterwards.
+// mkdir / newFile: the path is the parent folder, body { name }. move: the path
+// is the entry, body { destination, name } (a rename keeps its folder).
+// delete: the path is the entry. The explorer refreshes itself afterwards.
 async function manageEntry(request: NextRequest, segments: string[], type: string): Promise<NextResponse> {
   if (!hasJsonContentType(request)) {
     return NextResponse.json({ error: "Content-Type must be application/json" }, { status: 415 });
@@ -123,6 +123,9 @@ async function manageEntry(request: NextRequest, segments: string[], type: strin
   try {
     if (type === "mkdir") {
       return NextResponse.json({ path: await createDirectory(target, body?.name, roots) });
+    }
+    if (type === "newFile") {
+      return NextResponse.json({ path: await createFile(target, body?.name, roots) });
     }
     if (type === "move") {
       if (typeof body?.destination !== "string" || !body.destination) {

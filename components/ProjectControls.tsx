@@ -1,39 +1,50 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
-import { formatRelativeTime } from "@/lib/i18n/format";
 import type { ProjectListItem } from "@/lib/project-controls";
-import { breathingDots, sessionRunState, sessionRunStateColor, sessionRunStateLabelKey, summarizeRunStates } from "@/lib/session-run-state";
-import { cacheHitRatePercent, formatCompactAge } from "@/lib/session-stats-format";
-import type { SessionUsageSummary } from "@/lib/session-stats";
-import { SessionRunStateIcon } from "./SessionRunStateIcon";
+import type { Translate } from "@/lib/i18n/types";
+import {
+  breathingDots,
+  canContinueSession,
+  countSessionStatuses,
+  sessionRunState,
+  sessionRunStateColor,
+  sessionRunStateLabelKey,
+  type SessionStatusCounts,
+} from "@/lib/session-run-state";
 import type { SessionInfo } from "@/lib/types";
+import type { SessionUsageSummary } from "@/lib/session-stats";
+import { cacheHitRatePercent, formatCompactAge } from "@/lib/session-stats-format";
 import { DirectoryPicker } from "./DirectoryPicker";
+import { SessionRunStateIcon } from "./SessionRunStateIcon";
 import { sessionRowTitle } from "./SessionTree";
 
 interface Props {
   mobile: boolean;
+  /** Phone toolbar's single project-switch cell: hides the dropdown trigger's name, kept icon-only. */
+  switchOnly?: boolean;
   /** Every project: session-derived ones newest activity first, then added folders; the current project included. */
   projects: readonly ProjectListItem[];
-  /** The current project's top-level sessions, newest first. */
-  history: readonly SessionInfo[];
   activeProjectKey: string | null;
   activeProjectName: string;
   currentSessionId: string | null;
-  currentSessionTitle: string;
   runningSessionIds: ReadonlySet<string>;
+  /** Completed sessions this browser has not viewed yet (unread markers). */
+  unreadSessionIds?: ReadonlySet<string>;
   onOpenSession: (sessionId: string) => void;
-  onNewSession: () => void;
+  /** Starts a fresh session in `project`, or in the current project when omitted. */
+  onNewSession: (project?: ProjectListItem) => void;
   onSwitchProject: (project: ProjectListItem) => void;
   onAddProject: (target: { cwd: string; root: string; key: string }) => void;
   onRemoveProject: (key: string) => void;
-  /** Archive a session from its history row (it leaves the list on success). */
   onArchiveSession: (sessionId: string) => void;
+  /** Opens the project preview for a project folder (maximized; even when no dev server answers). */
+  onOpenPreview?: (cwd: string) => void;
+  /** Sends a Continue prompt to an interrupted/failed session. */
+  onContinueSession?: (session: SessionInfo) => Promise<void> | void;
 }
-
-type OpenMenu = "projects" | "history" | null;
 
 const PANEL_MARGIN = 8;
 const PANEL_GAP = 6;
@@ -41,6 +52,7 @@ const PANEL_GAP = 6;
 const ADD_PROJECT_START_PATH = "/Users/sonoma/code";
 /** Session rows shown per project before "Show more · N"; more expand on demand. */
 const VISIBLE_PROJECT_SESSIONS = 3;
+const EMPTY_IDS: ReadonlySet<string> = new Set();
 
 /** A popover under (or over) its button, clamped inside the viewport; portaled to body. */
 function usePopoverStyle(
@@ -62,13 +74,22 @@ function usePopoverStyle(
       const rect = anchor.getBoundingClientRect();
       const viewportWidth = window.innerWidth;
       const viewportHeight = window.innerHeight;
-      const panelWidth = Math.min(width, Math.max(160, viewportWidth - PANEL_MARGIN * 2));
+      // Keep the panel clear of the chat's right-edge minimap rail (the session preview strip):
+      // its left edge is the right boundary, so the popup never lays over it.
+      let rightLimit = viewportWidth - PANEL_MARGIN;
+      for (const rail of document.querySelectorAll<HTMLElement>('[data-chat-minimap-rail="true"]')) {
+        const railRect = rail.getBoundingClientRect();
+        if (railRect.width > 0 && railRect.height > 0 && railRect.left > 0) {
+          rightLimit = Math.min(rightLimit, railRect.left - PANEL_GAP);
+        }
+      }
+      const panelWidth = Math.min(width, Math.max(120, rightLimit - PANEL_MARGIN));
       const measuredHeight = panel.offsetHeight || 320;
       const below = viewportHeight - rect.bottom - PANEL_GAP - PANEL_MARGIN;
       const above = rect.top - PANEL_GAP - PANEL_MARGIN;
       const openUp = below < Math.min(measuredHeight, 340) && above > below;
       const maxHeight = Math.min(Math.max(160, openUp ? above : below), Math.round(viewportHeight * 0.6));
-      const left = Math.min(Math.max(PANEL_MARGIN, rect.left), Math.max(PANEL_MARGIN, viewportWidth - PANEL_MARGIN - panelWidth));
+      const left = Math.min(Math.max(PANEL_MARGIN, rect.left), Math.max(PANEL_MARGIN, rightLimit - panelWidth));
       setStyle(openUp
         ? { position: "fixed", bottom: viewportHeight - rect.top + PANEL_GAP, left, width: panelWidth, maxHeight, zIndex: 1200 }
         : { position: "fixed", top: rect.bottom + PANEL_GAP, left, width: panelWidth, maxHeight, zIndex: 1200 });
@@ -154,6 +175,56 @@ function BreathingDots({ running, warn }: { running: number; warn: number }) {
   );
 }
 
+function statusBadgeStyle(fill: string, text = "var(--bg-panel)"): CSSProperties {
+  return {
+    display: "inline-flex",
+    alignItems: "center",
+    justifyContent: "center",
+    minWidth: 15,
+    height: 15,
+    padding: "0 3px",
+    borderRadius: 999,
+    border: "none",
+    // Filled like the breathing dots: blue for running, yellow for attention,
+    // green for completed-but-unviewed; the text takes the surface colour so
+    // the status token and its label keep their WCAG contrast in both themes.
+    background: fill,
+    color: text,
+    fontSize: 9.5,
+    fontWeight: 700,
+    lineHeight: "13px",
+    fontVariantNumeric: "tabular-nums",
+    flexShrink: 0,
+  };
+}
+
+function StatusBadges({ counts, compact, t }: {
+  counts: SessionStatusCounts;
+  compact?: boolean;
+  t: Translate;
+}) {
+  if (counts.running === 0 && counts.attention === 0 && counts.unseen === 0) return null;
+  return (
+    <span style={{ display: "inline-flex", alignItems: "center", gap: 2, flexShrink: 0, transform: compact ? "scale(0.92)" : undefined }}>
+      {counts.running > 0 && (
+        <span title={t("projectBar.running", { count: counts.running })} aria-label={t("projectBar.running", { count: counts.running })} style={statusBadgeStyle("var(--accent)", "var(--accent-contrast)")}>
+          {counts.running}
+        </span>
+      )}
+      {counts.attention > 0 && (
+        <span title={t("projectBar.attention", { count: counts.attention })} aria-label={t("projectBar.attention", { count: counts.attention })} style={statusBadgeStyle("var(--warning)")}>
+          {counts.attention}
+        </span>
+      )}
+      {counts.unseen > 0 && (
+        <span title={t("projectBar.unseen", { count: counts.unseen })} aria-label={t("projectBar.unseen", { count: counts.unseen })} style={statusBadgeStyle("var(--success)")}>
+          {counts.unseen}
+        </span>
+      )}
+    </span>
+  );
+}
+
 function buttonStyle(active: boolean, mobile: boolean): CSSProperties {
   return {
     display: "flex",
@@ -183,52 +254,73 @@ function hoverColor(active: boolean) {
 }
 
 /**
- * The top bar's project controls, as the workbench has them: switch project
- * (every project, newest activity first, click to enter it), the current
- * project's history (its sessions, click to switch to and keep chatting), and
- * a new session in the current project.
+ * The top bar's project controls: one switch button that carries the project
+ * list, each project's sessions, new-session and add/remove-project actions,
+ * plus breathing lights and status count badges. The separate history and
+ * new-session buttons are folded in here.
  */
 export function ProjectControls({
   mobile,
+  switchOnly = false,
   projects,
-  history,
   activeProjectKey,
   activeProjectName,
   currentSessionId,
-  currentSessionTitle,
   runningSessionIds,
+  unreadSessionIds = EMPTY_IDS,
   onOpenSession,
   onNewSession,
   onSwitchProject,
   onAddProject,
   onRemoveProject,
   onArchiveSession,
+  onOpenPreview,
+  onContinueSession,
 }: Props) {
-  const { t, locale } = useI18n();
-  const [open, setOpen] = useState<OpenMenu>(null);
+  const { t } = useI18n();
+  const [open, setOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [pickerBusy, setPickerBusy] = useState(false);
   const [pickerError, setPickerError] = useState<string | null>(null);
   const [expandedProjects, setExpandedProjects] = useState<Set<string>>(() => new Set());
+  const [continuingIds, setContinuingIds] = useState<Set<string>>(() => new Set());
+  const [continueError, setContinueError] = useState<string | null>(null);
+  const [collapsedProjects, setCollapsedProjects] = useState(false);
   const [statsById, setStatsById] = useState<Record<string, SessionUsageSummary>>({});
   const rootRef = useRef<HTMLDivElement>(null);
+  const allSessionIds = useMemo(
+    () => [...new Set(projects.flatMap((project) => project.sessions.map((session) => session.id)))],
+    [projects],
+  );
   const projectButtonRef = useRef<HTMLButtonElement>(null);
-  const historyButtonRef = useRef<HTMLButtonElement>(null);
   const projectPanelRef = useRef<HTMLDivElement>(null);
-  const historyPanelRef = useRef<HTMLDivElement>(null);
-  const projectStyle = usePopoverStyle(open === "projects", projectButtonRef, projectPanelRef, 320);
-  const historyStyle = usePopoverStyle(open === "history", historyButtonRef, historyPanelRef, 380);
+  const projectStyle = usePopoverStyle(open, projectButtonRef, projectPanelRef, 520);
 
-  // History rows carry each session's cache hit rate and context share: fetched once per
+  const totals = useMemo(
+    () => countSessionStatuses(projects.flatMap((project) => project.sessions), runningSessionIds, unreadSessionIds),
+    [projects, runningSessionIds, unreadSessionIds],
+  );
+  const totalStatusLabel = [
+    totals.running > 0 ? t("projectBar.running", { count: totals.running }) : null,
+    totals.attention > 0 ? t("projectBar.attention", { count: totals.attention }) : null,
+    totals.unseen > 0 ? t("projectBar.unseen", { count: totals.unseen }) : null,
+  ].filter(Boolean).join(" · ");
+
+  // Closing the popup folds every project's session list back to its first few rows.
+  useEffect(() => {
+    if (!open) setExpandedProjects((current) => (current.size === 0 ? current : new Set()));
+  }, [open]);
+
+  // Cache hit rate and context share for the visible sessions: fetched once per
   // opening (and when the list changes) from the stats route that answers many ids at once.
   useEffect(() => {
-    if (open !== "history" || history.length === 0) return;
+    if (!open || allSessionIds.length === 0) return;
     const controller = new AbortController();
     void (async () => {
       const results: Record<string, SessionUsageSummary> = {};
       try {
-        for (let index = 0; index < history.length; index += 200) {
-          const ids = history.slice(index, index + 200).map((session) => session.id);
+        for (let index = 0; index < allSessionIds.length; index += 200) {
+          const ids = allSessionIds.slice(index, index + 200);
           const response = await fetch("/api/sessions/stats", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -245,12 +337,7 @@ export function ProjectControls({
       if (!controller.signal.aborted) setStatsById(results);
     })();
     return () => controller.abort();
-  }, [open, history]);
-
-  // Closing the popup folds every project's session list back to its first few rows.
-  useEffect(() => {
-    if (!open) setExpandedProjects((current) => (current.size === 0 ? current : new Set()));
-  }, [open]);
+  }, [open, allSessionIds]);
 
   // A click outside the button and its panel closes the popup; Escape closes
   // it before the page's own Escape (Stop) sees the key.
@@ -259,14 +346,14 @@ export function ProjectControls({
     const onPointer = (event: MouseEvent) => {
       const target = event.target as Node;
       if (rootRef.current?.contains(target)) return;
-      if (projectPanelRef.current?.contains(target) || historyPanelRef.current?.contains(target)) return;
-      setOpen(null);
+      if (projectPanelRef.current?.contains(target)) return;
+      setOpen(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
       event.stopPropagation();
       event.preventDefault();
-      setOpen(null);
+      setOpen(false);
     };
     document.addEventListener("mousedown", onPointer);
     document.addEventListener("keydown", onKey, true);
@@ -275,8 +362,6 @@ export function ProjectControls({
       document.removeEventListener("keydown", onKey, true);
     };
   }, [open]);
-
-  const toggle = (menu: Exclude<OpenMenu, null>) => setOpen((current) => (current === menu ? null : menu));
 
   const addFromFolder = async (path: string) => {
     if (pickerBusy) return;
@@ -295,7 +380,7 @@ export function ProjectControls({
       }
       onAddProject({ cwd: data.cwd, root: data.projectRoot, key: data.projectKey });
       setPickerOpen(false);
-      setOpen(null);
+      setOpen(false);
     } catch (error) {
       setPickerError(error instanceof Error ? error.message : String(error));
     } finally {
@@ -303,7 +388,26 @@ export function ProjectControls({
     }
   };
 
-  const projectPanel = open === "projects" ? (
+  const continueSession = async (session: SessionInfo) => {
+    if (!onContinueSession || continuingIds.has(session.id)) return;
+    setContinueError(null);
+    setContinuingIds((previous) => new Set(previous).add(session.id));
+    try {
+      await onContinueSession(session);
+    } catch (error) {
+      setContinueError(t("projectBar.continueFailed", {
+        error: error instanceof Error ? error.message : String(error),
+      }));
+    } finally {
+      setContinuingIds((previous) => {
+        const next = new Set(previous);
+        next.delete(session.id);
+        return next;
+      });
+    }
+  };
+
+  const projectPanel = open ? (
     <div
       ref={projectPanelRef}
       role="listbox"
@@ -311,37 +415,75 @@ export function ProjectControls({
       data-project-controls-popup="projects"
       style={{ ...panelBaseStyle, ...(projectStyle ?? { left: PANEL_MARGIN, top: 48 }), visibility: projectStyle ? "visible" : "hidden" }}
     >
-      <div style={panelHeaderStyle}>
-        <span>{t("projectBar.switchProject")}</span>
-        <span style={{ display: "flex", alignItems: "center", gap: 8 }}>
-          <span>{t("projectBar.projectCount", { count: projects.length })}</span>
-          <button
-            type="button"
-            onClick={() => { setPickerError(null); setPickerOpen(true); }}
-            title={t("projectBar.addProjectHint")}
-            aria-label={t("projectBar.addProject")}
-            style={{
-              background: "none",
-              border: "1px solid var(--border)",
-              borderRadius: 4,
-              color: "var(--text-muted)",
-              cursor: "pointer",
-              fontSize: 11,
-              padding: "2px 6px",
-              whiteSpace: "nowrap",
-            }}
-            onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
-            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
-          >
-            {t("projectBar.addProject")}
-          </button>
+      <div style={{ ...panelHeaderStyle, paddingLeft: 2, paddingRight: 0, gap: 0 }}>
+        <button
+          type="button"
+          onClick={() => setCollapsedProjects((collapsed) => !collapsed)}
+          title={t(collapsedProjects ? "projectBar.expandSessions" : "projectBar.collapseSessions")}
+          aria-label={t(collapsedProjects ? "projectBar.expandSessions" : "projectBar.collapseSessions")}
+          aria-expanded={!collapsedProjects}
+          data-project-collapse-toggle="true"
+          style={{
+            display: "flex", alignItems: "center", justifyContent: "center",
+            width: 28, height: 24, padding: 0, border: "none", borderRadius: 5,
+            background: "none", color: "var(--text-muted)", cursor: "pointer", flexShrink: 0,
+          }}
+          onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+          onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; event.currentTarget.style.background = "none"; }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <polyline points={collapsedProjects ? "6 9 12 15 18 9" : "18 15 12 9 6 15"} />
+          </svg>
+        </button>
+        <button
+          type="button"
+          onClick={() => { setPickerError(null); setPickerOpen(true); }}
+          title={t("projectBar.addProjectHint")}
+          aria-label={t("projectBar.addProject")}
+          data-project-add="true"
+          style={{
+            display: "flex", alignItems: "center", justifyContent: "center",
+            width: 28, height: 24, padding: 0, border: "none", borderRadius: 5,
+            background: "none", color: "var(--text-muted)", cursor: "pointer", flexShrink: 0,
+          }}
+          onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+          onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; event.currentTarget.style.background = "none"; }}
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+            <path d="M12 11v5M9.5 13.5h5" />
+          </svg>
+        </button>
+        <span style={{ flex: 1, minWidth: 0, paddingLeft: 4, paddingRight: 8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {t("projectBar.switchProject")}
         </span>
+        <span
+          aria-hidden="true"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            flexShrink: 0,
+            color: "var(--text-dim)",
+            fontSize: 10.5,
+            fontVariantNumeric: "tabular-nums",
+          }}
+        >
+          <span style={{ width: 58, textAlign: "right" }}>{t("projectBar.colCache")}</span>
+          <span style={{ marginLeft: 6, width: 46, textAlign: "right" }}>{t("projectBar.colContext")}</span>
+          <span style={{ marginLeft: 6, width: 44, textAlign: "right" }}>{t("projectBar.colTime")}</span>
+        </span>
+        <span style={{ width: 66, flexShrink: 0 }} />
       </div>
+      {continueError && (
+        <div role="alert" style={{ padding: "4px 10px", color: "var(--danger)", fontSize: 11, lineHeight: 1.4, borderBottom: "1px solid var(--border)" }}>
+          {continueError}
+        </div>
+      )}
       <div style={panelListStyle}>
         {projects.map((project, index) => {
           const current = project.key === activeProjectKey;
           const missing = project.missing === true;
-          const counts = summarizeRunStates(project.sessions, runningSessionIds);
+          const counts = countSessionStatuses(project.sessions, runningSessionIds, unreadSessionIds);
           const expanded = expandedProjects.has(project.key);
           const shown = expanded ? project.sessions : project.sessions.slice(0, VISIBLE_PROJECT_SESSIONS);
           const hiddenCount = project.sessions.length - shown.length;
@@ -353,111 +495,242 @@ export function ProjectControls({
               return next;
             });
           };
+          const projectStatusLabel = [
+            counts.running > 0 ? t("projectBar.running", { count: counts.running }) : null,
+            counts.attention > 0 ? t("projectBar.attention", { count: counts.attention }) : null,
+            counts.unseen > 0 ? t("projectBar.unseen", { count: counts.unseen }) : null,
+          ].filter(Boolean).join(" · ");
           return (
             <div
               key={project.key}
-              style={{ borderBottom: index < projects.length - 1 ? "1px solid var(--border)" : undefined }}
+              style={{
+                borderBottom: index < projects.length - 1 ? "1px solid var(--border)" : undefined,
+                background: current ? "var(--bg-selected)" : "transparent",
+                borderLeft: current ? "2px solid var(--accent)" : "2px solid transparent",
+              }}
             >
               <div style={{ display: "flex", alignItems: "stretch" }}>
+                <button
+                  type="button"
+                  onClick={() => onRemoveProject(project.key)}
+                  title={t("projectBar.removeProject", { name: project.name })}
+                  aria-label={t("projectBar.removeProject", { name: project.name })}
+                  data-project-remove="true"
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
+                    cursor: "pointer", flexShrink: 0,
+                  }}
+                  onMouseEnter={(event) => { event.currentTarget.style.color = "var(--danger)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                  onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                    <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
+                  </svg>
+                </button>
+                {!missing ? (
+                  <button
+                    type="button"
+                    onClick={() => onNewSession(project)}
+                    title={t("projectBar.newSession")}
+                    aria-label={`${t("projectBar.newSession")}: ${project.name}`}
+                    data-project-new="true"
+                    style={{
+                      display: "flex", alignItems: "center", justifyContent: "center",
+                      width: 28, border: "none", background: "transparent", color: "var(--text-muted)",
+                      cursor: "pointer", flexShrink: 0,
+                    }}
+                    onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                    onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; event.currentTarget.style.background = "transparent"; }}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                      <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                  </button>
+                ) : (
+                  <span aria-hidden="true" style={{ width: 28, flexShrink: 0 }} />
+                )}
                 <button
                   type="button"
                   role="option"
                   aria-selected={current}
                   disabled={missing}
                   onClick={() => {
-                    setOpen(null);
+                    setOpen(false);
                     onSwitchProject(project);
                   }}
-                  title={project.root}
+                  title={projectStatusLabel ? `${project.root} · ${projectStatusLabel}` : project.root}
                   style={{
-                    ...rowStyle(current),
+                    display: "flex",
                     flexDirection: "row",
                     alignItems: "center",
                     gap: 6,
                     flex: 1,
                     minWidth: 0,
-                    ...(missing ? { opacity: 0.55, cursor: "default" } : {}),
+                    padding: "6px 10px 6px 4px",
+                    border: "none",
+                    background: "transparent",
+                    color: "var(--text)",
+                    cursor: missing ? "default" : "pointer",
+                    fontSize: 12,
+                    textAlign: "left",
+                    ...(missing ? { opacity: 0.55 } : {}),
                   }}
                   onMouseEnter={(event) => { if (!current && !missing) event.currentTarget.style.background = "var(--bg-hover)"; }}
-                  onMouseLeave={(event) => { event.currentTarget.style.background = current ? "var(--bg-selected)" : "transparent"; }}
+                  onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
                 >
                   <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: current ? 600 : 500, fontSize: 12 }}>
                     {project.name}
                   </span>
-                  {!missing && <BreathingDots running={counts.running} warn={counts.warn} />}
-                  <span style={{ color: "var(--text-muted)", fontSize: 11, flexShrink: 0 }}>
-                    {missing ? t("projectBar.projectMissing") : t("projectBar.sessionsCount", { count: project.sessions.length })}
-                  </span>
-                  {current && (
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
+                  {!missing && <BreathingDots running={counts.running} warn={counts.attention} />}
+                  {!missing && <StatusBadges counts={counts} t={t} />}
+                  {missing && (
+                    <span style={{ color: "var(--text-muted)", fontSize: 11, flexShrink: 0 }}>
+                      {t("projectBar.projectMissing")}
+                    </span>
                   )}
                 </button>
-                {project.added ? (
-                  <button
-                    type="button"
-                    onClick={() => onRemoveProject(project.key)}
-                    title={t("projectBar.removeProject", { name: project.name })}
-                    aria-label={t("projectBar.removeProject", { name: project.name })}
-                    style={{
-                      display: "flex", alignItems: "center", justifyContent: "center",
-                      width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
-                      cursor: "pointer", flexShrink: 0,
-                    }}
-                    onMouseEnter={(event) => { event.currentTarget.style.color = "var(--danger)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
-                    onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                      <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
-                    </svg>
-                  </button>
-                ) : null}
               </div>
-              {!missing && shown.length > 0 ? (
+              {!collapsedProjects && !missing && shown.length > 0 ? (
                 <div style={{ paddingBottom: 4 }}>
                   {shown.map((session) => {
                     const sessionTitle = sessionRowTitle(session);
                     const active = session.id === currentSessionId;
                     const state = sessionRunState(session, runningSessionIds);
+                    const unseen = state === "completed" && unreadSessionIds.has(session.id);
+                    const canContinue = Boolean(onContinueSession) && canContinueSession(session, runningSessionIds);
+                    const continuing = continuingIds.has(session.id);
+                    const summary = statsById[session.id];
+                    const cacheRate = summary ? cacheHitRatePercent(summary.tokens) : null;
+                    const contextPercent = summary?.context?.percent;
+                    const contextText = typeof contextPercent === "number" ? `${Math.round(contextPercent)}%` : null;
                     return (
-                      <button
-                        key={session.id}
-                        type="button"
-                        onClick={() => {
-                          setOpen(null);
-                          onOpenSession(session.id);
-                        }}
-                        title={sessionTitle}
-                        style={{
-                          display: "flex",
-                          alignItems: "center",
-                          gap: 6,
-                          width: "100%",
-                          padding: "4px 10px 4px 22px",
-                          background: active ? "var(--bg-selected)" : "transparent",
-                          border: "none",
-                          color: "var(--text)",
-                          cursor: "pointer",
-                          fontSize: 11.5,
-                          textAlign: "left",
-                        }}
-                        onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
-                        onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
-                      >
-                        <span
-                          title={state ? t(sessionRunStateLabelKey(state)) : undefined}
-                          style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
+                      <div key={session.id} className="project-history-row" style={{ display: "flex", alignItems: "stretch" }}>
+                        <div
+                          role="option"
+                          aria-selected={active}
+                          tabIndex={0}
+                          onClick={() => {
+                            setOpen(false);
+                            onOpenSession(session.id);
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.target !== event.currentTarget) return;
+                            if (event.key !== "Enter" && event.key !== " ") return;
+                            event.preventDefault();
+                            setOpen(false);
+                            onOpenSession(session.id);
+                          }}
+                          title={[sessionTitle, state ? t(sessionRunStateLabelKey(state)) : null, unseen ? t("projectBar.unviewed") : null].filter(Boolean).join(" · ")}
+                          style={{
+                            ...rowStyle(active),
+                            flexDirection: "row",
+                            alignItems: "center",
+                            gap: 6,
+                            flex: 1,
+                            minWidth: 0,
+                          }}
+                          onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
+                          onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
                         >
-                          {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
-                        </span>
-                        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
-                          {sessionTitle}
-                        </span>
-                        <span style={{ flexShrink: 0, color: "var(--text-dim)", fontSize: 11 }}>
-                          {formatRelativeTime(session.modified, locale)}
-                        </span>
-                      </button>
+                          <span
+                            title={state ? t(sessionRunStateLabelKey(state)) : undefined}
+                            style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
+                          >
+                            {state ? <SessionRunStateIcon state={state} size={13} /> : <span style={{ width: 13, height: 13 }} />}
+                          </span>
+                          <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
+                            {sessionTitle}
+                          </span>
+                          {unseen && (
+                            <span
+                              aria-label={t("projectBar.unviewed")}
+                              title={t("projectBar.unviewed")}
+                              style={{ width: 7, height: 7, borderRadius: "50%", background: "var(--accent)", flexShrink: 0 }}
+                            />
+                          )}
+                          {canContinue && (
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                void continueSession(session);
+                              }}
+                              disabled={continuing}
+                              title={t("projectBar.continueSession")}
+                              aria-label={`${t("projectBar.continueSession")}: ${sessionTitle}`}
+                              data-project-continue={session.id}
+                              style={{
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                width: 20, height: 20, padding: 0, border: "none", borderRadius: 4,
+                                background: "transparent", color: "var(--warning)",
+                                cursor: continuing ? "default" : "pointer",
+                                opacity: continuing ? 0.45 : 1, flexShrink: 0,
+                              }}
+                              onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                              onMouseLeave={(event) => { event.currentTarget.style.color = "var(--warning)"; event.currentTarget.style.background = "transparent"; }}
+                            >
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                                <path d="M8 5v14l11-7z" />
+                              </svg>
+                            </button>
+                          )}
+                          <span title={t("session.cacheHitRate")} style={{ width: 58, textAlign: "right", flexShrink: 0, color: cacheRate ? "var(--text-muted)" : "var(--text-dim)", fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
+                            {cacheRate ?? "–"}
+                          </span>
+                          <span title={t("session.context")} style={{ width: 46, textAlign: "right", flexShrink: 0, color: contextText ? "var(--text-muted)" : "var(--text-dim)", fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
+                            {contextText ?? "–"}
+                          </span>
+                          <span style={{ width: 44, textAlign: "right", flexShrink: 0, color: "var(--text-dim)", fontSize: 11, fontVariantNumeric: "tabular-nums" }}>
+                            {formatCompactAge(session.modified)}
+                          </span>
+                        </div>
+                        <div style={{ display: "flex", alignItems: "stretch", flexShrink: 0, width: 56 }}>
+                          <button
+                            type="button"
+                            className="project-history-archive"
+                            onClick={() => onArchiveSession(session.id)}
+                            title={t("projectBar.archiveSession")}
+                            aria-label={`${t("projectBar.archiveSession")}: ${sessionTitle}`}
+                            style={{
+                              display: "flex", alignItems: "center", justifyContent: "center",
+                              width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
+                              cursor: "pointer", flexShrink: 0,
+                            }}
+                            onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                          >
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <path d="M3 13h5l1 2h6l1-2h5" />
+                              <path d="M5 5h14l2 8v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z" />
+                              <polyline points="9 10 12 13 15 10" />
+                              <line x1="12" y1="7" x2="12" y2="13" />
+                            </svg>
+                          </button>
+                          <button
+                            type="button"
+                            className="project-history-preview"
+                            onClick={() => { if (onOpenPreview && !missing) onOpenPreview(session.cwd || project.root); }}
+                            disabled={!onOpenPreview || missing}
+                            title={t("preview.open")}
+                            aria-label={`${t("preview.open")}: ${sessionTitle}`}
+                            data-project-preview="true"
+                            style={{
+                              display: "flex", alignItems: "center", justifyContent: "center",
+                              width: 28, border: "none", background: "transparent",
+                              color: "var(--text-dim)",
+                              cursor: onOpenPreview && !missing ? "pointer" : "default",
+                              opacity: onOpenPreview && !missing ? 1 : 0.4, flexShrink: 0,
+                            }}
+                            onMouseEnter={(event) => { if (onOpenPreview && !missing) { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; } }}
+                            onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                          >
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" />
+                            </svg>
+                          </button>
+                        </div>
+                      </div>
                     );
                   })}
                   {project.sessions.length > VISIBLE_PROJECT_SESSIONS ? (
@@ -489,189 +762,46 @@ export function ProjectControls({
     </div>
   ) : null;
 
-  const historyPanel = open === "history" ? (
-    <div
-      ref={historyPanelRef}
-      role="listbox"
-      aria-label={t("projectBar.history", { count: history.length })}
-      data-project-controls-popup="history"
-      style={{ ...panelBaseStyle, ...(historyStyle ?? { left: PANEL_MARGIN, top: 48 }), visibility: historyStyle ? "visible" : "hidden" }}
-    >
-      <div style={panelHeaderStyle}>
-        <span>{t("projectBar.historyHeader", { count: history.length })}</span>
-      </div>
-      {history.length > 0 ? (
-        <div
-          aria-hidden="true"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            padding: "4px 38px 4px 28px",
-            borderBottom: "1px solid var(--border)",
-            color: "var(--text-dim)",
-            fontSize: 10.5,
-            flexShrink: 0,
-          }}
-        >
-          <span style={{ flex: 1, minWidth: 0 }} />
-          <span style={{ width: 58, textAlign: "right", flexShrink: 0 }}>{t("projectBar.colCache")}</span>
-          <span style={{ width: 46, textAlign: "right", flexShrink: 0 }}>{t("projectBar.colContext")}</span>
-          <span style={{ width: 44, textAlign: "right", flexShrink: 0 }}>{t("projectBar.colTime")}</span>
-        </div>
-      ) : null}
-      {history.length === 0 ? (
-        <div style={{ padding: 14, color: "var(--text-dim)", fontSize: 12, lineHeight: 1.5 }}>
-          {t("projectBar.historyEmpty")}
-        </div>
-      ) : (
-        <div style={panelListStyle}>
-          {history.map((session) => {
-            const active = session.id === currentSessionId;
-            const title = sessionRowTitle(session);
-            const state = sessionRunState(session, runningSessionIds);
-            const summary = statsById[session.id];
-            const cacheRate = summary ? cacheHitRatePercent(summary.tokens) : null;
-            const contextPercent = summary?.context?.percent;
-            const contextText = typeof contextPercent === "number" ? `${Math.round(contextPercent)}%` : null;
-            return (
-              <div key={session.id} style={{ display: "flex", alignItems: "stretch" }}>
-                <button
-                  type="button"
-                  role="option"
-                  aria-selected={active}
-                  onClick={() => {
-                    setOpen(null);
-                    onOpenSession(session.id);
-                  }}
-                  title={title}
-                  style={{
-                    ...rowStyle(active),
-                    flexDirection: "row",
-                    alignItems: "center",
-                    gap: 6,
-                    flex: 1,
-                    minWidth: 0,
-                  }}
-                  onMouseEnter={(event) => { if (!active) event.currentTarget.style.background = "var(--bg-hover)"; }}
-                  onMouseLeave={(event) => { event.currentTarget.style.background = active ? "var(--bg-selected)" : "transparent"; }}
-                >
-                  <span
-                    title={state ? t(sessionRunStateLabelKey(state)) : undefined}
-                    style={{ display: "flex", alignItems: "center", flexShrink: 0, color: state ? sessionRunStateColor(state) : "var(--text-dim)" }}
-                  >
-                    {state ? <SessionRunStateIcon state={state} size={12} /> : <span style={{ width: 12, height: 12 }} />}
-                  </span>
-                  <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontWeight: active ? 600 : 400 }}>
-                    {title}
-                  </span>
-                  <span title={t("session.cacheHitRate")} style={{ width: 58, textAlign: "right", flexShrink: 0, color: cacheRate ? "var(--text-muted)" : "var(--text-dim)", fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
-                    {cacheRate ?? "–"}
-                  </span>
-                  <span title={t("session.context")} style={{ width: 46, textAlign: "right", flexShrink: 0, color: contextText ? "var(--text-muted)" : "var(--text-dim)", fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
-                    {contextText ?? "–"}
-                  </span>
-                  <span style={{ width: 44, textAlign: "right", flexShrink: 0, color: "var(--text-dim)", fontSize: 11, fontVariantNumeric: "tabular-nums" }}>
-                    {formatCompactAge(session.modified)}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onArchiveSession(session.id)}
-                  title={t("projectBar.archiveSession")}
-                  aria-label={`${t("projectBar.archiveSession")}: ${title}`}
-                  style={{
-                    display: "flex", alignItems: "center", justifyContent: "center",
-                    width: 28, border: "none", background: "transparent", color: "var(--text-dim)",
-                    cursor: "pointer", flexShrink: 0,
-                  }}
-                  onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
-                  onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
-                >
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M3 13h5l1 2h6l1-2h5" />
-                    <path d="M5 5h14l2 8v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-6z" />
-                    <polyline points="9 10 12 13 15 10" />
-                    <line x1="12" y1="7" x2="12" y2="13" />
-                  </svg>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  ) : null;
+  const folderIcon = (
+    <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+    </svg>
+  );
 
   return (
     <div ref={rootRef} style={{ display: "flex", alignItems: "stretch", height: "100%", borderLeft: mobile ? undefined : "1px solid var(--border)" }} data-project-controls="true">
       <button
         ref={projectButtonRef}
         type="button"
-        onClick={() => toggle("projects")}
+        onClick={() => setOpen((current) => !current)}
         aria-haspopup="listbox"
-        aria-expanded={open === "projects"}
-        title={`${t("projectBar.switchProject")} · ${activeProjectName}`}
-        aria-label={t("projectBar.switchProject")}
+        aria-expanded={open}
+        title={[t("projectBar.switchProject"), activeProjectName, totalStatusLabel].filter(Boolean).join(" · ")}
+        aria-label={[t("projectBar.switchProject"), totalStatusLabel].filter(Boolean).join(" · ")}
         data-mobile-toolbar-action={mobile ? "projects" : undefined}
-        style={buttonStyle(open === "projects", mobile)}
-        {...hoverColor(open === "projects")}
+        data-project-switch-only={switchOnly ? "true" : undefined}
+        style={{ ...buttonStyle(open, mobile), position: "relative" }}
+        {...hoverColor(open)}
       >
-        <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-        </svg>
-        {!mobile && (
+        {mobile ? (
+          <span style={{ display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 1 }}>
+            <StatusBadges counts={totals} compact t={t} />
+            {folderIcon}
+            <BreathingDots running={totals.running} warn={totals.attention} />
+          </span>
+        ) : (
           <>
+            {folderIcon}
             <span style={{ maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis" }}>{activeProjectName}</span>
+            <BreathingDots running={totals.running} warn={totals.attention} />
+            <StatusBadges counts={totals} t={t} />
             <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.7, flexShrink: 0 }}>
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </>
         )}
-      </button>
-      <button
-        ref={historyButtonRef}
-        type="button"
-        onClick={() => toggle("history")}
-        aria-haspopup="listbox"
-        aria-expanded={open === "history"}
-        title={`${t("projectBar.historyHint")} · ${currentSessionTitle}`}
-        aria-label={t("projectBar.history", { count: history.length })}
-        data-mobile-toolbar-action={mobile ? "history" : undefined}
-        style={buttonStyle(open === "history", mobile)}
-        {...hoverColor(open === "history")}
-      >
-        <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
-          <path d="M3 3v5h5" />
-          <path d="M12 7v5l3 2" />
-        </svg>
-        {!mobile && (
-          <>
-            <span>{t("projectBar.history", { count: history.length })}</span>
-            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ opacity: 0.7, flexShrink: 0 }}>
-              <polyline points="6 9 12 15 18 9" />
-            </svg>
-          </>
-        )}
-      </button>
-      <button
-        type="button"
-        onClick={onNewSession}
-        title={t("projectBar.newSessionHint")}
-        aria-label={t("projectBar.newSession")}
-        data-mobile-toolbar-action={mobile ? "newSession" : undefined}
-        style={buttonStyle(false, mobile)}
-        {...hoverColor(false)}
-      >
-        <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <line x1="12" y1="5" x2="12" y2="19" />
-          <line x1="5" y1="12" x2="19" y2="12" />
-        </svg>
-        {!mobile && <span>{t("projectBar.newSession")}</span>}
       </button>
       {projectPanel && typeof document !== "undefined" ? createPortal(projectPanel, document.body) : null}
-      {historyPanel && typeof document !== "undefined" ? createPortal(historyPanel, document.body) : null}
       {pickerOpen ? (
         <DirectoryPicker
           initialPath={ADD_PROJECT_START_PATH}

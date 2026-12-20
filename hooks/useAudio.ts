@@ -1,9 +1,19 @@
 "use client";
 
 import { useState, useRef, useCallback, useEffect } from "react";
+import {
+  loadSoundSettings,
+  normalizeSoundSettings,
+  saveSoundSettings,
+  soundDurationMs,
+  soundUnitMs,
+  type SoundId,
+  type SoundRole,
+  type SoundSettings,
+} from "@/lib/sound-settings";
 
-// How long the context keeps running after a chime, an unlock or a hold. The
-// chime lasts 0.63 s; the rest leaves room for output latency.
+// How long the context keeps running after a chime, an unlock or a hold. A once
+// chime lasts under a second; the rest leaves room for output latency.
 export const AUDIO_IDLE_SUSPEND_MS = 1000;
 // A chime whose resume() took longer than this is dropped: the browser held
 // the context back (a page with no gesture yet, a locked phone), and a chime
@@ -13,38 +23,54 @@ export const AUDIO_STALE_CHIME_MS = 3000;
 // mount and since the last pointer, key or wheel input.
 export const AUDIO_PREWARM_QUIET_MS = 2000;
 
-function playTone(ctx: AudioContext) {
+function playTone(ctx: AudioContext, id: SoundId, volume: number) {
+  if (id === "muted" || volume <= 0) return;
   const now = ctx.currentTime;
-  const freqs = [523.25, 659.25];
-  freqs.forEach((freq, i) => {
+  const note = (freq: number, offset: number, duration: number, peak = 0.18, type: OscillatorType = "sine") => {
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.connect(gain);
     gain.connect(ctx.destination);
-    osc.type = "sine";
+    osc.type = type;
     osc.frequency.value = freq;
-    const t = now + i * 0.18;
+    const t = now + offset;
     gain.gain.setValueAtTime(0, t);
-    gain.gain.linearRampToValueAtTime(0.18, t + 0.02);
-    gain.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+    gain.gain.linearRampToValueAtTime(Math.max(0.0002, peak * volume), t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.001, t + duration);
     osc.start(t);
-    osc.stop(t + 0.45);
-  });
+    osc.stop(t + duration);
+  };
+  switch (id) {
+    case "dingdong":
+      note(523.25, 0, 0.45);
+      note(659.25, 0.18, 0.45);
+      break;
+    case "chime":
+      note(987.77, 0, 0.28, 0.24);
+      note(1318.51, 0.16, 0.5, 0.22);
+      break;
+    case "beep":
+      note(880, 0, 0.14, 0.22);
+      note(880, 0.22, 0.14, 0.22);
+      break;
+    case "alarm":
+      note(880, 0, 0.16, 0.22);
+      note(660, 0.2, 0.16, 0.22);
+      note(880, 0.4, 0.16, 0.22);
+      break;
+    default:
+      break;
+  }
 }
 
 export function useAudio() {
-  const [enabled, setEnabled] = useState<boolean>(() => {
-    if (typeof window === "undefined") return true;
-    try {
-      const stored = localStorage.getItem("pi-sound-enabled");
-      return stored === null ? true : stored === "true";
-    } catch {
-      return true;
-    }
-  });
-
+  const [settings, setSettings] = useState<SoundSettings>(() => loadSoundSettings());
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const enabled = settings.enabled;
   const enabledRef = useRef(enabled);
   useEffect(() => { enabledRef.current = enabled; }, [enabled]);
+  const [playingRole, setPlayingRole] = useState<SoundRole | null>(null);
 
   // Reuse a single AudioContext so it can be resumed if the browser
   // autoplay policy suspends it (contexts created outside user gestures
@@ -140,18 +166,60 @@ export function useAudio() {
     runBriefly(ctx, () => {});
   }, [getCtx, runBriefly]);
 
-  const toggle = useCallback(() => {
-    const next = !enabledRef.current;
-    if (next) unlockAudio(true);
-    else ctxRef.current?.suspend().catch(() => {});
-    enabledRef.current = next;
-    try {
-      localStorage.setItem("pi-sound-enabled", String(next));
-    } catch {
-      // Browser storage is best-effort.
+  // Playback bookkeeping: one alert at a time; a newer alert replaces the old.
+  const playTokenRef = useRef(0);
+  const loopTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const labelTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const loopHoldRef = useRef(false);
+
+  const interactionStopRef = useRef<(() => void) | null>(null);
+
+  const clearPlaybackTimers = useCallback(() => {
+    clearTimeout(loopTimerRef.current);
+    loopTimerRef.current = undefined;
+    clearTimeout(labelTimerRef.current);
+    labelTimerRef.current = undefined;
+    if (loopHoldRef.current) {
+      loopHoldRef.current = false;
+      holdsRef.current = Math.max(0, holdsRef.current - 1);
     }
-    setEnabled(next);
-  }, [unlockAudio]);
+    if (interactionStopRef.current) {
+      interactionStopRef.current();
+      interactionStopRef.current = null;
+    }
+  }, []);
+
+  const finishPlayback = useCallback((token?: number, suspendAfter = true) => {
+    if (token !== undefined && token !== playTokenRef.current) return;
+    clearPlaybackTimers();
+    setPlayingRole(null);
+    const ctx = ctxRef.current;
+    if (suspendAfter && ctx) scheduleIdleSuspend(ctx);
+  }, [clearPlaybackTimers, scheduleIdleSuspend]);
+
+  const stopSound = useCallback(() => {
+    playTokenRef.current += 1;
+    finishPlayback();
+  }, [finishPlayback]);
+
+  const updateSettings = useCallback((patch: Partial<SoundSettings>) => {
+    const next = normalizeSoundSettings({ ...settingsRef.current, ...patch });
+    const wasEnabled = settingsRef.current.enabled;
+    settingsRef.current = next;
+    enabledRef.current = next.enabled;
+    saveSoundSettings(next);
+    setSettings(next);
+    // Turning the alert off silences whatever is still sounding at once.
+    if (wasEnabled && !next.enabled) stopSound();
+    return next;
+  }, [stopSound]);
+
+  const toggle = useCallback(() => {
+    const next = !settingsRef.current.enabled;
+    if (next) unlockAudio(true);
+    updateSettings({ enabled: next });
+    if (!next) ctxRef.current?.suspend().catch(() => {});
+  }, [unlockAudio, updateSettings]);
 
   // Keep the context running until the returned release is called: while a
   // run is under way, so its chime still plays on a locked phone, where
@@ -172,22 +240,104 @@ export function useAudio() {
     };
   }, [getCtx, runBriefly, scheduleIdleSuspend]);
 
-  const playDone = useCallback(() => {
-    if (!enabledRef.current) return;
+  const playRole = useCallback((role: SoundRole, preview = false) => {
+    if (!preview && !settingsRef.current.enabled) return;
     const ctx = getCtx();
     if (!ctx) return;
+    clearPlaybackTimers();
+    playTokenRef.current += 1;
+    const token = playTokenRef.current;
     const requestedAt = Date.now();
+    const current = settingsRef.current;
+    const id = role === "done" ? current.doneId : current.failId;
+    if (id === "muted" || soundUnitMs(id) === 0) {
+      setPlayingRole(null);
+      return;
+    }
+    const durationMs = preview ? 0 : soundDurationMs(current);
+    const unitMs = soundUnitMs(id);
+    // Any click/keystroke anywhere in the app stops a ringing alert (one-shot
+    // previews included); the listener is removed as soon as playback ends.
+    if (typeof document !== "undefined" && typeof document.addEventListener === "function") {
+      const stopOnInteraction = () => stopSound();
+      document.addEventListener("pointerdown", stopOnInteraction, true);
+      document.addEventListener("keydown", stopOnInteraction, true);
+      interactionStopRef.current = () => {
+        document.removeEventListener("pointerdown", stopOnInteraction, true);
+        document.removeEventListener("keydown", stopOnInteraction, true);
+      };
+    }
     runBriefly(ctx, () => {
-      // Sound was turned off while the context resumed.
-      if (!enabledRef.current) return;
+      if (token !== playTokenRef.current) return;
+      if (!preview && !settingsRef.current.enabled) return;
       if (Date.now() - requestedAt > AUDIO_STALE_CHIME_MS) return;
       try {
-        playTone(ctx);
+        playTone(ctx, id, settingsRef.current.volume);
       } catch {
         // AudioContext not available
       }
+      setPlayingRole(role);
+      if (durationMs > 0) {
+        // A repeating alert holds the context open until its duration ends or
+        // the reader stops it.
+        if (!loopHoldRef.current) {
+          loopHoldRef.current = true;
+          holdsRef.current++;
+          clearTimeout(idleTimerRef.current);
+        }
+        const startedAt = Date.now();
+        const step = () => {
+          if (token !== playTokenRef.current || !settingsRef.current.enabled) {
+            finishPlayback(token);
+            return;
+          }
+          const elapsed = Date.now() - startedAt;
+          if (Number.isFinite(durationMs) && elapsed + unitMs >= durationMs) {
+            loopTimerRef.current = setTimeout(() => finishPlayback(token), Math.max(40, durationMs - elapsed));
+            return;
+          }
+          try {
+            playTone(ctx, id, settingsRef.current.volume);
+          } catch {
+            // AudioContext not available
+          }
+          loopTimerRef.current = setTimeout(step, Math.max(60, unitMs));
+        };
+        // The first unit was just played above; schedule the rest.
+        if (Number.isFinite(durationMs) && unitMs >= durationMs) {
+          loopTimerRef.current = setTimeout(() => finishPlayback(token), durationMs);
+        } else {
+          loopTimerRef.current = setTimeout(step, Math.max(60, unitMs));
+        }
+      } else {
+        labelTimerRef.current = setTimeout(() => {
+          if (token === playTokenRef.current) setPlayingRole(null);
+        }, Math.max(120, unitMs));
+      }
     });
-  }, [getCtx, runBriefly]);
+  }, [clearPlaybackTimers, finishPlayback, getCtx, runBriefly, stopSound]);
 
-  return { soundEnabled: enabled, onSoundToggle: toggle, playDoneSound: playDone, unlockAudio, holdAudio, soundEnabledRef: enabledRef };
+  const playDone = useCallback(() => playRole("done"), [playRole]);
+  const playFail = useCallback(() => playRole("fail"), [playRole]);
+  const previewSound = useCallback((role: SoundRole) => playRole(role, true), [playRole]);
+
+  useEffect(() => () => {
+    playTokenRef.current += 1;
+    clearPlaybackTimers();
+  }, [clearPlaybackTimers]);
+
+  return {
+    soundEnabled: enabled,
+    soundSettings: settings,
+    updateSoundSettings: updateSettings,
+    playingRole,
+    onSoundToggle: toggle,
+    playDoneSound: playDone,
+    playFailSound: playFail,
+    previewSound,
+    stopSound,
+    unlockAudio,
+    holdAudio,
+    soundEnabledRef: enabledRef,
+  };
 }

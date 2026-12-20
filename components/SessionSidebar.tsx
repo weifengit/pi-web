@@ -124,6 +124,7 @@ import { archiveViewState, filesFoldState, useSidebarMotion } from "@/hooks/useS
 import { DirectoryPicker } from "./DirectoryPicker";
 import { FileExplorer, type FileExplorerHandle, type FileExplorerToast } from "./FileExplorer";
 import { GitPanel } from "./GitPanel";
+import { SearchPanel } from "./SearchPanel";
 import { PiWebTitle } from "./PiWebTitle";
 import { ProjectWorktreePicker, type ProjectWorktreePickerHandle, type WorktreeRemoval } from "./ProjectWorktreePicker";
 import { SessionSearch } from "./SessionSearch";
@@ -144,6 +145,7 @@ import {
   FolderOpenIcon,
   FolderPlusIcon,
   FileIcon,
+  FilePlusIcon,
   MessageIcon,
   MoreIcon,
   ForkIcon,
@@ -160,6 +162,7 @@ import {
   UploadIcon,
 } from "./SidebarIcons";
 import { errorMessage } from "@/lib/errors";
+import type { FileLinkTarget } from "@/lib/file-links";
 
 interface FileManagerAvailability {
   supported: boolean;
@@ -238,6 +241,8 @@ function ToolbarIconButton({
 export interface SelectSessionOptions {
   /** Leave a phone's drawer open: the sidebar has more to show (a fork's revealed row and its toast). */
   keepSidebarOpen?: boolean;
+  /** Words to highlight in the transcript after a search hit lands. */
+  searchTerms?: string[];
 }
 
 interface Props {
@@ -266,7 +271,7 @@ interface Props {
     projectRoot?: string | null,
     projectKey?: string | null,
   ) => void;
-  onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff" }) => void;
+  onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget }) => void;
   /** The explorer moved or renamed an entry (lexical paths, as tabs hold them). */
   onFileEntryMoved?: (from: string, to: string) => void;
   onFileEntryDeleted?: (path: string) => void;
@@ -288,6 +293,7 @@ interface Props {
    */
   hiddenFinishedSessionIds?: Set<string>;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
+  onUnreadSessionIdsChange?: (ids: Set<string>) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
   /**
    * Whether the sidebar is on screen (`sidebarOpen` in AppShell). A closed one
@@ -540,7 +546,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesOnly = false, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onSessionsChange, visible = true }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesOnly = false, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onUnreadSessionIdsChange, onSessionsChange, visible = true }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
@@ -561,7 +567,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   } = useWorktreeListing(selectedCwd, refreshKey);
   const [explorerKey, setExplorerKey] = useState(0);
   const [explorerUploadBusy, setExplorerUploadBusy] = useState(false);
-  const [fileSearchOpen, setFileSearchOpen] = useState(false);
   const [sessionSearchOpen, setSessionSearchOpen] = useState(false);
   const [sessionSearchQuery, setSessionSearchQuery] = useState("");
   const [changesCount, setChangesCount] = useState(0);
@@ -596,7 +601,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const filesPlacement = useFilesPlacement();
   const stacked = !filesOnly && !isMobile && filesPlacement === "below";
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>(filesOnly ? "files" : "sessions");
-  const [filesOnlyView, setFilesOnlyView] = useState<"files" | "git">("files");
+  const [filesOnlyView, setFilesOnlyView] = useState<"files" | "search" | "git">("files");
   const [filesCollapsed, setFilesCollapsed] = useState(false);
   const sessionsTabRef = useRef<HTMLButtonElement>(null);
   const filesTabRef = useRef<HTMLButtonElement>(null);
@@ -692,7 +697,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // that asked was in the sessions tab, which hides with its focus, or the
   // files section was folded. A request also counts when the files already
   // show (below the sessions), hence the counter.
-  const filesFocusRef = useRef<"project-button" | "project-list" | "file-search" | null>(null);
+  const filesFocusRef = useRef<"project-button" | "project-list" | null>(null);
   const [filesFocusRequest, setFilesFocusRequest] = useState(0);
   const contextMenuFocusRef = useRef<HTMLElement | null>(null);
 
@@ -778,6 +783,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   const readAt = uiState.readAt;
   const unreadSessionIds = useMemo(() => unreadIdsOf(unreadMarks, readAt), [unreadMarks, readAt]);
   useDropReadMarks(setUnreadMarks, readAt);
+  useEffect(() => {
+    onUnreadSessionIdsChange?.(unreadSessionIds);
+  }, [onUnreadSessionIdsChange, unreadSessionIds]);
 
   // What the read triggers below read when they fire: an input, a poll's
   // answer, a selection; never a closure from an older render.
@@ -2364,7 +2372,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   // Everything that goes to the files goes through here: the files tab, or
   // the files section below the sessions, opened (and saved so) if folded.
   // The focus follows once they show.
-  const revealFiles = useCallback((focusTarget: "project-button" | "project-list" | "file-search") => {
+  const revealFiles = useCallback((focusTarget: "project-button" | "project-list") => {
     filesFocusRef.current = focusTarget;
     setFilesFocusRequest((count) => count + 1);
     if (stacked) setFilesSectionCollapsed(false);
@@ -2399,7 +2407,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     if (!target || !filesShown) return;
     filesFocusRef.current = null;
     if (target === "project-list") filesPickerRef.current?.openMenu("project");
-    else if (target === "file-search") document.getElementById("file-search-input")?.focus({ preventScroll: true });
     else filesPickerRef.current?.button("project")?.focus({ preventScroll: true });
   }, [filesShown, filesFocusRequest]);
 
@@ -2600,11 +2607,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     if (!changesKeyDisabled || !key || sidebarFocusRef.current !== key) return;
     handOffDisabledKeyFocus(document, key, selectedTabButton());
   }, [changesKeyDisabled, selectedTabButton]);
-  // The toolbar row's search button searches the files on the files tab:
-  // the head has no search of its own. Below the sessions it is the
-  // sessions' search alone; the files section's header has the files'.
   const sessionsShown = stacked || sidebarTab === "sessions";
-  const searchesFiles = !stacked && sidebarTab === "files" && explorerCwd !== null;
   // Sort by date is pressed while the recent list is in view: not on the
   // files tab, nor under the archive view.
   const listModePressed = listMode === "recent" && sessionsShown && !archiveView;
@@ -2660,6 +2663,20 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       title={t("files.newFolder")}
     >
       <FolderPlusIcon size={keyIconSize} />
+    </ToolbarIconButton>
+  );
+  const newFileButton = (
+    <ToolbarIconButton
+      onClick={() => {
+        if (stacked && filesCollapsed) setFilesSectionCollapsed(false);
+        // The new file's row is in the tree: the changes view gives way.
+        setChangesCollapsed(true);
+        fileExplorerRef.current?.createFile();
+      }}
+      disabled={!explorerCwd}
+      title={t("files.newFile")}
+    >
+      <FilePlusIcon size={keyIconSize} />
     </ToolbarIconButton>
   );
   const refreshButton = (
@@ -2796,12 +2813,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           ref={searchButtonRef}
           type="button"
           onClick={() => {
-            // The search of the tab in view: the files tab's searches its
-            // files; without a folder there, it opens the sessions tab's.
-            if (searchesFiles) {
-              setFileSearchOpen((open) => !open);
-              return;
-            }
             if (!sessionsShown) {
               switchTab("sessions");
               setSessionSearchOpen(true);
@@ -2809,11 +2820,11 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             }
             setSessionSearchOpen((open) => !open);
           }}
-          title={searchesFiles ? t("sidebar.searchFiles") : t("sidebar.toggleSessionSearch")}
-          aria-label={searchesFiles ? t("sidebar.searchFiles") : t("sidebar.toggleSessionSearch")}
-          aria-expanded={searchesFiles ? fileSearchOpen : sessionSearchOpen}
-          aria-controls={searchesFiles ? "file-search-input" : "session-search-input"}
-          className={`sidebar-search-toggle${(searchesFiles ? fileSearchOpen : sessionSearchOpen) ? " is-active" : ""}`}
+          title={t("sidebar.toggleSessionSearch")}
+          aria-label={t("sidebar.toggleSessionSearch")}
+          aria-expanded={sessionSearchOpen}
+          aria-controls="session-search-input"
+          className={`sidebar-search-toggle${sessionSearchOpen ? " is-active" : ""}`}
         >
           <SearchIcon size={16} />
         </button>
@@ -2957,6 +2968,16 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             <button
               type="button"
               role="tab"
+              aria-selected={filesOnlyView === "search"}
+              className={`sidebar-tab${filesOnlyView === "search" ? " is-selected" : ""}`}
+              onClick={() => setFilesOnlyView("search")}
+            >
+              <SearchIcon size={13} className="sidebar-tab-icon" />
+              <span className="sidebar-tab-label">{t("sidebar.tabSearch")}</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={filesOnlyView === "git"}
               className={`sidebar-tab${filesOnlyView === "git" ? " is-selected" : ""}`}
               onClick={() => setFilesOnlyView("git")}
@@ -2968,20 +2989,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
             </button>
           </div>
           <span className="sidebar-header-spacer" />
-          {filesOnlyView === "files" ? (
-            <button
-              ref={searchButtonRef}
-              type="button"
-              onClick={() => setFileSearchOpen((open) => !open)}
-              title={t("sidebar.searchFiles")}
-              aria-label={t("sidebar.searchFiles")}
-              aria-expanded={fileSearchOpen}
-              aria-controls="file-search-input"
-              className={`sidebar-search-toggle${fileSearchOpen ? " is-active" : ""}`}
-            >
-              <SearchIcon size={16} />
-            </button>
-          ) : null}
+        </div>
+      )}
+      {filesOnly && filesOnlyView === "search" && (
+        <div className="sidebar-panel sidebar-files-panel" style={{ flex: 1, minHeight: 0 }}>
+          <SearchPanel
+            cwd={explorerCwd}
+            refreshKey={explorerKey}
+            onOpenFile={(filePath, fileName, options) => onOpenFile?.(filePath, fileName, options)}
+          />
         </div>
       )}
       {filesOnly && filesOnlyView === "git" && (
@@ -3044,26 +3060,10 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
               {terminalButton}
               {uploadButton}
               {newFolderButton}
+              {newFileButton}
               {refreshButton}
               {ignoredFilesButton()}
               {changesButton}
-              <ToolbarIconButton
-                onClick={() => {
-                  // Folded, the section opens first, with the field open and focused.
-                  if (filesCollapsed) {
-                    setFileSearchOpen(true);
-                    revealFiles("file-search");
-                    return;
-                  }
-                  setFileSearchOpen((open) => !open);
-                }}
-                disabled={!explorerCwd}
-                title={t("sidebar.searchFiles")}
-                expanded={fileSearchOpen}
-                controls="file-search-input"
-              >
-                <SearchIcon size={13} />
-              </ToolbarIconButton>
             </div>
           </div>
         )}
@@ -3115,6 +3115,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                 {onOpenTerminal && terminalButton}
                 {uploadButton}
                 {newFolderButton}
+                {newFileButton}
                 {refreshButton}
                 {ignoredFilesButton("sidebar-files-views-start")}
                 {changesButton}
@@ -3142,8 +3143,6 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
                 onUploadBusyChange={setExplorerUploadBusy}
                 changesCollapsed={changesCollapsed}
                 onChangesCountChange={setChangesCount}
-                fileSearchOpen={fileSearchOpen}
-                onFileSearchOpenChange={setFileSearchOpen}
                 showHidden={showIgnoredFiles}
               />
             )}

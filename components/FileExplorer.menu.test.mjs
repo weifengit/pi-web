@@ -59,3 +59,14 @@ test("folder menu also includes Copy absolute path and works without onAtMention
   copyItem.onSelect({ shiftKey: false, keepOpen() {} });
   assert.deepEqual(copied, ["/repo/src"]);
 });
+
+test("folder menu offers New file when the explorer handles it", () => {
+  const created = [];
+  const items = buildFileMenuItems(makeOptions(
+    { name: "src", fullPath: "/repo/src", isDir: true },
+    { onAtMention: undefined, onNewFile: (path) => created.push(path) },
+  ));
+  assert.deepEqual(items.map((item) => item.id), ["copy-path", "separator-edit", "rename", "new-folder", "new-file", "separator-delete", "delete"]);
+  items.find((item) => item.id === "new-file").onSelect({ shiftKey: false, keepOpen() {} });
+  assert.deepEqual(created, ["/repo/src"]);
+});

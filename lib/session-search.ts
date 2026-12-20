@@ -2,6 +2,7 @@ import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { SIDE_BOUNDARY_MESSAGE_TYPE, SIDE_SESSION_NAME } from "./session-family";
+import { parseTerms } from "./search-terms";
 import { sliceText } from "./text-cut";
 import type { SessionInfo } from "./types";
 
@@ -233,29 +234,6 @@ async function* readSessionMessages(path: string, signal: AbortSignal, deadline:
     lines.close();
     stream.destroy();
   }
-}
-
-// Whitespace separates terms and every term must appear somewhere in the session; a
-// double-quoted run stays one exact phrase. A quote opens a phrase only at the start of
-// a term, so `foo"bar` stays literal; an unclosed quote reads to the end of the query.
-function parseTerms(query: string): string[] {
-  const terms: string[] = [];
-  let current = "";
-  let quoted = false;
-  for (const char of query) {
-    if (char === '"' && (quoted || !current)) {
-      if (quoted && current) terms.push(current);
-      if (quoted) current = "";
-      quoted = !quoted;
-    } else if (!quoted && /\s/.test(char)) {
-      if (current) terms.push(current);
-      current = "";
-    } else {
-      current += char;
-    }
-  }
-  if (current) terms.push(current);
-  return terms;
 }
 
 // ponytail: scan recent files without an index; add indexing if measured latency warrants it.

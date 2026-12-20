@@ -188,6 +188,16 @@ export function FolderPlusIcon(props: SidebarIconProps) {
   );
 }
 
+export function FilePlusIcon(props: SidebarIconProps) {
+  return (
+    <SidebarIcon {...props}>
+      <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8Z" />
+      <path d="M14 3v5h5" />
+      <path d="M12 12v5M9.5 14.5h5" />
+    </SidebarIcon>
+  );
+}
+
 /** The folder with an arrow out of it: in the OS file manager, outside Pi Web. */
 export function FolderOpenIcon(props: SidebarIconProps) {
   return (

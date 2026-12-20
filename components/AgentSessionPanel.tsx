@@ -6,6 +6,8 @@ import { useI18n } from "@/hooks/useI18n";
 import { canDeleteFamilyMember, countRunningSubagents, sideChatTitle } from "@/lib/session-family";
 import { MAX_SESSION_STATS_IDS, type SessionUsageSummary } from "@/lib/session-stats";
 import { formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
+import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
+import { sessionCostItemDetailLines, sessionCostMetricRows } from "@/lib/session-cost-display";
 import type { SessionInfo, SubagentSessionStatus } from "@/lib/types";
 import { DeleteConfirm } from "./SessionTree";
 import { TrashIcon } from "./SidebarIcons";
@@ -97,21 +99,42 @@ function useAgentUsage(ids: readonly string[], runningKey: string): Record<strin
 
 function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string): string {
   const { tokens } = usage;
+  const estimate = estimateSessionCost({
+    tokens,
+    cost: usage.cost,
+    costBreakdown: usage.costBreakdown,
+    model: usage.model ?? null,
+  });
   return [
     `${t("session.totalActive")}: ${formatActiveDuration(usage.totalActiveMs)}`,
-    `${t("session.input")}: ${tokens.input.toLocaleString(locale)}`,
+    `${t("session.uncachedInput")}: ${tokens.input.toLocaleString(locale)}`,
+    `${t("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`,
     `${t("session.output")}: ${tokens.output.toLocaleString(locale)}`,
-    ...(tokens.cacheRead > 0 ? [`${t("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`] : []),
     ...(tokens.cacheWrite > 0 ? [`${t("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`] : []),
     `${t("session.total")}: ${tokens.total.toLocaleString(locale)}`,
-    ...(usage.cost > 0 ? [`${t("session.cost")}: $${usage.cost.toFixed(4)}`] : []),
+    ...(estimate
+      ? [
+          ...sessionCostItemDetailLines(estimate, t, locale),
+          ...sessionCostMetricRows(estimate, t).map(([label, value]) => `${label}: ${value}`),
+        ]
+      : usage.cost > 0
+        ? [`${t("session.cost")}: $${usage.cost.toFixed(4)}`]
+        : []),
     `${t("session.toolCalls")}: ${usage.toolCalls.toLocaleString(locale)}`,
   ].join("\n");
 }
 
 function UsageLine({ usage, style }: { usage: SessionUsageSummary; style?: React.CSSProperties }) {
   const { locale, t } = useI18n();
-  const cost = formatCostShort(usage.cost);
+  const estimate = estimateSessionCost({
+    tokens: usage.tokens,
+    cost: usage.cost,
+    costBreakdown: usage.costBreakdown,
+    model: usage.model ?? null,
+  });
+  const cost = estimate
+    ? formatSessionCost(estimate.peakTotal, estimate.currency)
+    : formatCostShort(usage.cost);
   return (
     <span
       title={usageTooltip(usage, t, locale)}

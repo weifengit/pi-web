@@ -89,13 +89,17 @@ import {
   VISIBLE_PAGE_SIZE,
 } from "@/lib/chat-lazy-load";
 import { errorMessage } from "@/lib/errors";
+import { applyChatSearchHighlight, scrollChatSearchTargetIntoView } from "@/lib/chat-search-highlight";
 import { WebCardContext, type WebCardContextValue } from "@/components/web-card-context";
 import { useWebCards } from "@/hooks/useWebCards";
 import { useTerminalColumns } from "@/hooks/useTerminalColumns";
 
+/** At most this many older pages are fetched for a search hit that is not loaded yet. */
+const CHAT_SEARCH_OLDER_PAGE_ATTEMPTS = 3;
+
 interface Props {
   session: SessionInfo | null;
-  searchTarget?: { sessionId: string; entryId: string; blockIndex?: number } | null;
+  searchTarget?: { sessionId: string; entryId: string; blockIndex?: number; terms?: string[] } | null;
   onSearchTargetHandled?: (target: { sessionId: string; entryId: string }) => void;
   initialScrollPosition?: ChatScrollPosition | null;
   onScrollPositionChange?: (sessionId: string, position: ChatScrollPosition) => void;
@@ -146,7 +150,13 @@ interface Props {
    *  a non-active workspace can still ring. */
   soundEnabled?: boolean;
   onSoundToggle?: () => void;
+  soundSettings?: import("@/lib/sound-settings").SoundSettings;
+  playingSound?: import("@/lib/sound-settings").SoundRole | null;
+  onSoundSettingsChange?: (patch: Partial<import("@/lib/sound-settings").SoundSettings>) => void;
+  onPreviewSound?: (role: import("@/lib/sound-settings").SoundRole) => void;
+  onStopSound?: () => void;
   playDoneSound?: () => void;
+  playFailSound?: () => void;
   unlockAudio?: () => void;
   /** Keeps the completion sound's audio running until the returned release is called. */
   holdAudio?: () => () => void;
@@ -346,7 +356,7 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
 let composerFocusedOnPageLoad = false;
 const noop = () => {};
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, playDoneSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, soundSettings, playingSound = null, onSoundSettingsChange, onPreviewSound, onStopSound, playDoneSound = () => {}, playFailSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
@@ -372,6 +382,8 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // externally-installed wrapper after the first re-render.
   const playDoneSoundRef = useRef(playDoneSound);
   playDoneSoundRef.current = playDoneSound;
+  const playFailSoundRef = useRef(playFailSound);
+  playFailSoundRef.current = playFailSound;
   const soundEnabledRef = useRef(soundEnabled);
   soundEnabledRef.current = soundEnabled;
   const extensionDialogShownRef = useRef(false);
@@ -380,7 +392,10 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (completionNotificationsEnabled && soundEnabledRef.current && !end.aborted && !end.subagentsActive) {
       // Another page showing this session got the same agent_end (#1688).
       const sid = sessionIdRef.current ?? session?.id;
-      if (!sid || claimDoneChime([sid], Date.now() - DONE_CHIME_SAME_EVENT_MS)) playDoneSoundRef.current();
+      if (!sid || claimDoneChime([sid], Date.now() - DONE_CHIME_SAME_EVENT_MS)) {
+        if (end.failed) playFailSoundRef.current();
+        else playDoneSoundRef.current();
+      }
     }
     onAgentEnd?.(end);
   // sessionIdRef is useAgentSession's ref, declared below: a dependency would read it before then.
@@ -578,6 +593,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const pendingScrollRestoreRef = useRef(pendingScrollRestore);
   pendingScrollRestoreRef.current = pendingScrollRestore;
   const [pendingSearchScroll, setPendingSearchScroll] = useState<Props["searchTarget"]>(null);
+  const highlightCleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => {
+    highlightCleanupRef.current?.();
+    highlightCleanupRef.current = null;
+  }, []);
   const searchMessage = messages[entryIds.indexOf(pendingSearchScroll?.entryId ?? "")];
   const searchBlock = searchMessage?.role === "assistant"
     ? (pendingSearchScroll?.blockIndex === undefined
@@ -704,19 +724,33 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     const locate = async () => {
       const history = searchHistoryRef.current;
       let found = history.entryIds.includes(searchTarget.entryId);
-      if (!found && !sessionBusy && history.hasEarlierMessages && history.historyCursor && !loadingOlderRef.current) {
+      let attempts = 0;
+      let cursor = history.historyCursor;
+      let hasMore = history.hasEarlierMessages;
+      // A hit in deeper history pages back in on demand; a click makes at most
+      // three Host requests, then falls back to opening the session unwrapped.
+      while (
+        !found && !sessionBusy && hasMore && cursor
+        && attempts < CHAT_SEARCH_OLDER_PAGE_ATTEMPTS
+        && !loadingOlderRef.current && !controller.signal.aborted
+      ) {
         loadingOlderRef.current = true;
         const container = scrollContainerRef.current;
         if (container) prevScrollDistanceRef.current = captureScrollDistance(container.scrollHeight, container.scrollTop);
-        // ponytail: one extra page of 200 entries; deeper or other-branch hits just open the session.
-        const context = await loadOlderPage(searchTarget.sessionId, history.historyCursor, { tail: 200, signal: controller.signal });
+        const context = await loadOlderPage(searchTarget.sessionId, cursor, { tail: 200, signal: controller.signal });
         loadingOlderRef.current = false;
-        found = Boolean(context?.entryIds.includes(searchTarget.entryId));
+        attempts += 1;
+        if (!context) break;
+        found = context.entryIds.includes(searchTarget.entryId);
+        if (found) break;
+        if (!context.hasMore || !context.oldestEntryId || context.oldestEntryId === cursor) break;
+        cursor = context.oldestEntryId;
+        hasMore = context.hasMore;
       }
       if (controller.signal.aborted) return;
       if (found) {
         prevScrollDistanceRef.current = null;
-        setVisibleCount((current) => Math.max(current, (searchHistoryRef.current.entryIds.length + 200) * 2));
+        setVisibleCount((current) => Math.max(current, (searchHistoryRef.current.entryIds.length + attempts * 200) * 2));
         setPendingSearchScroll(searchTarget);
       } else {
         onSearchTargetHandled?.(searchTarget);
@@ -728,16 +762,28 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
 
   useLayoutEffect(() => {
     if (!pendingSearchScroll || pendingSearchScroll !== searchTarget) return;
+    const container = scrollContainerRef.current;
+    highlightCleanupRef.current?.();
+    highlightCleanupRef.current = null;
     const selector = `[data-entry-id="${CSS.escape(pendingSearchScroll.entryId)}"]`;
-    const element = scrollContainerRef.current?.querySelector<HTMLElement>(searchMessage?.role === "user" ? selector : `${selector} [data-search-target]`);
-    if (element) {
+    const entry = container?.querySelector<HTMLElement>(selector);
+    const block = entry?.querySelector<HTMLElement>("[data-search-target]");
+    const element = searchMessage?.role === "user" ? entry : (block ?? entry);
+    if (element && container) {
       // A hit inside open Process details lands below their stuck header, not under it.
       const processHeader = element.closest("[data-process-details]")?.querySelector<HTMLElement>("[data-process-header]");
-      scrollToMessage(element, 16 + (processHeader?.offsetHeight ?? 0));
+      const offset = 16 + (processHeader?.offsetHeight ?? 0);
+      scrollToMessage(element, offset);
       element.animate([
         { backgroundColor: "var(--bg-selected)" },
         { backgroundColor: "transparent" },
       ], { duration: 2500 });
+      if (pendingSearchScroll.terms?.length) {
+        const applied = applyChatSearchHighlight(element, pendingSearchScroll.terms);
+        highlightCleanupRef.current = applied.cleanup;
+        const target = applied.scrollTarget;
+        if (target) requestAnimationFrame(() => scrollChatSearchTargetIntoView(container, target, offset));
+      }
     }
     setPendingSearchScroll(null);
     onSearchTargetHandled?.(pendingSearchScroll);
@@ -1112,6 +1158,11 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onBuiltinCommand={handleBuiltinSlashCommand}
       soundEnabled={soundEnabled}
       onSoundToggle={onSoundToggle}
+      soundSettings={soundSettings}
+      playingSound={playingSound}
+      onSoundSettingsChange={onSoundSettingsChange}
+      onPreviewSound={onPreviewSound}
+      onStopSound={onStopSound}
       onAudioUnlock={unlockAudio}
       draftKey={session?.id ?? newSessionDraftKey ?? undefined}
       cwd={session?.cwd ?? newSessionCwd}
@@ -1524,7 +1575,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             not scroll yet, a scroll restore): the column stays put when it
             shows, and the composer's 52px keeps matching it (#1991). The
             minimap itself is the chat's full-height rail below. */}
-        {isMobile ? null : <div aria-hidden="true" style={{ width: CHAT_MINIMAP_WIDTH, flexShrink: 0 }} />}
+        {isMobile ? null : <div aria-hidden="true" data-chat-minimap-rail="true" style={{ width: CHAT_MINIMAP_WIDTH, flexShrink: 0 }} />}
         </>}
       </div>
 
@@ -1615,7 +1666,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           as well as the transcript (#2088): the composer's right padding and
           the transcript's spacer above keep its room. */}
       {showsMinimapRail && (
-        <div style={{ position: "absolute", top: 0, right: 0, bottom: 0, display: "flex", width: CHAT_MINIMAP_WIDTH }}>
+        <div data-chat-minimap-rail="true" style={{ position: "absolute", top: 0, right: 0, bottom: 0, display: "flex", width: CHAT_MINIMAP_WIDTH }}>
           {pendingScrollRestore ? null : (
             <ChatMinimap
               messages={messages}

@@ -1,6 +1,6 @@
 import { encodeFilePathForApi } from "./file-paths";
 
-/** Browser side of the explorer's `mkdir`, `move` and `delete` (`lib/file-manage.ts`). */
+/** Browser side of the explorer's `mkdir`, `newFile`, `move` and `delete` (`lib/file-manage.ts`). */
 async function post(target: string, type: string, body: object): Promise<{ path?: string }> {
   const res = await fetch(`/api/files/${encodeFilePathForApi(target)}?type=${type}`, {
     method: "POST",
@@ -15,6 +15,11 @@ async function post(target: string, type: string, body: object): Promise<{ path?
 /** @returns The new folder's path */
 export async function createFolder(parent: string, name: string): Promise<string> {
   return (await post(parent, "mkdir", { name })).path ?? "";
+}
+
+/** @returns The new empty file's path */
+export async function createFile(parent: string, name: string): Promise<string> {
+  return (await post(parent, "newFile", { name })).path ?? "";
 }
 
 /** Moves `source` into `destination` as `name`; returns where it landed. */

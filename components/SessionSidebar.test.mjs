@@ -171,8 +171,8 @@ test("on a desktop the files sit below the sessions by default, both in view", (
   assert.doesNotMatch(filesPanel, /sidebar-files-section-count/);
   // Pins and archive not loaded yet: the tree waits instead of flashing archived rows.
   assert.match(html, /<div class="session-tree-message">Loading\.\.\.<\/div>/);
-  // Without a folder the files' search has nothing to search.
-  assert.match(render(), /<button type="button" disabled="" title="Search files" aria-label="Search files" aria-expanded="false" aria-controls="file-search-input" class="sidebar-tool-button">/);
+  // Without a folder the new-file key waits disabled like the rest.
+  assert.match(render(), /<button type="button" disabled="" title="New file" aria-label="New file" class="sidebar-tool-button">/);
 });
 
 test("the fold's and the archive view's motions in the CSS last as long as the hook's phase", async () => {
@@ -247,10 +247,10 @@ test("below the sessions the section's header row holds the files' keys in the f
     "Open workspace terminal",
     "Upload to project root expanded=false menu",
     "New folder",
+    "New file",
     "Refresh file list",
     "Show ignored files pressed=false",
     "0 changed files (disabled) pressed=false",
-    "Search files expanded=false",
   ]);
   assert.equal((keys.match(/<button /g) ?? []).length, 7);
   // Their icons are 13px, a size under the files tab's 14px, in the sidebar
@@ -267,10 +267,10 @@ test("below the sessions the section's header row holds the files' keys in the f
     "Open workspace terminal (disabled)",
     "Upload to project root (disabled) expanded=false menu",
     "New folder (disabled)",
+    "New file (disabled)",
     "Refresh file list (disabled)",
     "Show ignored files (disabled) pressed=false",
     "0 changed files (disabled) pressed=false",
-    "Search files (disabled) expanded=false",
   ]);
   assert.deepEqual(keyLabels(sectionKeys(render({ selectedCwd: "/work/alpha" }))).slice(0, 2), [
     "Open workspace terminal (disabled)",
@@ -389,7 +389,7 @@ test("below the sessions the picker is one row under the header row, lined up wi
   const belowHead = sidebarRule(".session-sidebar.is-files-below .sidebar-files-head");
   const [, , headBottom, headLeft] = px(belowHead, "padding");
   const [scrollTop] = px(sidebarRule(".session-sidebar.is-files-below .sidebar-files-scroll"), "padding-top");
-  const treeTop = Number(explorerSource.match(/\(changesCollapsed \|\| gitFiles\.length === 0\) && \(!fileSearchOpen \|\| !hasSearchQuery\) && \(\s*<div style=\{\{ padding: "(\d+)px \d+px" \}\}>/)[1]);
+  const treeTop = Number(explorerSource.match(/\(changesCollapsed \|\| gitFiles\.length === 0\) && \(\s*<div style=\{\{ padding: "(\d+)px \d+px" \}\}>/)[1]);
   assert.equal(headBottom + scrollTop + treeTop, 4, "the tree's first row 4px under the boxes");
   // The paths start in the text column (the chevron column's 6px + 5px, the
   // 12px chevron, a 3px gap), after the box's 1px line and 10px padding.

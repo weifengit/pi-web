@@ -53,6 +53,42 @@ export function summarizeRunStates(
   return { running, warn };
 }
 
+export interface SessionStatusCounts {
+  /** Running right now. */
+  running: number;
+  /** Interrupted or failed runs that may need a look or a Continue. */
+  attention: number;
+  /** Completed but not viewed yet (an unread completed session). */
+  unseen: number;
+}
+
+/** Status badge counts over any group of sessions (a project, or every project). */
+export function countSessionStatuses(
+  sessions: readonly Pick<SessionInfo, "id" | "lastRunState">[],
+  runningIds: ReadonlySet<string>,
+  unreadIds: ReadonlySet<string> = new Set(),
+): SessionStatusCounts {
+  let running = 0;
+  let attention = 0;
+  let unseen = 0;
+  for (const session of sessions) {
+    const state = sessionRunState(session, runningIds);
+    if (state === "running") running++;
+    else if (state === "interrupted" || state === "failed") attention++;
+    if (state === "completed" && unreadIds.has(session.id)) unseen++;
+  }
+  return { running, attention, unseen };
+}
+
+/** Whether a session's last run was interrupted/failed and can be nudged with a Continue. */
+export function canContinueSession(
+  session: Pick<SessionInfo, "id" | "lastRunState">,
+  runningIds: ReadonlySet<string>,
+): boolean {
+  const state = sessionRunState(session, runningIds);
+  return state === "interrupted" || state === "failed";
+}
+
 /** The dots to draw: running (chasing) first, then warn (breathing), capped at BREATHING_DOT_LIMIT; none when all settled. */
 export function breathingDots(running: number, warn: number): ("running" | "warn")[] {
   const dots: ("running" | "warn")[] = [];

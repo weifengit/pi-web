@@ -180,6 +180,8 @@ export interface PendingBash {
 export interface AgentEndInfo {
   /** The run was stopped (Esc, Stop, another client's abort), not finished: nothing to announce. */
   aborted: boolean;
+  /** The run ended with an error or was interrupted; the fail sound is used instead of the done sound. */
+  failed?: boolean;
   /**
    * Subagents of this session are still at work and will report back with a run of their own:
    * the task is not done yet, so nothing to announce either (#1434).
@@ -423,6 +425,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   const slashCommandsGenerationRef = useRef(0);
   const newSessionPromotedRef = useRef(false);
   const promptRunIdRef = useRef(0);
+  // A prompt or run that ended in an error (prompt_error / assistant stopReason error).
+  const runFailedRef = useRef(false);
   const optimisticUserMessageKeyRef = useRef<string | null>(null);
   // The optimistic bubble itself, set with its key.
   const optimisticUserMessageRef = useRef<AgentMessage | null>(null);
@@ -620,9 +624,11 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const totalActiveMs = snapshotActiveMs === undefined && liveActiveMs === undefined
       ? undefined
       : Math.max(snapshotActiveMs ?? 0, liveActiveMs ?? 0);
+    const model = currentModel ?? data?.context.model ?? null;
     if (sessionStatsOverride) {
       return {
         ...sessionStatsOverride,
+        model: sessionStatsOverride.model ?? model,
         totalActiveMs,
         ...(contextUsage ? { contextUsage } : {}),
       };
@@ -634,11 +640,12 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionFile: data?.filePath || undefined,
       sessionId: sessionIdRef.current ?? session?.id ?? "",
       sessionName: session?.name,
+      model,
       ...stats,
       totalActiveMs,
       ...(contextUsage ? { contextUsage } : {}),
     } satisfies SessionStatsInfo;
-  }, [messages, sessionStatsOverride, contextUsage, liveTotalActiveMs, data?.sessionId, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.stats, session?.id, session?.name]);
+  }, [messages, sessionStatsOverride, contextUsage, liveTotalActiveMs, currentModel, data?.context.model, data?.sessionId, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.stats, session?.id, session?.name]);
 
   const applyLiveUsage = useCallback((state: AgentStateResponse | undefined, sid: string, runId: number, requestId: number) => {
     if (!sessionHookMountedRef.current || sessionIdRef.current !== sid
@@ -1513,7 +1520,10 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           scheduleEventStreamClose(sid);
         }
         if (wasRunning) {
-          onAgentEnd?.({ aborted: event.aborted === true, ...(event.subagentsActive === true ? { subagentsActive: true } : {}) });
+          const lastAssistant = [...messagesRef.current].reverse().find((message) => message.role === "assistant");
+          const failed = !event.aborted && (runFailedRef.current || (lastAssistant?.role === "assistant" && lastAssistant.stopReason === "error"));
+          runFailedRef.current = false;
+          onAgentEnd?.({ aborted: event.aborted === true, ...(failed ? { failed: true } : {}), ...(event.subagentsActive === true ? { subagentsActive: true } : {}) });
         }
         break;
       }
@@ -1539,6 +1549,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         }
         break;
       case "prompt_error":
+        runFailedRef.current = true;
         addNotice({ type: "error", message: event.errorMessage || "Command failed" });
         break;
       case "extension_error":
@@ -1826,6 +1837,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     }
 
     const promptRunId = promptRunIdRef.current + 1;
+    runFailedRef.current = false;
     cancelEventStreamGrace();
     rpcPromptPendingRef.current = true;
 

@@ -354,3 +354,77 @@ test("blocked storage leaves sound on, and the toggle still applies to the page"
   view.flush();
   assert.equal(view.result.soundEnabled, false, "the toggle applies though it cannot be saved");
 });
+
+test("done and fail use their own sound choices, and muted plays nothing", async () => {
+  const view = renderHook(() => useAudio());
+  view.result.updateSoundSettings({ doneId: "chime", failId: "alarm", volume: 0.5 });
+  view.flush();
+  assert.equal(view.result.soundSettings.doneId, "chime");
+  assert.equal(view.result.soundSettings.volume, 0.5);
+
+  view.result.playDoneSound();
+  const [ctx] = contexts;
+  await resolveResumes(ctx);
+  assert.equal(ctx.tones, 2, "chime schedules two tones");
+  mock.timers.tick(AUDIO_IDLE_SUSPEND_MS);
+  view.result.playFailSound();
+  await resolveResumes(ctx);
+  assert.equal(ctx.tones, 5, "alarm adds three tones");
+
+  view.result.updateSoundSettings({ doneId: "muted" });
+  view.flush();
+  const before = ctx.tones;
+  view.result.playDoneSound();
+  await resolveResumes(ctx);
+  assert.equal(ctx.tones, before, "silent completion plays no tone");
+});
+
+test("a repeating duration keeps sounding until stop, then stays quiet", async () => {
+  const view = renderHook(() => useAudio());
+  view.result.updateSoundSettings({ failId: "alarm", duration: "minute" });
+  view.flush();
+  view.result.playFailSound();
+  const [ctx] = contexts;
+  await resolveResumes(ctx);
+  assert.equal(ctx.tones, 3);
+  view.flush();
+  assert.equal(view.result.playingRole, "fail");
+  mock.timers.tick(1300);
+  assert.ok(ctx.tones > 3, "the alert repeated");
+  view.result.stopSound();
+  view.flush();
+  const tones = ctx.tones;
+  assert.equal(view.result.playingRole, null);
+  mock.timers.tick(10_000);
+  assert.equal(ctx.tones, tones, "nothing plays after stop");
+  assert.equal(ctx.state, "suspended", "the context suspends once the alert is over");
+});
+
+test("any click anywhere in the app stops a ringing minute-long alert", async () => {
+  const listeners = new Map();
+  globalThis.document = {
+    addEventListener: (type, fn) => listeners.set(type, fn),
+    removeEventListener: (type) => listeners.delete(type),
+  };
+  try {
+    const view = renderHook(() => useAudio());
+    view.result.updateSoundSettings({ failId: "alarm", duration: "minute" });
+    view.result.playFailSound();
+    const [ctx] = contexts;
+    await resolveResumes(ctx);
+    view.flush();
+    assert.equal(view.result.playingRole, "fail");
+    assert.ok(listeners.has("pointerdown"), "a global click listener is armed while ringing");
+    mock.timers.tick(1300);
+    const tones = ctx.tones;
+    assert.ok(tones > 3, "the repeating alert is sounding");
+    listeners.get("pointerdown")();
+    view.flush();
+    assert.equal(view.result.playingRole, null);
+    assert.equal(listeners.has("pointerdown"), false, "the click listener is removed once stopped");
+    mock.timers.tick(5000);
+    assert.equal(ctx.tones, tones, "nothing rings after the click");
+  } finally {
+    delete globalThis.document;
+  }
+});

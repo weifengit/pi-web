@@ -1769,6 +1769,32 @@ a.session-tree-main {
   }
 }
 
+/* History rows in the ProjectControls popup: the archive key shows only while
+   its row is hovered or has keyboard focus; touch screens, which have no
+   hover, always show it. */
+.project-history-archive,
+.project-history-preview {
+  opacity: 1;
+}
+
+@media (hover: hover) {
+  .project-history-row .project-history-archive,
+  .project-history-row .project-history-preview {
+    opacity: 0;
+    pointer-events: none;
+  }
+
+  .project-history-row:hover .project-history-archive,
+  .project-history-row:hover .project-history-preview,
+  .project-history-row:focus-within .project-history-archive,
+  .project-history-row:focus-within .project-history-preview,
+  .project-history-row .project-history-archive:focus-visible,
+  .project-history-row .project-history-preview:focus-visible {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sidebar-tab,
   .sidebar-new-button,

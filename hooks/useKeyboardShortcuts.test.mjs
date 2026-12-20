@@ -91,3 +91,39 @@ test("a KeyboardEvent without a code still matches by key", () => {
   assert.equal(shortcut({ key: "n", code: "" }), true);
   assert.equal(shortcut({ key: "Dead", code: "" }), false);
 });
+
+const { isChatFindShortcut, isChatSearchShortcut } = await import("./useKeyboardShortcuts.ts");
+
+test("Ctrl/Cmd+Alt+K and Q open the two conversation searches", () => {
+  assert.equal(isChatSearchShortcut({ key: "k", code: "KeyK", ctrlKey: true, altKey: true }, "k"), true);
+  assert.equal(isChatSearchShortcut({ key: "q", code: "KeyQ", ctrlKey: true, altKey: true }, "q"), true);
+  assert.equal(isChatSearchShortcut({ key: "K", code: "KeyK", ctrlKey: true, altKey: true }, "k"), true);
+  assert.equal(isChatSearchShortcut({ key: "q", code: "KeyQ", metaKey: true, altKey: true, ctrlKey: false }, "q"), true);
+  // macOS composed/dead keys still follow the physical key when Cmd is held.
+  assert.equal(isChatSearchShortcut({ key: "\u0153", code: "KeyQ", metaKey: true, altKey: true, ctrlKey: false }, "q"), true);
+  assert.equal(isChatSearchShortcut({ key: "Dead", code: "KeyK", ctrlKey: true, altKey: true }, "k"), true);
+  // AltGr characters stay text, and another letter/shift is not the shortcut.
+  assert.equal(isChatSearchShortcut({ key: "\u00b0", code: "KeyK", ctrlKey: true, altKey: true }, "k"), false);
+  assert.equal(isChatSearchShortcut({ key: "k", code: "KeyK", ctrlKey: true, altKey: true, shiftKey: true }, "k"), false);
+  assert.equal(isChatSearchShortcut({ key: "m", code: "KeyM", ctrlKey: true, altKey: true }, "k"), false);
+});
+
+test("Ctrl/Cmd+F opens conversation search only outside files, fields and dialogs", () => {
+  const event = (extra = {}) => ({
+    key: "f",
+    code: "KeyF",
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    ...extra,
+  });
+  const fakeElement = (closestResult) => ({ closest: () => closestResult });
+  assert.equal(isChatFindShortcut(event(), fakeElement(null)), true);
+  assert.equal(isChatFindShortcut(event(), null), true);
+  assert.equal(isChatFindShortcut(event({ key: "F", ctrlKey: false, metaKey: true }), fakeElement(null)), true);
+  assert.equal(isChatFindShortcut(event(), fakeElement({ id: "file-panel" })), false);
+  assert.equal(isChatFindShortcut(event(), fakeElement({ tag: "input" })), false);
+  assert.equal(isChatFindShortcut(event({ altKey: true }), fakeElement(null)), false);
+  assert.equal(isChatFindShortcut(event({ shiftKey: true }), fakeElement(null)), false);
+  assert.equal(isChatFindShortcut(event({ key: "g" }), fakeElement(null)), false);
+});

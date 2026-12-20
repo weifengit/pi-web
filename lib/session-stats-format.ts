@@ -2,6 +2,7 @@
 // popover, and the agent switcher's per-agent rows.
 
 import type { Translate } from "./i18n/types";
+import { estimateSessionCost, formatSessionCost } from "./session-cost";
 
 /** 950 · 18k · 1.2M */
 export function formatCompactCount(value: number): string {
@@ -18,9 +19,27 @@ export function formatCostShort(cost: number): string | null {
 }
 
 /** "4 messages · 18k tokens · $0.12": the one line `/session` answers with in a tab, which has no popover. */
-export function formatSessionSummary(stats: { totalMessages: number; tokens: { total: number }; cost: number } | null, t: Translate): string {
+export function formatSessionSummary(stats: {
+  totalMessages: number;
+  tokens: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total: number };
+  cost: number;
+  costBreakdown?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  model?: { provider?: string; modelId: string } | null;
+} | null, t: Translate): string {
   if (!stats) return t("session.noUsage");
-  const cost = formatCostShort(stats.cost);
+  const estimate = estimateSessionCost({
+    tokens: {
+      input: stats.tokens.input ?? 0,
+      output: stats.tokens.output ?? 0,
+      cacheRead: stats.tokens.cacheRead ?? 0,
+      cacheWrite: stats.tokens.cacheWrite ?? 0,
+      total: stats.tokens.total,
+    },
+    cost: stats.cost,
+    costBreakdown: stats.costBreakdown,
+    model: stats.model ?? null,
+  });
+  const cost = estimate ? formatSessionCost(estimate.peakTotal, estimate.currency) : formatCostShort(stats.cost);
   const summary = t(stats.totalMessages === 1 ? "session.usageSummaryOne" : "session.usageSummary", { messages: stats.totalMessages, tokens: formatCompactCount(stats.tokens.total) });
   return [summary, ...(cost ? [cost] : [])].join(" · ");
 }

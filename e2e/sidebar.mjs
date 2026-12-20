@@ -86,10 +86,6 @@ export async function checkFilesPlacement(page) {
   assert.equal(await tablist.count(), 0, "No tabs while the files sit below the sessions");
   await showSidebarFiles(page);
   await page.getByRole("separator", { name: "Resize file browser", exact: true }).waitFor();
-  const fileSearch = files.getByRole("button", { name: "Search files", exact: true });
-  const fileQuery = page.locator("#file-search-input");
-  if (await fileSearch.getAttribute("aria-expanded") !== "true") await fileSearch.click();
-  await fileQuery.fill("e2e-placement");
   // FileExplorer's root, not the scroll box the sidebar always renders around it.
   const tree = await page.locator("#session-sidebar-panel-files .sidebar-files-scroll > *").first().elementHandle();
   const choose = async (label) => {
@@ -116,9 +112,5 @@ export async function checkFilesPlacement(page) {
   await files.waitFor();
   assert.equal(await tablist.count(), 0);
   assert.equal(await tree.evaluate((element) => element.isConnected), true, "Switching layouts keeps the file tree mounted");
-  assert.equal(await fileQuery.inputValue(), "e2e-placement", "and its file search");
   await tree.dispose();
-  await fileQuery.fill("");
-  await fileSearch.click();
-  await fileQuery.waitFor({ state: "detached" });
 }

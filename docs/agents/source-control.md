@@ -1,6 +1,16 @@
-# Sidebar: Files + Source Control
+# Sidebar: Files + Search + Source Control
 
-The left sidebar no longer shows the native session list: the top bar's project controls (switch project, history, new session) replace it. `SessionSidebar` takes `filesOnly` and then renders two views in its own header: **Files** (the existing explorer, picker, actions, search) and **Source Control**; the sessions panel, tabs, new button and session search stay out of the DOM. Without the prop the component keeps its old sessions/files markup (the tests and any other caller still see it).
+The left sidebar no longer shows the native session list: the top bar's project controls (switch project, history, new session) replace it. `SessionSidebar` takes `filesOnly` and then renders three views in its own header: **Files** (the explorer, picker, actions), **Search** (full-text search and replace) and **Source Control**; the sessions panel, tabs, new button and session search stay out of the DOM. The old filename search in the explorer (`sidebar.searchFiles` / `#file-search-input`) is gone; `/api/file-index` remains only for the composer's `@` mentions. Without the prop the component keeps its old sessions/files markup (the tests and any other caller still see it).
+
+## Search (`components/SearchPanel.tsx`)
+
+VS Code style search view as the sidebar's middle tab, over `GET /api/search` and `POST /api/search/replace` (`lib/workspace-search.ts`):
+
+- **Query**: keyword or regular expression (`regex`), with Match Case (`case=1`) and Match Whole Word (`word=1`) toggles. Invalid patterns answer 400 (`Invalid regular expression`).
+- **Replace**: a replacement field and Replace All, literal by default (`$&` in a literal replacement stays literal) or regex capture expansion (`$1`) in regex mode. Every matched file is re-read inside pi's per-file mutation queue before `replaceFileContentsSync` writes it, and binary files are skipped.
+- **Filters**: a funnel toggle reveals the include and exclude fields, comma-separated globs (`src`, `*.rs`, `docs/**`, `.ts`; patterns without `/` match a path segment or the basename), the same rules as VS Code's include/exclude boxes.
+- **Results**: grouped per file (name, directory, match count) with expandable rows; each row shows the line preview with highlighted match ranges and the line number. Clicking a row opens the file at that line through `handleOpenFile`'s `target.lines` (source view). Results are capped (200 files / 5000 matches) and report `truncated`; files over 2 MB and binary files are skipped.
+- **Candidates**: `listSearchableFiles()` uses `git ls-files --cached --others --exclude-standard -z` (read-only git environment), falling back to a bounded directory walk outside Git. Every access check goes through `cwdAccessRefusal()` / the allowed roots, and replace re-authorizes each path with `resolveManagedEntry()`.
 
 ## Source Control (`components/GitPanel.tsx`)
 
@@ -20,4 +30,5 @@ VS Code style, inside the Files/Source Control sidebar:
 
 ## Files
 
-- `components/GitPanel.tsx`, `lib/git-source-control.ts`, `app/api/git/overview/route.ts`, `app/api/git/ops/route.ts`, the `filesOnly` view in `components/SessionSidebar.tsx`, `filesOnly` passed from `components/AppShell.tsx`, the `git.*` messages in `lib/i18n/messages/`.
+- `components/GitPanel.tsx`, `lib/git-source-control.ts`, `app/api/git/overview/route.ts`, `app/api/git/ops/route.ts`, the `filesOnly` views in `components/SessionSidebar.tsx`, `filesOnly` passed from `components/AppShell.tsx`, the `git.*` messages in `lib/i18n/messages/`.
+- `components/SearchPanel.tsx`, `lib/workspace-search.ts`, `app/api/search/route.ts`, `app/api/search/replace/route.ts`, the `search.*` and `sidebar.tabSearch` messages in `lib/i18n/messages/`.

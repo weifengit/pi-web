@@ -72,6 +72,15 @@ export interface SessionStatsInfo {
     total: number;
   };
   cost: number;
+  /** Per-category cost summed from pi's usage.cost fields (USD, from the model's configured prices). */
+  costBreakdown?: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
+  /** The session's model, for models whose official prices pi-web knows in addition to pi's cost. */
+  model?: { provider: string; modelId: string } | null;
   contextUsage?: ContextUsage;
   /** Estimated active time across all entries in the session file. */
   totalActiveMs?: number;

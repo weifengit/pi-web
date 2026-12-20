@@ -151,3 +151,13 @@ test("a move onto a hard link of the same file is refused, not a silent no-op", 
   assert.equal(status, 409);
   assert.ok(fs.existsSync(path.join(root, "b.txt")));
 });
+
+test("newFile creates an empty file and refuses an existing name", async () => {
+  const root = fixture();
+  const created = await call(root, "newFile", { name: "notes.md" });
+  assert.equal(created.status, 200);
+  assert.equal(fs.readFileSync(path.join(root, "notes.md"), "utf8"), "");
+  assert.equal((await call(root, "newFile", { name: "notes.md" })).status, 409);
+  assert.equal((await call(root, "newFile", { name: ".git" })).status, 400);
+  assert.equal((await call(path.join(root, ".."), "newFile", { name: "x.txt" })).status, 403);
+});

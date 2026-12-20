@@ -70,6 +70,52 @@ interface UseGlobalKeyboardShortcutsOptions {
   onNewSession?: (cwd: string) => void;
   /** The currently selected project directory (sidebar cwd). */
   activeCwd?: string | null;
+  /** Ctrl/Cmd+Alt+K, and Ctrl/Cmd+F outside files and editors: open the open conversation's search. */
+  onChatSearch?: () => void;
+  /** Whether a session is open to search (Ctrl+F is left to the browser otherwise). */
+  chatSearchAvailable?: boolean;
+  /** Ctrl/Cmd+Alt+Q: open the all-conversations search page. */
+  onGlobalChatSearch?: () => void;
+}
+
+/**
+ * Whether a keydown is one of the chat search shortcuts (`letter` is "k" or "q"):
+ * Ctrl/Cmd+Alt+letter. As with Ctrl+Alt+N, macOS may report a dead or composed
+ * key for Option+letter, so the physical key decides when Cmd is held there;
+ * Windows AltGr reports Ctrl+Alt with the produced character as `key`, which
+ * must not trigger the shortcut unless it is the letter itself.
+ */
+export function isChatSearchShortcut(
+  event: { key: string; code?: string | null; ctrlKey: boolean; altKey: boolean; metaKey?: boolean; shiftKey?: boolean },
+  letter: "k" | "q",
+): boolean {
+  if (!(event.ctrlKey || event.metaKey) || !event.altKey || event.shiftKey) return false;
+  if (event.key.toLowerCase() === letter) return true;
+  const code = `Key${letter.toUpperCase()}`;
+  if (event.metaKey && event.altKey && event.code === code) return true;
+  return event.key === "Dead" && event.code === code;
+}
+
+/**
+ * Ctrl/Cmd+F opens conversation search in chat areas, while code/text previews,
+ * editors, fields and dialogs keep the browser's own find (the plugin's default).
+ */
+export function isChatFindShortcut(event: {
+  key: string;
+  code?: string | null;
+  ctrlKey: boolean;
+  metaKey?: boolean;
+  altKey: boolean;
+  shiftKey?: boolean;
+}, target: EventTarget | null): boolean {
+  if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return false;
+  if (event.key.toLowerCase() !== "f" && !(event.metaKey && event.code === "KeyF")) return false;
+  const element = target !== null && typeof target === "object" && typeof (target as { closest?: unknown }).closest === "function"
+    ? target as unknown as { closest: (selector: string) => unknown }
+    : null;
+  if (!element) return true;
+  if (element.closest("#file-panel, [aria-modal='true'], input, textarea, select, [contenteditable='true'], [contenteditable='']")) return false;
+  return true;
 }
 
 /**
@@ -89,7 +135,7 @@ interface UseGlobalKeyboardShortcutsOptions {
 export function useGlobalKeyboardShortcuts(
   options: UseGlobalKeyboardShortcutsOptions,
 ): void {
-  const { onNewSession, activeCwd } = options;
+  const { onNewSession, activeCwd, onChatSearch, chatSearchAvailable, onGlobalChatSearch } = options;
 
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
@@ -104,10 +150,33 @@ export function useGlobalKeyboardShortcuts(
         if (!activeCwd || !onNewSession) return;
         e.preventDefault();
         onNewSession(activeCwd);
+        return;
+      }
+
+      // ---- Ctrl/Cmd+Alt+K: search the open conversation ----
+      if (isChatSearchShortcut(e, "k")) {
+        if (!onChatSearch || !chatSearchAvailable) return;
+        e.preventDefault();
+        onChatSearch();
+        return;
+      }
+
+      // ---- Ctrl/Cmd+Alt+Q: search all conversations ----
+      if (isChatSearchShortcut(e, "q")) {
+        if (!onGlobalChatSearch) return;
+        e.preventDefault();
+        onGlobalChatSearch();
+        return;
+      }
+
+      // ---- Ctrl/Cmd+F: open conversation search outside files and editors ----
+      if (chatSearchAvailable && onChatSearch && !e.defaultPrevented && isChatFindShortcut(e, e.target)) {
+        e.preventDefault();
+        onChatSearch();
       }
     };
 
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
-  }, [activeCwd, onNewSession]);
+  }, [activeCwd, onNewSession, onChatSearch, chatSearchAvailable, onGlobalChatSearch]);
 }

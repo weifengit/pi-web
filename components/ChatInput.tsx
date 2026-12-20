@@ -55,6 +55,8 @@ import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import type { ToolPreset } from "@/lib/tool-presets";
 import { SelectorRow } from "./SelectorRow";
+import { SoundSettingsPanel } from "./SoundSettingsPanel";
+import type { SoundRole, SoundSettings } from "@/lib/sound-settings";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
 import { showCompletionMenu, subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
 import { composerKeyAction } from "@/lib/composer-keys";
@@ -167,6 +169,12 @@ interface Props {
   onBuiltinCommand?: (message: string) => Promise<BuiltinSlashCommandResult>;
   soundEnabled?: boolean;
   onSoundToggle?: () => void;
+  /** Enhanced sound settings: volume, per-outcome sounds and duration. */
+  soundSettings?: SoundSettings;
+  playingSound?: SoundRole | null;
+  onSoundSettingsChange?: (patch: Partial<SoundSettings>) => void;
+  onPreviewSound?: (role: SoundRole) => void;
+  onStopSound?: () => void;
   onAudioUnlock?: () => void;
   draftKey?: string;
   /** Session working directory — enables the @ file autocomplete menu */
@@ -462,7 +470,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   slashCommands, slashCommandsLoading, onLoadSlashCommands, onGetArgumentCompletions,
   extensionUiOpen = false, extensionUiWaiting = false,
   onBuiltinCommand,
-  soundEnabled, onSoundToggle, onAudioUnlock,
+  soundEnabled, onSoundToggle, soundSettings, playingSound = null, onSoundSettingsChange, onPreviewSound, onStopSound, onAudioUnlock,
   onPromptWithStreamingBehavior,
   draftKey,
   cwd,
@@ -480,6 +488,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   const [toolDropdownOpen, setToolDropdownOpen] = useState(false);
   const [thinkingDropdownOpen, setThinkingDropdownOpen] = useState(false);
   const [controlsMenuOpen, setControlsMenuOpen] = useState(false);
+  const [soundPanelOpen, setSoundPanelOpen] = useState(false);
   const [attachedImages, setAttachedImages] = useState<AttachedImage[]>(() => (
     draftKey ? draftImagesToAttachedImages(getDraft(draftKey)?.images) : []
   ));
@@ -1791,6 +1800,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
       }
       if (controlsMenuRef.current && !controlsMenuRef.current.contains(e.target as Node)) {
         setControlsMenuOpen(false);
+        setSoundPanelOpen(false);
       }
       if (historyMenuRef.current && !historyMenuRef.current.contains(e.target as Node) && !textareaRef.current?.contains(e.target as Node)) {
         setHistoryMenuOpen(false);
@@ -1799,6 +1809,18 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     document.addEventListener("mousedown", handler);
     return () => document.removeEventListener("mousedown", handler);
   }, []);
+
+  useEffect(() => {
+    if (!soundPanelOpen) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setSoundPanelOpen(false);
+    };
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
+  }, [soundPanelOpen]);
 
   useEffect(() => {
     if (!isStreaming) return;
@@ -3073,17 +3095,23 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               </button>
             )}
 
-            {onSoundToggle !== undefined && (
+            {(onSoundToggle !== undefined || (soundSettings !== undefined && onSoundSettingsChange !== undefined)) && (
               <button
-                onClick={onSoundToggle}
-                 title={soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
-                 aria-label={soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
+                type="button"
+                onClick={() => {
+                  if (soundSettings !== undefined && onSoundSettingsChange !== undefined) setSoundPanelOpen((open) => !open);
+                  else onSoundToggle?.();
+                }}
+                title={soundSettings !== undefined ? t("sound.settings") : soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
+                aria-label={soundSettings !== undefined ? t("sound.settings") : soundEnabled ? t("chat.disableSound") : t("chat.enableSound")}
+                aria-haspopup={soundSettings !== undefined ? "dialog" : undefined}
+                aria-expanded={soundSettings !== undefined ? soundPanelOpen : undefined}
                 style={{
                   display: "flex", alignItems: "center", justifyContent: "center", gap: 5,
                   width: controlSize,
                   height: controlSize,
                   padding: 0,
-                  background: "none",
+                  background: soundPanelOpen ? "var(--bg-selected)" : "none",
                   border: "none",
                   borderRadius: 9,
                   color: soundEnabled ? "var(--text-muted)" : "var(--text-dim)",
@@ -3096,7 +3124,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                   e.currentTarget.style.opacity = "1";
                 }}
                 onMouseLeave={(e) => {
-                  e.currentTarget.style.background = "none";
+                  e.currentTarget.style.background = soundPanelOpen ? "var(--bg-selected)" : "none";
                   e.currentTarget.style.color = soundEnabled ? "var(--text-muted)" : "var(--text-dim)";
                   e.currentTarget.style.opacity = soundEnabled ? "1" : "0.55";
                 }}
@@ -3156,6 +3184,17 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               </button>
             )}
             </div>
+            {soundPanelOpen && soundSettings !== undefined && onSoundSettingsChange && (
+              <div style={{ position: "absolute", right: 0, bottom: `calc(100% + 8px)`, zIndex: 220 }}>
+                <SoundSettingsPanel
+                  settings={soundSettings}
+                  playingRole={playingSound}
+                  onChange={onSoundSettingsChange}
+                  onPreview={onPreviewSound ?? (() => {})}
+                  onStop={onStopSound ?? (() => {})}
+                />
+              </div>
+            )}
           </div>
 
         </div>}

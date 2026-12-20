@@ -4,8 +4,8 @@ import { hasParentDirectorySegment, hasWindowsStreamSegment, isPathWithinRoots, 
 import { isGitName, validateUploadFileNames } from "./file-upload";
 
 /**
- * The explorer's three writes besides uploads: create a folder, move or rename
- * an entry, delete one. Every path is resolved through the allow-list the way
+ * The explorer's writes besides uploads: create a folder or file, move or
+ * rename an entry, delete one. Every path is resolved through the allow-list the way
  * uploads are, and an entry is always handled by name inside its real parent,
  * so a link is moved or deleted itself, never what it points to.
  */
@@ -119,6 +119,21 @@ export async function createDirectory(parent: string, name: unknown, allowedRoot
   const target = path.join(directory, validateEntryName(name));
   try {
     await fs.promises.mkdir(target);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+      throw new FileManageError(409, `${path.basename(target)} already exists`);
+    }
+    throw error;
+  }
+  return target;
+}
+
+/** Creates an empty file in `parent`; an existing entry is refused, never replaced. */
+export async function createFile(parent: string, name: unknown, allowedRoots: Set<string>): Promise<string> {
+  const directory = resolveManagedDirectory(parent, allowedRoots);
+  const target = path.join(directory, validateEntryName(name));
+  try {
+    await fs.promises.writeFile(target, "", { flag: "wx" });
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "EEXIST") {
       throw new FileManageError(409, `${path.basename(target)} already exists`);

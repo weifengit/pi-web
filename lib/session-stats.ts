@@ -14,6 +14,13 @@ export interface SessionFileStats {
     total: number;
   };
   cost: number;
+  /** Itemized cost fields as pi reported them for each message (sum of usage.cost). */
+  costBreakdown: {
+    input: number;
+    output: number;
+    cacheRead: number;
+    cacheWrite: number;
+  };
 }
 
 /** Most session ids one POST /api/sessions/stats takes; the agent switcher sends a larger family in batches. */
@@ -32,6 +39,7 @@ export interface SessionContextUsageSummary {
 export interface SessionUsageSummary {
   tokens: SessionFileStats["tokens"];
   cost: number;
+  costBreakdown?: SessionFileStats["costBreakdown"];
   toolCalls: number;
   /** Estimated active time across all entries, as the stats popover shows it. */
   totalActiveMs: number;
@@ -51,6 +59,7 @@ function emptyStats(): SessionFileStats {
     totalMessages: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
     cost: 0,
+    costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
 }
 
@@ -61,6 +70,10 @@ function addUsage(stats: SessionFileStats, usage?: AgentUsage): void {
   stats.tokens.cacheRead += usage.cacheRead ?? 0;
   stats.tokens.cacheWrite += usage.cacheWrite ?? 0;
   stats.cost += usage.cost?.total ?? 0;
+  stats.costBreakdown.input += usage.cost?.input ?? 0;
+  stats.costBreakdown.output += usage.cost?.output ?? 0;
+  stats.costBreakdown.cacheRead += usage.cost?.cacheRead ?? 0;
+  stats.costBreakdown.cacheWrite += usage.cost?.cacheWrite ?? 0;
 }
 
 /** A session file's message as pi stores it, or one the page shows. */
@@ -105,6 +118,8 @@ export function mergeSessionStats(
 
   const loaded = computeMessageStats(loadedMessages);
   const delta = (now: number, before: number) => Math.max(0, now - before);
+  const fileBreakdown = fileStats.costBreakdown ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+  const loadedBreakdown = loaded.costBreakdown ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
   const tokens = {
     input: fileStats.tokens.input + delta(current.tokens.input, loaded.tokens.input),
     output: fileStats.tokens.output + delta(current.tokens.output, loaded.tokens.output),
@@ -121,6 +136,12 @@ export function mergeSessionStats(
     totalMessages: fileStats.totalMessages + delta(current.totalMessages, loaded.totalMessages),
     tokens,
     cost: fileStats.cost + delta(current.cost, loaded.cost),
+    costBreakdown: {
+      input: fileBreakdown.input + delta(current.costBreakdown.input, loadedBreakdown.input),
+      output: fileBreakdown.output + delta(current.costBreakdown.output, loadedBreakdown.output),
+      cacheRead: fileBreakdown.cacheRead + delta(current.costBreakdown.cacheRead, loadedBreakdown.cacheRead),
+      cacheWrite: fileBreakdown.cacheWrite + delta(current.costBreakdown.cacheWrite, loadedBreakdown.cacheWrite),
+    },
   };
 }
 

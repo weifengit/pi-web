@@ -9,7 +9,10 @@ import { OpenSessionContext } from "./open-session-context";
 import { SessionSidebar, type SelectSessionOptions, type SessionSidebarControl } from "./SessionSidebar";
 import { sessionRowTitle } from "./SessionTree";
 import { projectNameOf } from "@/lib/session-tree";
+import { ChatSearchPage, type ChatSearchOpenTarget } from "./ChatSearchPage";
+import { ChatSearchPanel, type ChatSearchSeed } from "./ChatSearchPanel";
 import { ChatWindow } from "./ChatWindow";
+import { FloatingChatDock } from "./FloatingChatDock";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
 import { GetStarted } from "./GetStarted";
@@ -34,7 +37,9 @@ import { newPreviewTab, PREVIEW_TABS_KEY, restorePreviewTabs, type PreviewTab } 
 import { previewTabTitle } from "@/lib/preview-url";
 import { listProjects, mergeProjects, projectHistory, projectSwitchTarget, type ProjectSummary } from "@/lib/project-controls";
 import { useAddedProjects } from "@/hooks/useAddedProjects";
+import { loadHiddenProjects, saveHiddenProjects } from "@/lib/hidden-projects";
 import { ProjectControls } from "./ProjectControls";
+import { sendAgentCommand } from "@/lib/agent-client";
 import { appendSideTab, restoreSideTabs, sideTabsKey } from "./side-tab-state";
 import { useTheme } from "@/hooks/useTheme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
@@ -87,10 +92,14 @@ import {
   SIDEBAR_MIN_WIDTH,
 } from "@/lib/panel-layout";
 import type { BlockingExtensionUiRequest, SessionInfo } from "@/lib/types";
+import type { ChatSearchScope } from "@/lib/chat-search";
+import { panelScopeFor } from "@/lib/chat-search-scopes";
 import type { McpErrorResponse, ProjectTrustStatus } from "@/lib/api-types";
 import type { ChatInputHandle } from "./ChatInput";
 import type { AgentEndInfo, NewSessionChoices } from "@/hooks/useAgentSession";
 import { cacheHitRatePercent, formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
+import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
+import { sessionCostItemDetailLines, sessionCostItemValue, sessionCostMetricRows, sessionTokenLabelKey } from "@/lib/session-cost-display";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
@@ -139,6 +148,8 @@ async function probePreview(cwd: string): Promise<{ url: string | null; loopback
   }
 }
 const AGENT_PANEL_WIDTH = 420;
+/** The right-panel tab that searches the open conversation. */
+const CHAT_SEARCH_TAB_ID = "chat-search";
 // pi's built-in tools that never change a file; any other tool may (#1144).
 const READ_ONLY_TOOL_NAMES = new Set(PRESET_READ_ONLY);
 const TOOL_END_REFRESH_MS = 1000;
@@ -175,7 +186,10 @@ export function AppShell() {
   // Audio ownership lives here (not in ChatWindow) so the completion tone can
   // also fire for tasks finishing in a non-active workspace whose ChatWindow
   // is not mounted. ChatWindow receives the audio callbacks as props.
-  const { soundEnabled, onSoundToggle, playDoneSound, unlockAudio, holdAudio, soundEnabledRef } = useAudio();
+  const {
+    soundEnabled, soundSettings, updateSoundSettings, playingRole, onSoundToggle,
+    playDoneSound, playFailSound, previewSound, stopSound, unlockAudio, holdAudio, soundEnabledRef,
+  } = useAudio();
   const [quoteSelectionEnabled, setQuoteSelectionEnabled] = useState(false);
   useEffect(() => {
     try {
@@ -234,6 +248,7 @@ export function AppShell() {
     [selectedSession?.id, sessionsWithSelection],
   );
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
+  const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => new Set());
   // Sessions archived from the history list: kept on the server's ui state, mirrored here so the list drops them at once.
   const [archivedSessionIds, setArchivedSessionIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -315,10 +330,15 @@ export function AppShell() {
   const handleSessionScrollPositionChange = useCallback((sessionId: string, position: ChatScrollPosition) => {
     sessionScrollPositionsRef.current.set(sessionId, position);
   }, []);
-  const [searchTarget, setSearchTarget] = useState<{ sessionId: string; entryId: string; blockIndex?: number } | null>(null);
+  const [searchTarget, setSearchTarget] = useState<{ sessionId: string; entryId: string; blockIndex?: number; terms?: string[] } | null>(null);
   const handleSearchTargetHandled = useCallback((target: { sessionId: string; entryId: string }) => {
     setSearchTarget((current) => current === target ? null : current);
   }, []);
+  // Conversation search: the full-page global search, and the open conversation's panel tab.
+  const [globalChatSearchOpen, setGlobalChatSearchOpen] = useState(false);
+  const [chatSearchTabOpen, setChatSearchTabOpen] = useState(false);
+  const [chatSearchSeed, setChatSearchSeed] = useState<ChatSearchSeed | null>(null);
+  const chatSearchSeedNonceRef = useRef(0);
   const [explorerRefreshKey, setExplorerRefreshKey] = useState(0);
   const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [settingsModelsTarget, setSettingsModelsTarget] = useState<ModelsSettingsTarget | null>(null);
@@ -754,6 +774,12 @@ export function AppShell() {
       filePath: tab.url || translate("preview.title"),
       kind: "preview" as const,
     })),
+    ...(chatSearchTabOpen ? [{
+      id: CHAT_SEARCH_TAB_ID,
+      label: translate("chatSearch.tabLabel"),
+      filePath: translate("chatSearch.tabLabel"),
+      kind: "chat-search" as const,
+    }] : []),
     ...agentTabs.map((tab) => {
       const session = tab.side ? sessionCatalog.find((item) => item.id === tab.sessionId) : undefined;
       const label = session ? sideChatTitle(session, translate("agentSwitcher.sideChat"), activeSessionFamily?.subagents ?? []) : tab.label;
@@ -1154,7 +1180,12 @@ export function AppShell() {
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
     // A sidebar pick still waiting for its view yields to this one.
     noteSessionNavigation();
-    setSearchTarget(entryId ? { sessionId: session.id, entryId, blockIndex } : null);
+    setSearchTarget(entryId ? {
+      sessionId: session.id,
+      entryId,
+      ...(blockIndex !== undefined ? { blockIndex } : {}),
+      ...(options?.searchTerms?.length ? { terms: options.searchTerms } : {}),
+    } : null);
     invalidateWorkspaceRestore();
     const activeDraftKey = activeNewSessionDraftKeyRef.current;
     const activeDraftCwd = newSessionCwd ?? (selectedSession === null ? activeCwd : null);
@@ -1251,15 +1282,6 @@ export function AppShell() {
     }
   }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, isMobile, newSessionCwd, router, selectedSession]);
 
-  // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N etc.)
-  // Ctrl+Alt+N is the sidebar's "+": it starts where that button would, the
-  // project's root in place of a removed worktree's folder (#1875).
-  useGlobalKeyboardShortcuts({
-    onNewSession: (cwd: string) => {
-      if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);
-    },
-    activeCwd,
-  });
 
   // Client-built transient SessionInfo (new session / fork) lacks the
   // server-computed projectKey, which the same-project check in
@@ -1537,7 +1559,7 @@ export function AppShell() {
   // Shows the right-panel preview tab for a project folder: the existing one, or a
   // new one on the given address. `blockedUrl` marks a dev server that answers
   // only on this computer's loopback, for the panel's notice instead of an iframe.
-  const showPreviewTab = useCallback((cwd: string | null, url: string, blockedUrl = "") => {
+  const showPreviewTab = useCallback((cwd: string | null, url: string, blockedUrl = "", maximize = false) => {
     const target = cwd ?? activeCwd;
     const existing = previewTabs.find((tab) => tab.cwd === target);
     const tab = existing ?? newPreviewTab(target, url);
@@ -1545,6 +1567,7 @@ export function AppShell() {
     else if (!existing.url) setPreviewTabs((tabs) => tabs.map((item) => (item.id === tab.id ? { ...item, url } : item)));
     setActiveFileTabId(tab.id);
     setRightPanelOpen(true);
+    if (maximize) setRightPanelExpanded(true);
     if (isMobile) setSidebarOpen(false);
     setPreviewBlockedUrls((current) => {
       if (blockedUrl) return { ...current, [tab.id]: blockedUrl };
@@ -1555,19 +1578,21 @@ export function AppShell() {
     });
   }, [previewTabs, activeCwd, isMobile]);
 
-  // The preview button: only a project whose dev server answers gets a preview tab;
-  // without one nothing opens — no empty "waiting for the dev server" panel.
+  // The preview button: a live dev server gets an iframe; without one the preview
+  // tab still opens maximized with its empty/waiting view, so the icon always
+  // enters the project preview.
   const handleOpenPreview = useCallback(async (cwd: string | null) => {
     const target = cwd ?? activeCwd;
     if (!target) return;
     const existing = previewTabs.find((tab) => tab.cwd === target);
     if (existing?.url) {
-      showPreviewTab(target, existing.url);
+      showPreviewTab(target, existing.url, "", true);
       return;
     }
     const probed = await probePreview(target);
-    if (probed.url) showPreviewTab(target, probed.url);
-    else if (probed.loopbackOnly) showPreviewTab(target, probed.loopbackOnly, probed.loopbackOnly);
+    if (probed.url) showPreviewTab(target, probed.url, "", true);
+    else if (probed.loopbackOnly) showPreviewTab(target, probed.loopbackOnly, probed.loopbackOnly, true);
+    else showPreviewTab(target, "", "", true);
   }, [previewTabs, activeCwd, showPreviewTab]);
 
   const handlePreviewUrlChange = useCallback((id: string, url: string) => {
@@ -1666,6 +1691,94 @@ export function AppShell() {
     return null;
   }, [handleSideSession, isMobile, translate]);
 
+  // Global keyboard shortcuts (handles Esc, Ctrl+Alt+N, the two search shortcuts and Ctrl+F).
+  // Ctrl+Alt+N is the sidebar's "+": it starts where that button would, the
+  // project's root in place of a removed worktree's folder (#1875).
+  const openChatSearchTab = useCallback(() => {
+    setGlobalChatSearchOpen(false);
+    setChatSearchTabOpen(true);
+    setRightPanelOpen(true);
+    setActiveFileTabId(CHAT_SEARCH_TAB_ID);
+    if (isMobile) {
+      setSidebarOpen(false);
+      setActiveTopPanel(null);
+      setMobileToolbarMoreOpen(false);
+    }
+  }, [isMobile]);
+
+  const toggleGlobalChatSearch = useCallback(() => {
+    setGlobalChatSearchOpen((open) => {
+      const next = !open;
+      if (next) {
+        setActiveTopPanel(null);
+        if (isMobile) {
+          setSidebarOpen(false);
+          setMobileToolbarMoreOpen(false);
+          setRightPanelOpen(false);
+        }
+      }
+      return next;
+    });
+  }, [isMobile]);
+
+  useGlobalKeyboardShortcuts({
+    onNewSession: (cwd: string) => {
+      if (!sidebarControlRef.current?.startNewSession()) handleNewSession(`kb-${Date.now()}`, cwd);
+    },
+    activeCwd,
+    onChatSearch: openChatSearchTab,
+    chatSearchAvailable: Boolean(selectedSession),
+    onGlobalChatSearch: toggleGlobalChatSearch,
+  });
+
+  // A global search hit (or the conversation panel's row): open the session, jump
+  // to the paragraph and highlight the matched words; a global hit also opens the
+  // in-conversation panel on the same query, scope and filters.
+  const handleChatSearchOpen = useCallback((session: SessionInfo, target?: ChatSearchOpenTarget, context?: { query: string; scope: ChatSearchScope }) => {
+    setGlobalChatSearchOpen(false);
+    if (session.relation?.kind === "side") {
+      handleSelectSideChat(session);
+      return;
+    }
+    handleSelectSession(
+      session,
+      false,
+      target?.entryId,
+      target?.blockIndex,
+      target?.terms?.length ? { searchTerms: target.terms } : undefined,
+    );
+    if (context && target?.entryId) {
+      chatSearchSeedNonceRef.current += 1;
+      setChatSearchSeed({
+        sessionId: session.id,
+        query: context.query,
+        scope: panelScopeFor(context.scope),
+        nonce: chatSearchSeedNonceRef.current,
+      });
+      openChatSearchTab();
+    }
+  }, [handleSelectSession, handleSelectSideChat, openChatSearchTab]);
+
+  const handleChatSearchPanelTarget = useCallback((session: SessionInfo, target: ChatSearchOpenTarget) => {
+    if (!target.entryId) return;
+    if (selectedSessionRef.current?.id === session.id) {
+      setSearchTarget({
+        sessionId: session.id,
+        entryId: target.entryId,
+        ...(target.blockIndex !== undefined ? { blockIndex: target.blockIndex } : {}),
+        ...(target.terms?.length ? { terms: target.terms } : {}),
+      });
+      return;
+    }
+    handleSelectSession(
+      session,
+      false,
+      target.entryId,
+      target.blockIndex,
+      target.terms?.length ? { searchTerms: target.terms } : undefined,
+    );
+  }, [handleSelectSession]);
+
   // A side chat's first prompt names it: read the name when a run in an open tab starts or ends.
   const runningSideTabs = agentTabs.filter((tab) => tab.side && runningSessionIds.has(tab.sessionId)).map((tab) => tab.sessionId).join();
   useEffect(() => {
@@ -1725,6 +1838,14 @@ export function AppShell() {
     }
     if (previewTabs.some((tab) => tab.id === tabId)) {
       setPreviewTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
+      const next = panelTabAfterClosing(panelStripIds, [tabId]);
+      setActiveFileTabId((cur) => (cur === tabId ? next : cur));
+      if (!next) setRightPanelOpen(false);
+      return;
+    }
+    if (tabId === CHAT_SEARCH_TAB_ID) {
+      setChatSearchTabOpen(false);
+      setChatSearchSeed(null);
       const next = panelTabAfterClosing(panelStripIds, [tabId]);
       setActiveFileTabId((cur) => (cur === tabId ? next : cur));
       if (!next) setRightPanelOpen(false);
@@ -1870,21 +1991,28 @@ export function AppShell() {
       : null;
   const currentProjectName = currentProjectRoot ? projectNameOf(currentProjectRoot) : "";
   const { projects: addedProjects, addProject, removeProject } = useAddedProjects();
+  const [hiddenProjectKeys, setHiddenProjectKeys] = useState<Set<string>>(() => new Set());
+  useEffect(() => {
+    setHiddenProjectKeys(loadHiddenProjects());
+  }, []);
+  const updateHiddenProjects = useCallback((update: (previous: Set<string>) => Set<string>) => {
+    setHiddenProjectKeys((previous) => {
+      const next = update(previous);
+      if (next === previous) return previous;
+      saveHiddenProjects(next);
+      return next;
+    });
+  }, []);
   const visibleSessions = useMemo(
     () => sessionCatalog.filter((session) => !archivedSessionIds.has(session.id)),
     [sessionCatalog, archivedSessionIds],
   );
   const projectList = useMemo(() => {
-    const merged = mergeProjects(listProjects(visibleSessions, runningSessionIds), addedProjects);
-    if (!currentProjectKey || !currentProjectRoot || merged.some((project) => project.key === currentProjectKey)) return merged;
+    const merged = mergeProjects(listProjects(visibleSessions, runningSessionIds), addedProjects)
+      .filter((project) => !hiddenProjectKeys.has(project.key));
+    if (!currentProjectKey || !currentProjectRoot || hiddenProjectKeys.has(currentProjectKey) || merged.some((project) => project.key === currentProjectKey)) return merged;
     return [{ key: currentProjectKey, root: currentProjectRoot, name: currentProjectName, sessions: [], running: 0, latest: 0 }, ...merged];
-  }, [visibleSessions, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName, addedProjects]);
-  const projectHistorySessions = useMemo(
-    () => (currentProjectKey ? projectHistory(visibleSessions, currentProjectKey) : []),
-    [visibleSessions, currentProjectKey],
-  );
-  const currentProjectSessionTitle = selectedSession ? sessionRowTitle(selectedSession) : translate("projectBar.newSession");
-
+  }, [visibleSessions, runningSessionIds, currentProjectKey, currentProjectRoot, currentProjectName, addedProjects, hiddenProjectKeys]);
   // Archive from the history list: the server's ui state records it (pinned/archived families),
   // the list drops the session at once, and archiving the open session moves to its project's next one.
   const handleArchiveSession = useCallback(async (sessionId: string) => {
@@ -1923,6 +2051,12 @@ export function AppShell() {
   }, [selectedSession?.id, sessionCatalog, handleSelectSession]);
 
   const handleAddProject = useCallback(async (target: { cwd: string; root: string; key: string }) => {
+    updateHiddenProjects((previous) => {
+      if (!previous.has(target.key)) return previous;
+      const next = new Set(previous);
+      next.delete(target.key);
+      return next;
+    });
     await addProject(target);
     // Enter the added project as picking it from the list does: its newest session, else a fresh composer.
     const latest = projectHistory(visibleSessions, target.key)[0];
@@ -1937,20 +2071,36 @@ export function AppShell() {
     // A running dev server shows its preview right away; a project without one gets no preview tab.
     const url = (await probePreview(target.cwd)).url ?? (target.root !== target.cwd ? (await probePreview(target.root)).url : null);
     if (url) showPreviewTab(target.cwd, url);
-  }, [addProject, visibleSessions, handleSelectSession, handleNewSession, isMobile, showPreviewTab]);
+  }, [addProject, visibleSessions, handleSelectSession, handleNewSession, isMobile, showPreviewTab, updateHiddenProjects]);
 
   const handleRemoveProject = useCallback((key: string) => {
     removeProject(key);
-  }, [removeProject]);
+    updateHiddenProjects((previous) => {
+      if (previous.has(key)) return previous;
+      const next = new Set(previous);
+      next.add(key);
+      return next;
+    });
+  }, [removeProject, updateHiddenProjects]);
 
-  const handleProjectNewSession = useCallback(() => {
-    if (!currentProjectCwd) return;
+  const handleProjectNewSession = useCallback((project?: ProjectSummary) => {
+    const cwd = project ? project.root : currentProjectCwd;
+    if (!cwd) return;
+    const projectKey = project ? project.key : currentProjectKey;
+    const projectRoot = project ? project.root : currentProjectRoot;
     if (sidebarControlRef.current) {
-      sidebarControlRef.current.startNewSessionIn({ cwd: currentProjectCwd, projectKey: currentProjectKey ?? undefined, projectRoot: currentProjectRoot ?? undefined });
+      sidebarControlRef.current.startNewSessionIn({ cwd, projectKey: projectKey ?? undefined, projectRoot: projectRoot ?? undefined });
     } else {
-      handleNewSession(`ui-${Date.now()}`, currentProjectCwd, currentProjectKey);
+      handleNewSession(`ui-${Date.now()}`, cwd, projectKey);
     }
-  }, [currentProjectCwd, currentProjectRoot, currentProjectKey, handleNewSession]);
+    if (isMobile) setSidebarOpen(false);
+  }, [currentProjectCwd, currentProjectRoot, currentProjectKey, handleNewSession, isMobile]);
+
+  // Interrupted or failed sessions can be nudged with one Continue prompt without opening them.
+  const handleContinueSession = useCallback(async (session: SessionInfo) => {
+    await sendAgentCommand(session.id, { type: "prompt", message: translate("projectBar.continuePrompt") });
+    setRefreshKey((key) => key + 1);
+  }, [translate]);
 
   // Entering another project from the switch list: its newest session, or a fresh composer when it has none.
   const handleSwitchProject = useCallback((project: ProjectSummary) => {
@@ -2092,6 +2242,7 @@ export function AppShell() {
         onBackgroundTaskDone={handleBackgroundTaskDone}
         hiddenFinishedSessionIds={hiddenFinishedSessionIds}
         onRunningSessionIdsChange={handleRunningSessionIdsChange}
+        onUnreadSessionIdsChange={setUnreadSessionIds}
         onSessionsChange={handleSessionsChange}
       />
       <div style={{ padding: "8px", flexShrink: 0, display: "flex", justifyContent: "space-between", gap: 4 }}>
@@ -2227,15 +2378,14 @@ export function AppShell() {
     </span>
   );
 
-  // The Agents switcher's button. A narrow phone shows it left of the More button instead of
-  // folding it into that menu: the bar has the room, and the badge stays in sight.
-  const renderAgentsButton = (mobile: boolean) => (
+  // The Agents switcher's button. A narrow phone keeps it in the More menu; wider phones and the
+  // desktop show it on the bar. The badge stays in sight wherever it sits.
+  const renderAgentsButton = (mobile: boolean, keepMoreOpen = false) => (
     <button
       ref={agentsButtonRef}
       type="button"
       data-top-panel-toggle="true"
-      // On a narrow phone it sits outside the More menu, so it leaves that menu as it is.
-      onClick={() => toggleTopPanel("agents", mobile && !isNarrowMobile)}
+      onClick={() => toggleTopPanel("agents", keepMoreOpen || (mobile && !isNarrowMobile))}
       disabled={!activeSessionFamily}
       title={agentsButtonLabel}
       aria-label={agentsButtonLabel}
@@ -2326,6 +2476,40 @@ export function AppShell() {
             <path d="M12 7v5l3 2" />
           </svg>
           {!mobile && <span>{translate("history.label")}</span>}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            if (!selectedSession) return;
+            openChatSearchTab();
+          }}
+          disabled={!selectedSession}
+          title={translate("chatSearch.openPanel")}
+          aria-label={translate("chatSearch.openPanel")}
+          aria-expanded={chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID}
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: TOP_BAR_ICON_BUTTON_SIZE,
+            height: "100%",
+            padding: 0,
+            background: chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID ? "var(--bg-selected)" : "none",
+            border: "none",
+            borderTop: chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID ? "2px solid var(--accent)" : "2px solid transparent",
+            borderRight: "1px solid var(--border)",
+            color: selectedSession ? "var(--text-muted)" : "var(--text-dim)",
+            cursor: selectedSession ? "pointer" : "not-allowed",
+            opacity: selectedSession ? 1 : 0.45,
+            flexShrink: 0,
+          }}
+          onMouseEnter={(event) => { if (selectedSession) event.currentTarget.style.color = "var(--text)"; }}
+          onMouseLeave={(event) => { event.currentTarget.style.color = selectedSession ? "var(--text-muted)" : "var(--text-dim)"; }}
+          data-mobile-toolbar-action={mobile ? "chat-search" : undefined}
+        >
+          <svg width={mobile ? 16 : 14} height={mobile ? 16 : 14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
         </button>
         {!(mobile && isNarrowMobile) && renderAgentsButton(mobile)}
         {sessionHasBranches && (mobile ? (
@@ -2451,7 +2635,10 @@ export function AppShell() {
 
     const tokens = sessionStats?.tokens;
     const cost = sessionStats?.cost ?? 0;
-    const costText = formatCostShort(cost);
+    const costEstimate = sessionStats ? estimateSessionCost(sessionStats) : null;
+    const costText = costEstimate
+      ? formatSessionCost(costEstimate.peakTotal, costEstimate.currency)
+      : formatCostShort(cost);
     const cacheHitRate = tokens ? cacheHitRatePercent(tokens) : null;
 
     let contextColor = "var(--text-muted)";
@@ -2469,11 +2656,17 @@ export function AppShell() {
 
     const tooltipParts: string[] = [];
     if (tokens) {
-      tooltipParts.push(`${translate("session.input")}: ${tokens.input.toLocaleString(locale)}`);
-      tooltipParts.push(`${translate("session.output")}: ${tokens.output.toLocaleString(locale)}`);
+      tooltipParts.push(`${translate("session.uncachedInput")}: ${tokens.input.toLocaleString(locale)}`);
       tooltipParts.push(`${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`);
-      tooltipParts.push(`${translate("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`);
-      if (cost > 0) tooltipParts.push(`${translate("session.cost")}: $${cost.toFixed(4)}`);
+      tooltipParts.push(`${translate("session.output")}: ${tokens.output.toLocaleString(locale)}`);
+      if (tokens.cacheWrite > 0) tooltipParts.push(`${translate("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`);
+      if (cacheHitRate) tooltipParts.push(`${translate("session.cacheHitRate")}: ${cacheHitRate}`);
+    }
+    if (costEstimate) {
+      tooltipParts.push(...sessionCostItemDetailLines(costEstimate, translate, locale));
+      for (const [label, value] of sessionCostMetricRows(costEstimate, translate)) tooltipParts.push(`${label}: ${value}`);
+    } else if (cost > 0) {
+      tooltipParts.push(`${translate("session.cost")}: $${cost.toFixed(4)}`);
     }
     if (contextUsage?.contextWindow) {
       const percent = contextUsage.percent;
@@ -2695,24 +2888,64 @@ export function AppShell() {
     );
   };
 
-  const renderProjectControls = (mobile: boolean) => {
+  const renderGlobalChatSearchButton = (mobile: boolean) => {
+    const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
+    return (
+      <button
+        type="button"
+        onClick={() => { if (!covered) toggleGlobalChatSearch(); }}
+        disabled={covered}
+        title={translate("chatSearch.openGlobal")}
+        aria-label={translate("chatSearch.openGlobal")}
+        aria-pressed={globalChatSearchOpen}
+        data-mobile-toolbar-global-search={mobile ? "true" : undefined}
+        style={{
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          width: TOP_BAR_ICON_BUTTON_SIZE,
+          height: "100%",
+          padding: 0,
+          background: globalChatSearchOpen ? "var(--bg-selected)" : "none",
+          border: "none",
+          borderTop: globalChatSearchOpen ? "2px solid var(--accent)" : "2px solid transparent",
+          borderRight: "1px solid var(--border)",
+          color: covered ? "var(--text-dim)" : globalChatSearchOpen ? "var(--text)" : "var(--text-muted)",
+          opacity: covered ? 0.45 : 1,
+          cursor: covered ? "not-allowed" : "pointer",
+          flexShrink: 0,
+        }}
+        onMouseEnter={(event) => { if (!covered) event.currentTarget.style.color = "var(--text)"; }}
+        onMouseLeave={(event) => { event.currentTarget.style.color = covered ? "var(--text-dim)" : globalChatSearchOpen ? "var(--text)" : "var(--text-muted)"; }}
+      >
+        <svg width={mobile ? 16 : 14} height={mobile ? 16 : 14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+          <circle cx="4" cy="4" r="2" fill="currentColor" stroke="none" />
+        </svg>
+      </button>
+    );
+  };
+
+  const renderProjectControls = (mobile: boolean, switchOnly = false) => {
     if (!showChat || !currentProjectCwd) return null;
     return (
       <ProjectControls
         mobile={mobile}
+        switchOnly={switchOnly}
         projects={projectList}
-        history={projectHistorySessions}
         activeProjectKey={currentProjectKey}
         activeProjectName={currentProjectName}
         currentSessionId={selectedSession?.id ?? null}
-        currentSessionTitle={currentProjectSessionTitle}
         runningSessionIds={runningSessionIds}
+        unreadSessionIds={unreadSessionIds}
         onOpenSession={handleOpenProjectSession}
         onNewSession={handleProjectNewSession}
         onSwitchProject={handleSwitchProject}
         onAddProject={handleAddProject}
         onRemoveProject={handleRemoveProject}
         onArchiveSession={handleArchiveSession}
+        onOpenPreview={(cwd) => { void handleOpenPreview(cwd); }}
+        onContinueSession={handleContinueSession}
       />
     );
   };
@@ -2722,12 +2955,15 @@ export function AppShell() {
   const renderPreviewButton = (mobile: boolean) => {
     if (!showChat) return null;
     const cwd = activeCwd ?? selectedSession?.cwd ?? null;
-    const disabled = !cwd;
+    const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
+    const disabled = !cwd || covered;
     return (
       <button
         type="button"
-        onClick={() => { if (cwd) void handleOpenPreview(cwd); }}
+        onClick={() => { if (cwd && !covered) void handleOpenPreview(cwd); }}
         disabled={disabled}
+        tabIndex={covered ? -1 : undefined}
+        aria-hidden={covered ? true : undefined}
         aria-controls="file-panel"
         aria-expanded={rightPanelOpen && activePreviewTab !== null}
         title={translate("preview.open")}
@@ -2737,11 +2973,15 @@ export function AppShell() {
           marginLeft: !mobile && !showChat ? "auto" : 0,
           display: "flex", alignItems: "center", justifyContent: "center",
           width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
+          visibility: covered ? "hidden" : "visible",
+          pointerEvents: covered ? "none" : "auto",
           background: "none",
-          border: "none", borderLeft: mobile ? undefined : "1px solid var(--border)",
+          border: "none",
+          borderRight: mobile ? "1px solid var(--border)" : undefined,
+          borderLeft: mobile ? undefined : "1px solid var(--border)",
           color: "var(--text-muted)",
           cursor: disabled ? "default" : "pointer", flexShrink: 0,
-          opacity: disabled ? 0.45 : 1,
+          opacity: covered ? 0 : !cwd ? 0.45 : 1,
         }}
         onMouseEnter={(event) => { if (!disabled) event.currentTarget.style.color = "var(--text)"; }}
         onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
@@ -2789,10 +3029,11 @@ export function AppShell() {
     );
   };
 
-  // On a phone the minimap opens a full-screen list, next to the file panel toggle.
-  const renderMinimapToggle = (mobile: boolean) => {
+  // On a phone the minimap opens a full-screen list; on a narrow phone its toggle sits in the
+  // More overlay (directly on the bar it was replaced by the project preview button).
+  const renderMinimapToggle = (mobile: boolean, inOverlay = false) => {
     if (!mobile) return null;
-    const covered = isNarrowMobile && mobileToolbarMoreOpen;
+    const covered = !inOverlay && mobile && isNarrowMobile && mobileToolbarMoreOpen;
     const unavailable = !showChat || !hasTurns;
     const disabled = covered || unavailable;
     return (
@@ -2892,10 +3133,13 @@ export function AppShell() {
         />
       )}
 
-      {/* Center: chat */}
-      <div inert={rightPanelFullWidth} style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minWidth: 0 }}>
+      {/* Center: chat. When the right panel fills the window, the chat floats above it. */}
+      <FloatingChatDock
+        floating={rightPanelFullWidth}
+        running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
+      >
         {/* Top bar with sidebar toggle */}
-        <div ref={topBarRef} style={{ flexShrink: 0, background: "var(--bg-panel)" }}>
+        <div ref={topBarRef} style={{ display: rightPanelFullWidth ? "none" : undefined, flexShrink: 0, background: "var(--bg-panel)" }}>
         <div style={{ display: "flex", alignItems: "center", position: "relative", borderBottom: "1px solid var(--border)", height: "calc(var(--top-bar-height) + env(safe-area-inset-top))", paddingTop: "env(safe-area-inset-top)" }}>
           <button
             onClick={handleSidebarToggle}
@@ -2933,7 +3177,7 @@ export function AppShell() {
                 height: "100%",
               }}
             >
-              {isNarrowMobile && renderAgentsButton(true)}
+              {isNarrowMobile && renderProjectControls(true, true)}
               {isNarrowMobile && (
                 <button
                   type="button"
@@ -2969,8 +3213,10 @@ export function AppShell() {
               {!isNarrowMobile && renderChatToolbarActions(true)}
               {!isNarrowMobile && renderDebugButton(true)}
               {renderSessionStatsButton(true)}
-              {renderMinimapToggle(true)}
+              {renderPreviewButton(true)}
+              {!isNarrowMobile && renderMinimapToggle(true)}
               {renderMainFileToggle(true)}
+              {renderGlobalChatSearchButton(true)}
               {isNarrowMobile && mobileToolbarMoreOpen && (
                 <div
                   id="mobile-toolbar-actions"
@@ -2982,8 +3228,8 @@ export function AppShell() {
                     top: 0,
                     right: 0,
                     bottom: 0,
-                    // Right of the Agents and More buttons, which stay in place.
-                    left: `calc(2 * ${TOP_BAR_ICON_BUTTON_SIZE})`,
+                    // Right of the fixed leading cells (project switch when there is a project, then More).
+                    left: `calc(${showChat && currentProjectCwd ? 2 : 1} * ${TOP_BAR_ICON_BUTTON_SIZE})`,
                     zIndex: 20,
                     display: "flex",
                     alignItems: "stretch",
@@ -2996,8 +3242,8 @@ export function AppShell() {
                     backdropFilter: "blur(10px)",
                   }}
                 >
-                  {renderProjectControls(true)}
-                  {renderPreviewButton(true)}
+                  {renderAgentsButton(true, true)}
+                  {renderMinimapToggle(true, true)}
                   {renderChatToolbarActions(true)}
                   {renderDebugButton(true)}
                 </div>
@@ -3011,6 +3257,7 @@ export function AppShell() {
               {renderTopBarSessionTitle()}
               {renderDebugButton(false)}
               {renderSessionStatsButton(false)}
+              {renderGlobalChatSearchButton(false)}
               {renderProjectControls(false)}
             </>
           )}
@@ -3106,21 +3353,29 @@ export function AppShell() {
                        [translate("session.toolResults"), sessionStats.toolResults.toLocaleString(locale)],
                        [translate("session.total"), sessionStats.totalMessages.toLocaleString(locale)],
                     ];
+                    const costEstimate = estimateSessionCost(sessionStats);
+                    const tokenValue = (count: number, key: "input" | "cacheRead" | "output" | "cacheWrite") => {
+                      const countText = count.toLocaleString(locale);
+                      const itemCost = costEstimate ? sessionCostItemValue(costEstimate, key) : null;
+                      return itemCost ? `${countText} · ${itemCost}` : countText;
+                    };
                     const tokenRows = [
-                       [translate("session.input"), sessionStats.tokens.input.toLocaleString(locale)],
-                       [translate("session.output"), sessionStats.tokens.output.toLocaleString(locale)],
-                       ...(sessionStats.tokens.cacheRead > 0 ? [[translate("session.cacheRead"), sessionStats.tokens.cacheRead.toLocaleString(locale)]] : []),
-                       ...(sessionStats.tokens.cacheWrite > 0 ? [[translate("session.cacheWrite"), sessionStats.tokens.cacheWrite.toLocaleString(locale)]] : []),
+                       [translate(sessionTokenLabelKey("input")), tokenValue(sessionStats.tokens.input, "input")],
+                       [translate(sessionTokenLabelKey("cacheRead")), tokenValue(sessionStats.tokens.cacheRead, "cacheRead")],
+                       [translate(sessionTokenLabelKey("output")), tokenValue(sessionStats.tokens.output, "output")],
+                       ...(sessionStats.tokens.cacheWrite > 0 ? [[translate(sessionTokenLabelKey("cacheWrite")), tokenValue(sessionStats.tokens.cacheWrite, "cacheWrite")]] : []),
                        [translate("session.total"), sessionStats.tokens.total.toLocaleString(locale)],
                     ];
                     const ctx = contextUsage ?? sessionStats.contextUsage;
+                    const cacheHitRateRow = cacheHitRatePercent(sessionStats.tokens);
                     const extraTokenRows = [
-                       ...(sessionStats.cost > 0 ? [[translate("session.cost"), `$${sessionStats.cost.toFixed(4)}`]] : []),
+                       ...(cacheHitRateRow ? [[translate("session.cacheHitRate"), cacheHitRateRow]] : []),
+                       ...(costEstimate
+                         ? sessionCostMetricRows(costEstimate, translate)
+                         : sessionStats.cost > 0
+                           ? [[translate("session.cost"), `$${sessionStats.cost.toFixed(4)}`]]
+                           : []),
                        ...(ctx?.contextWindow ? [[translate("session.context"), `${ctx.percent !== null ? `${ctx.percent.toFixed(1)}%` : "?"} / ${formatCompactCount(ctx.contextWindow)}`]] : []),
-                       // Cache hit rate = cache reads / (input + cache writes + cache reads) — the denominator covers all input-class tokens.
-                       ...(cacheHitRatePercent(sessionStats.tokens)
-                        ? [[translate("session.cacheHitRate"), cacheHitRatePercent(sessionStats.tokens) as string]]
-                         : []),
                     ];
                     const section = (
                       title: string,
@@ -3308,7 +3563,13 @@ export function AppShell() {
 
         {/* Chat content */}
         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
-          {showChat ? (
+          {globalChatSearchOpen ? (
+            <ChatSearchPage
+              onClose={() => setGlobalChatSearchOpen(false)}
+              onOpenSession={handleChatSearchOpen}
+              sessions={sessionCatalog}
+            />
+          ) : showChat ? (
             <ChatWindow
               key={sessionKey}
               session={selectedSession}
@@ -3343,7 +3604,13 @@ export function AppShell() {
               quoteSelectionEnabled={quoteSelectionEnabled}
               soundEnabled={soundEnabled}
               onSoundToggle={onSoundToggle}
+              soundSettings={soundSettings}
+              playingSound={playingRole}
+              onSoundSettingsChange={updateSoundSettings}
+              onPreviewSound={previewSound}
+              onStopSound={stopSound}
               playDoneSound={playDoneSound}
+              playFailSound={playFailSound}
               unlockAudio={unlockAudio}
               holdAudio={holdAudio}
             />
@@ -3413,7 +3680,7 @@ export function AppShell() {
             )
           ) : null}
         </div>
-      </div>
+      </FloatingChatDock>
 
       <div
         aria-hidden="true"
@@ -3534,7 +3801,7 @@ export function AppShell() {
               </div>
             );
           })}
-          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePreviewTab && (
+          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePreviewTab && !(chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID) && (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
                {translate("files.noneOpen")}
             </div>
@@ -3560,6 +3827,15 @@ export function AppShell() {
               />
             </div>
           ))}
+          {chatSearchTabOpen && (
+            <div hidden={activeFileTabId !== CHAT_SEARCH_TAB_ID} style={{ width: "100%", height: "100%" }}>
+              <ChatSearchPanel
+                session={selectedSession}
+                seed={chatSearchSeed}
+                onOpenTarget={handleChatSearchPanelTarget}
+              />
+            </div>
+          )}
           {activeLongLivedTab && longLivedUiFeed && (
             <LongLivedUiTab key={activeLongLivedTab.id} feed={longLivedUiFeed} requestId={activeLongLivedTab.requestId} />
           )}
@@ -3589,7 +3865,13 @@ export function AppShell() {
               onFilesUploaded={handleExplorerRefresh}
               soundEnabled={soundEnabled}
               onSoundToggle={onSoundToggle}
+              soundSettings={soundSettings}
+              playingSound={playingRole}
+              onSoundSettingsChange={updateSoundSettings}
+              onPreviewSound={previewSound}
+              onStopSound={stopSound}
               playDoneSound={playDoneSound}
+              playFailSound={playFailSound}
               unlockAudio={unlockAudio}
               holdAudio={holdAudio}
             />
