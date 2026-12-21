@@ -40,7 +40,7 @@ interface Props {
   onAddProject: (target: { cwd: string; root: string; key: string }) => void;
   onRemoveProject: (key: string) => void;
   onArchiveSession: (sessionId: string) => void;
-  /** Opens the project preview for a project folder (maximized; even when no dev server answers). */
+  /** Opens the project preview for a project folder in the center (even when no dev server answers). */
   onOpenPreview?: (cwd: string) => void;
   /** Sends a Continue prompt to an interrupted/failed session. */
   onContinueSession?: (session: SessionInfo) => Promise<void> | void;
@@ -595,6 +595,40 @@ export function ProjectControls({
                       {t("projectBar.projectMissing")}
                     </span>
                   )}
+                </button>
+                <button
+                  type="button"
+                  className="project-row-preview"
+                  data-project-preview="root"
+                  onClick={() => {
+                    if (!onOpenPreview || missing) return;
+                    setOpen(false);
+                    onOpenPreview(project.root);
+                  }}
+                  disabled={!onOpenPreview || missing}
+                  title={t("preview.open")}
+                  aria-label={`${t("preview.open")}: ${project.name}`}
+                  style={{
+                    display: "flex", alignItems: "center", justifyContent: "center",
+                    width: 28, border: "none", background: "transparent",
+                    color: "var(--text-dim)",
+                    cursor: onOpenPreview && !missing ? "pointer" : "default",
+                    opacity: onOpenPreview && !missing ? 1 : 0.4,
+                    flexShrink: 0,
+                  }}
+                  onMouseEnter={(event) => {
+                    if (!onOpenPreview || missing) return;
+                    event.currentTarget.style.color = "var(--text)";
+                    event.currentTarget.style.background = "var(--bg-hover)";
+                  }}
+                  onMouseLeave={(event) => {
+                    event.currentTarget.style.color = "var(--text-dim)";
+                    event.currentTarget.style.background = "transparent";
+                  }}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" />
+                  </svg>
                 </button>
               </div>
               {!collapsedProjects && !missing && shown.length > 0 ? (

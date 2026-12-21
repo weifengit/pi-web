@@ -150,12 +150,14 @@ test("project rows lead with remove and new-session keys; session rows reveal ar
   assert.match(projectControlsSource, /projectBar\.collapseSessions/);
   assert.match(projectControlsSource, /projectBar\.expandSessions/);
   assert.match(projectControlsSource, /!collapsedProjects && !missing && shown\.length > 0/);
-  // Project rows: leading remove × and new session + before the name, both always shown; no preview icon.
+  // Project rows: leading remove × and new session + before the name, both always shown; a root preview key sits at the end.
   const projectRowStart = projectControlsSource.indexOf("key={project.key}");
   const projectActions = projectControlsSource.slice(projectRowStart, projectControlsSource.indexOf("shown.map((session)", projectRowStart));
   assert.ok(projectActions.indexOf("data-project-remove=\"true\"") < projectActions.indexOf("data-project-new=\"true\""));
   assert.ok(projectActions.indexOf("data-project-new=\"true\"") < projectActions.lastIndexOf("{project.name}"));
-  assert.doesNotMatch(projectActions, /data-project-preview|preview\.open/);
+  assert.match(projectActions, /data-project-preview="root"/);
+  assert.match(projectActions, /setOpen\(false\);\s*onOpenPreview\(project\.root\);/);
+  assert.match(projectActions, /disabled=\{!onOpenPreview \|\| missing\}/);
   assert.doesNotMatch(projectControlsSource, /project\.added \?/);
   // Active row: selected colour, no check mark.
   assert.doesNotMatch(projectControlsSource, /polyline points="20 6 9 17 4 12"/);
@@ -165,9 +167,22 @@ test("project rows lead with remove and new-session keys; session rows reveal ar
   assert.ok(sessionActions.indexOf("project-history-archive") < sessionActions.indexOf("project-history-preview"));
   assert.match(sessionActions, /flexShrink: 0, width: 56/);
   assert.equal(projectControlsSource.match(/data-project-preview="true"/g)?.length, 1);
+  assert.equal(projectControlsSource.match(/data-project-preview="root"/g)?.length, 1);
   assert.match(sidebarStyles, /@media \(hover: hover\) \{[\s\S]*?\.project-history-row:hover \.project-history-archive[\s\S]*?\.project-history-row:hover \.project-history-preview/);
   // All projects can be removed: the hidden-key set lives in browser storage.
   assert.match(projectControlsSource, /onRemoveProject\(project\.key\)/);
+});
+
+test("a project without any conversations can still open its preview from its project row", () => {
+  const rowStart = projectControlsSource.indexOf("key={project.key}");
+  const rowEnd = projectControlsSource.indexOf("shown.map((session)", rowStart);
+  const rowHead = projectControlsSource.slice(rowStart, rowEnd);
+  const previewAt = rowHead.indexOf('data-project-preview="root"');
+  assert.notEqual(previewAt, -1, "project-row preview key is outside the sessions list");
+  assert.ok(previewAt < rowHead.indexOf("{!collapsedProjects && !missing && shown.length > 0 ? ("), "rendered for zero-session projects too");
+  assert.match(rowHead, /onOpenPreview\(project\.root\)/);
+  assert.match(rowHead, /title=\{t\("preview\.open"\)\}/);
+  assert.match(rowHead, /aria-label=\{`\$\{t\("preview\.open"\)\}: \$\{project\.name\}`\}/);
 });
 
 test("projects without a live preview still open a maximized empty preview view; any project can be removed", async () => {

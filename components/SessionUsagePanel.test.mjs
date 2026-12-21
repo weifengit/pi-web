@@ -36,7 +36,7 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   })));
   assert.match(html, /Tokens &amp; cost/);
   assert.match(html, /DeepSeek official peak price; off-peak is half price/);
-  for (const header of ["Item", "Tokens", "Unit price", "Cost", "Cost share"]) {
+  for (const header of ["Item", "Tokens", "Token share", "Unit price", "Cost", "Cost share"]) {
     assert.ok(html.includes(`>${header}<`), header);
   }
   assert.match(html, /891,370/);
@@ -57,7 +57,17 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /Session health/);
   assert.match(html, /Healthy/);
   assert.doesNotMatch(html, /Switch recommended/);
-  assert.match(html, /¥7\.29|Off-peak cost/);
+  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥5\.41 \/ ¥2\.70<\/b>/);
+  assert.doesNotMatch(html, /<span>Peak cost<\/span>|<span>Off-peak cost<\/span>/);
+  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 3);
+  assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Avg cache hit rate/);
+  assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Uncached input share/);
+  assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Output share/);
+  // The three removed cards live in the table: token shares per row and cache hit rate as a row.
+  assert.match(html, /1\.72%/);
+  assert.match(html, /97\.89%/);
+  assert.match(html, /0\.39%/);
+  assert.match(html, /session-usage-rate-row[^>]*><span role="cell" class="session-usage-item">Avg cache hit rate<\/span><span role="cell" class="is-number session-usage-cost">98\.3%<\/span>/);
   assert.match(html, /51\.1% \/ 1\.0M/);
 });
 

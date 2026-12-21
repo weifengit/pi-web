@@ -101,6 +101,9 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
     if (share === null) return "—";
     return formatSharePercent(share, digits) ?? "—";
   };
+  const totalTokens = tokens.total > 0
+    ? tokens.total
+    : tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
   const rows = TABLE_KEYS
     .filter((key) => key !== "cacheWrite" || tokens.cacheWrite > 0)
     .map((key) => {
@@ -109,6 +112,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
         key,
         label: t(sessionTokenLabelKey(key)),
         tokens: tokens[key],
+        tokenShare: totalTokens > 0 ? tokens[key] / totalTokens * 100 : null,
         rate: line?.ratePerMillion ?? null,
         cost: line?.cost ?? null,
         share: line?.costShare ?? null,
@@ -118,18 +122,12 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
 
   const metrics: [string, string][] = [];
   const hit = cacheHitRatePercent(tokens);
-  if (hit) metrics.push([t("session.cacheHitRate"), hit]);
-  if (estimate?.uncachedShare != null) {
-    metrics.push([t("session.uncachedShare"), formatSharePercent(estimate.uncachedShare) ?? "—"]);
-  }
-  if (estimate?.outputShare != null) {
-    metrics.push([t("session.outputShare"), formatSharePercent(estimate.outputShare) ?? "—"]);
-  }
   if (estimate) {
-    if (totalCost) metrics.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), totalCost]);
-    if (estimate.offPeakTotal !== undefined) {
-      const offPeak = formatSessionCost(estimate.offPeakTotal, currency);
-      if (offPeak) metrics.push([t("session.costOffPeak"), offPeak]);
+    const offPeak = estimate.offPeakTotal !== undefined ? formatSessionCost(estimate.offPeakTotal, currency) : null;
+    if (totalCost && offPeak) {
+      metrics.push([t("session.costPeakOffPeak"), `${totalCost} / ${offPeak}`]);
+    } else if (totalCost) {
+      metrics.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), totalCost]);
     }
     if (estimate.costPerMillion !== null) {
       const perM = formatCostPerMillion(estimate.costPerMillion, currency);
@@ -235,6 +233,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
           <div className="session-usage-row is-header" role="row">
             <span role="columnheader">{t("session.usageItem")}</span>
             <span role="columnheader" className="is-number">{t("session.usageTokens")}</span>
+            <span role="columnheader" className="is-number">{t("session.usageTokenShare")}</span>
             {hasCost && <span role="columnheader" className="is-number">{t("session.usageUnitPrice")}</span>}
             {hasCost && <span role="columnheader" className="is-number">{t("session.usageItemCost")}</span>}
             {hasCost && <span role="columnheader" className="is-number">{t("session.usageCostShare")}</span>}
@@ -243,6 +242,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             <div className="session-usage-row" role="row" key={row.key}>
               <span role="cell" className="session-usage-item">{row.label}</span>
               <span role="cell" className="is-number">{row.tokens.toLocaleString(locale)}</span>
+              <span role="cell" className="is-number session-usage-token-share">{shareCell(row.tokenShare, 2)}</span>
               {hasCost && (
                 <span role="cell" className="is-number session-usage-rate">
                   {row.rate !== null ? formatRatePerMillion(row.rate, currency) : "—"}
@@ -254,11 +254,18 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
           ))}
           <div className="session-usage-row session-usage-total" role="row">
             <span role="cell">{t("session.total")}</span>
-            <span role="cell" className="is-number">{tokens.total.toLocaleString(locale)}</span>
+            <span role="cell" className="is-number">{totalTokens.toLocaleString(locale)}</span>
+            <span role="cell" className="is-number session-usage-token-share">{totalTokens > 0 ? "100%" : "—"}</span>
             {hasCost && <span role="cell" className="is-number">—</span>}
             {hasCost && <span role="cell" className="is-number">{totalCost ?? "—"}</span>}
             {hasCost && <span role="cell" className="is-number">{estimate ? "100%" : "—"}</span>}
           </div>
+          {hit && (
+            <div className="session-usage-row session-usage-rate-row" role="row">
+              <span role="cell" className="session-usage-item">{t("session.cacheHitRate")}</span>
+              <span role="cell" className="is-number session-usage-cost">{hit}</span>
+            </div>
+          )}
         </div>
       </div>
 
