@@ -15,12 +15,13 @@ function body(name, endAnchor) {
   return source.slice(start, end);
 }
 
-const title = body("renderTopBarSessionTitle", "// Icon only, right of the chat's actions");
+const title = body("renderTopBarSessionTitle", "const renderProjectControls");
 
-test("the bar names the chat only where its row is off screen: a desktop with the sidebar hidden", () => {
-  assert.match(title, /if \(isMobile \|\| sidebarOpen \|\| !selectedSession\) return null;/);
+test("the bar names the open conversation on every desktop top bar", () => {
+  assert.match(title, /if \(isMobile\) return null;/);
+  assert.doesNotMatch(title, /sidebarOpen/);
   // The row's own rule, so the bar and the sidebar never name a session differently.
-  assert.match(title, /const title = sessionRowTitle\(selectedSession\);/);
+  assert.match(title, /const title = selectedSession \? sessionRowTitle\(selectedSession\) : "";/);
   assert.match(source, /import \{ sessionRowTitle \} from "\.\/SessionTree";/);
 });
 
@@ -39,17 +40,20 @@ test("the title takes the free space and cuts itself, never pushing the cells af
   assert.doesNotMatch(title, /<button|onClick|role=|tabIndex/);
 });
 
-test("it sits right of the chat's actions, in the space the Debug button's auto margin took", () => {
-  assert.match(
-    source,
-    /\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderDebugButton\(false\)\}/,
-  );
+test("the desktop bar shows A, B, D then E in that order", () => {
+  const desktopStart = source.indexOf("{!isMobile && (\n            <>");
+  const desktopEnd = source.indexOf("{/* Top panel dropdown", desktopStart);
+  assert.ok(desktopStart !== -1 && desktopEnd > desktopStart);
+  const desktopBar = source.slice(desktopStart, desktopEnd);
+  const a = desktopBar.indexOf("{renderTopBarPrimaryGroup(false)}");
+  const b = desktopBar.indexOf("{renderProjectControls(false)}");
+  const d = desktopBar.indexOf("{renderTopBarSessionTitle()}");
+  const e = desktopBar.indexOf("data-top-bar-preview-tabs=\"true\"");
+  assert.ok(a !== -1 && b !== -1 && d !== -1 && e !== -1);
+  assert.ok(a < b && b < d && d < e, "A, B, D, E must appear in order");
   // Desktop only: the phone's bar keeps every pixel for its cells.
-  const mobileBar = source.slice(source.indexOf("data-mobile-toolbar=\"true\""), source.indexOf("{!isMobile && ("));
+  const mobileBar = source.slice(source.indexOf("data-mobile-toolbar=\"true\""), desktopStart);
   assert.doesNotMatch(mobileBar, /renderTopBarSessionTitle/);
-  // The Debug button keeps its auto margin for when no title is there.
-  const debug = body("renderDebugButton", "const renderMainFileToggle");
-  assert.match(debug, /marginLeft: mobile \? 0 : "auto"/);
 });
 
 test("a long title is the row's own cut, and an emoji is never left in half", () => {

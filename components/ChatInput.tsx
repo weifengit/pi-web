@@ -54,10 +54,13 @@ import { useI18n } from "@/hooks/useI18n";
 import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import type { ToolPreset } from "@/lib/tool-presets";
+import type { ChatContextUsage } from "@/lib/chat-toolbar-feed";
+import type { SessionStatsInfo } from "@/lib/pi-types";
 import { SelectorRow } from "./SelectorRow";
 import { SoundSettingsPanel } from "./SoundSettingsPanel";
 import type { SoundRole, SoundSettings } from "@/lib/sound-settings";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
+import { ComposerStats } from "./ComposerStats";
 import { showCompletionMenu, subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
 import { composerKeyAction } from "@/lib/composer-keys";
 import { pasteIntoComposer } from "@/lib/composer-paste";
@@ -133,6 +136,10 @@ interface Props {
   onCompact?: () => void;
   onAbortCompaction?: () => void;
   isCompacting?: boolean;
+  /** The composer's usage strip: cache hit rate, cost, context share and health. */
+  sessionStats?: SessionStatsInfo | null;
+  contextUsage?: ChatContextUsage | null;
+  onOpenSessionStatsPanel?: () => void;
   compactError?: string | null;
   onDismissCompactError?: () => void;
   compactResult?: CompactResultInfo | null;
@@ -453,7 +460,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
-  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, sessionStats, contextUsage, onOpenSessionStatsPanel, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, queuedMessages, inputHistory = [], onRecallQueue,
@@ -2795,8 +2802,12 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             )}
           </div>
 
-          {/* spacer */}
-          {!isMobile && <div style={{ flex: 1 }} />}
+          {/* CENTER: usage stats between the model selector and reasoning control */}
+          {!isMobile && (
+            <div style={{ flex: "1 1 auto", minWidth: 0, height: controlSize, display: "flex", alignItems: "center", justifyContent: "center" }}>
+              <ComposerStats stats={sessionStats ?? null} contextUsage={contextUsage ?? null} onOpen={onOpenSessionStatsPanel} />
+            </div>
+          )}
 
           {/* RIGHT: thinking + tools preset + compact + sound (idle) | Stop + sound (streaming) */}
           <div ref={controlsMenuRef} style={{
@@ -2870,6 +2881,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 backdropFilter: "blur(10px)",
               } : null),
             }}>
+            {isMobile && controlsMenuOpen && (
+              <ComposerStats
+                stats={sessionStats ?? null}
+                contextUsage={contextUsage ?? null}
+                onOpen={onOpenSessionStatsPanel ? () => { setControlsMenuOpen(false); onOpenSessionStatsPanel(); } : undefined}
+              />
+            )}
             {onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
                 <button

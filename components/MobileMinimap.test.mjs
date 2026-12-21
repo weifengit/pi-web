@@ -9,19 +9,21 @@ const minimapCss = await readFile(new URL("./ChatMinimap.module.css", import.met
 const panel = await readFile(new URL("./MobileMinimap.tsx", import.meta.url), "utf8");
 const panelCss = await readFile(new URL("./MobileMinimap.module.css", import.meta.url), "utf8");
 
-test("the phone toolbar shows project preview where the minimap toggle was; the minimap moves into More", () => {
-  assert.match(
-    shell,
-    /\{renderSessionStatsButton\(true\)\}\s*\{renderPreviewButton\(true\)\}\s*\{!isNarrowMobile && renderMinimapToggle\(true\)\}\s*\{renderMainFileToggle\(true\)\}/,
-  );
-  assert.match(
-    shell,
-    /\{isNarrowMobile && renderProjectControls\(true, true\)\}\s*\{isNarrowMobile && \(/,
-  );
-  const overlay = shell.slice(shell.indexOf('data-mobile-toolbar-actions="true"'), shell.indexOf('{renderDebugButton(true)}', shell.indexOf('data-mobile-toolbar-actions="true"')));
-  assert.match(overlay, /\{renderAgentsButton\(true, true\)\}/);
+test("the phone toolbar keeps A, B, the minimap and the file toggle; the preview button is gone", () => {
+  const mobileBar = shell.slice(shell.indexOf('data-mobile-toolbar="true"'), shell.indexOf("{!isMobile && ("));
+  assert.match(mobileBar, /\{!isNarrowMobile && renderTopBarPrimaryGroup\(true\)\}/);
+  assert.match(mobileBar, /\{isNarrowMobile && renderProjectControls\(true, true\)\}/);
+  assert.match(mobileBar, /\{!isNarrowMobile && renderProjectControls\(true\)\}/);
+  assert.match(mobileBar, /\{!isNarrowMobile && renderMinimapToggle\(true\)\}/);
+  assert.match(mobileBar, /\{renderMainFileToggle\(true\)\}/);
+  assert.doesNotMatch(mobileBar, /renderPreviewButton|renderSessionStatsButton|renderDebugButton|renderAgentsButton/);
+  const overlayStart = shell.indexOf('data-mobile-toolbar-actions="true"');
+  const overlayEndMarker = '{renderMinimapToggle(true, true)}';
+  const overlay = shell.slice(overlayStart, shell.indexOf(overlayEndMarker, overlayStart) + overlayEndMarker.length);
+  assert.match(overlay, /\{renderTopBarPrimaryGroup\(true\)\}/);
+  assert.match(overlay, /\{renderBranchNavigator\(true\)\}/);
   assert.match(overlay, /\{renderMinimapToggle\(true, true\)\}/);
-  assert.doesNotMatch(overlay, /renderPreviewButton/);
+  assert.doesNotMatch(overlay, /renderPreviewButton|renderAgentsButton|renderDebugButton/);
   const start = shell.indexOf("const renderMinimapToggle = (mobile: boolean, inOverlay = false) => {");
   const end = shell.indexOf("  return (\n    <OpenSessionContext.Provider", start);
   const button = shell.slice(start, end);

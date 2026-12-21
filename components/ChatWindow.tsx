@@ -1139,6 +1139,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       compactError={compactError}
       onDismissCompactError={dismissCompactError}
       compactResult={compactResult}
+      sessionStats={sessionStats}
+      contextUsage={contextUsage}
+      onOpenSessionStatsPanel={onSessionStatsPanelOpen}
       toolPreset={toolPreset}
       onToolPresetChange={(session && !isHiddenRelation(session.relation)) || isNew ? handleToolPresetChange : undefined}
       thinkingLevel={thinkingLevel}

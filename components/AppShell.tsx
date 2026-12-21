@@ -110,10 +110,7 @@ import { panelScopeFor } from "@/lib/chat-search-scopes";
 import type { McpErrorResponse, ProjectTrustStatus } from "@/lib/api-types";
 import type { ChatInputHandle } from "./ChatInput";
 import type { AgentEndInfo, NewSessionChoices } from "@/hooks/useAgentSession";
-import { cacheHitRatePercent, formatActiveDuration, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
-import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
-import { sessionCostItemDetailLines, sessionCostMetricRows } from "@/lib/session-cost-display";
-import { assessSessionHealth } from "@/lib/session-health";
+import { formatActiveDuration } from "@/lib/session-stats-format";
 import { useModelPrice } from "@/hooks/useModelPrice";
 import { SessionUsagePanel } from "./SessionUsagePanel";
 import type { FileViewerState } from "@/lib/file-viewer-state";
@@ -121,7 +118,7 @@ import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
 import { createSideChat, deleteFamilyMember } from "@/lib/side-chat-client";
 import { sideChatHit } from "@/lib/session-search-hit";
-import { getAgentStripMembers, getAgentsBadge, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
+import { getAgentStripMembers, getSessionFamily, isHiddenRelation, sideChatTitle } from "@/lib/session-family";
 import { getLastSettingsSection, settingsSectionRequiresProject, type ModelsSettingsTarget, type SettingsSection } from "@/lib/settings-navigation";
 import { focusIfLost } from "@/lib/stacked-dialog";
 import { loadAgentStripLocked, saveAgentStripLocked } from "@/lib/agent-strip-lock";
@@ -288,10 +285,6 @@ export function AppShell() {
       return ids;
     });
   }, []);
-  const agentsBadge = activeSessionFamily ? getAgentsBadge(activeSessionFamily.subagents, runningSessionIds) : null;
-  const agentsButtonLabel = agentsBadge?.running
-    ? translate("agentSwitcher.titleRunning", { count: agentsBadge.count })
-    : translate("agentSwitcher.title");
   // A subagent or side chat in the main chat gets the Agents strip under the toolbar (#1658).
   // It shows whenever the full switcher is closed, so the Agents button swaps the two there.
   // On the main agent only while this browser has it locked (the strip's own padlock);
@@ -820,6 +813,12 @@ export function AppShell() {
   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
   // A key that changes only with the ids, in JSON: a file tab's id holds its path, and a
   // path may hold any character a separator could be.
+  // Project previews live in the center top bar (E zone); the right panel bar
+  // keeps the file, terminal and session tabs.
+  const previewPanelTabs = panelTabs.filter((tab) => tab.kind === "preview");
+  const rightPanelTabs = panelTabs.filter((tab) => tab.kind !== "preview");
+  const previewStripActiveId = previewPanelTabs.some((tab) => tab.id === activeFileTabId) ? activeFileTabId ?? "" : "";
+  const rightPanelActiveTabId = rightPanelTabs.some((tab) => tab.id === activeFileTabId) ? activeFileTabId ?? "" : "";
   const panelTabIdsKey = JSON.stringify(panelTabs.map((tab) => tab.id));
   // The strip's tabs in the order it shows them: a closed shown tab gives way to the last one left.
   const panelStripIds = useMemo(() => JSON.parse(panelTabIdsKey) as string[], [panelTabIdsKey]);
@@ -2431,79 +2430,79 @@ export function AppShell() {
     );
   };
 
-  // While subagents run: their count, ringed by a spinner; otherwise all of them.
-  const renderAgentsBadge = (badge: { count: number; running: boolean }, mobile: boolean) => (
-    <span
-      aria-hidden="true"
-      style={{
-        position: "relative",
-        minWidth: 15, height: 15, padding: "0 4px", display: "grid", placeItems: "center",
-        borderRadius: 7,
-        background: badge.running ? "color-mix(in srgb, var(--accent) 22%, var(--bg-panel))" : "var(--bg-selected)",
-        color: "var(--accent)",
-        fontSize: 10, lineHeight: 1, fontVariantNumeric: "tabular-nums",
-        fontWeight: badge.running ? 600 : undefined,
-        ...(mobile ? { position: "absolute", top: 3, right: 3, minWidth: 13, height: 13, padding: "0 3px", fontSize: 9 } : {}),
-      }}
-    >
-      {badge.running && (
-        <svg
-          className="animate-spin motion-reduce:animate-none"
-          viewBox="0 0 24 24" fill="none" aria-hidden="true"
-          style={{ position: "absolute", top: -3, left: -3, width: "calc(100% + 6px)", height: "calc(100% + 6px)", pointerEvents: "none" }}
-        >
-          <circle cx="12" cy="12" r="11" stroke="currentColor" strokeWidth="2" opacity="0.2" />
-          <path d="M23 12a11 11 0 0 0-11-11" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        </svg>
-      )}
-      {badge.count}
-    </span>
-  );
-
-  // The Agents switcher's button. A narrow phone keeps it in the More menu; wider phones and the
-  // desktop show it on the bar. The badge stays in sight wherever it sits.
-  const renderAgentsButton = (mobile: boolean, keepMoreOpen = false) => (
-    <button
-      ref={agentsButtonRef}
-      type="button"
-      data-top-panel-toggle="true"
-      onClick={() => toggleTopPanel("agents", keepMoreOpen || (mobile && !isNarrowMobile))}
-      disabled={!activeSessionFamily}
-      title={agentsButtonLabel}
-      aria-label={agentsButtonLabel}
-      aria-pressed={activeTopPanel === "agents"}
-      style={{
-        position: "relative",
-        display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-        width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
-        height: "100%", padding: mobile ? 0 : "0 12px",
-        background: activeTopPanel === "agents" ? "var(--bg-selected)" : "none",
-        border: "none",
-        borderTop: activeTopPanel === "agents" ? "2px solid var(--accent)" : "2px solid transparent",
-        borderRight: "1px solid var(--border)",
-        color: activeTopPanel === "agents" ? "var(--text)" : activeSessionFamily ? "var(--text-muted)" : "var(--text-dim)",
-        cursor: activeSessionFamily ? "pointer" : "not-allowed", opacity: activeSessionFamily ? 1 : 0.45,
-        flexShrink: 0, fontSize: 11, whiteSpace: "nowrap",
-      }}
-      data-mobile-toolbar-action={mobile ? "agents" : undefined}
-    >
-      <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="5" y="7" width="14" height="11" rx="2" /><path d="M9 11h.01M15 11h.01M9 15h6M12 7V4M10 4h4" />
-      </svg>
-      {!mobile && <span>{translate("agentSwitcher.title")}</span>}
-      {agentsBadge && agentsBadge.count > 0 && renderAgentsBadge(agentsBadge, mobile)}
-    </button>
-  );
-
-  const renderChatToolbarActions = (mobile: boolean) => {
-    if (!mobile && !showChat) return null;
+  const renderBranchNavigator = (mobile: boolean) => {
+    if (!sessionHasBranches) return null;
     return (
-      <div style={{ display: "flex", alignItems: "stretch", height: "100%" }}>
+      <BranchNavigator
+        tree={branchTree}
+        activeLeafId={branchActiveLeafId}
+        onLeafChange={handleBranchLeafChange}
+        locked={branchSwitchLocked}
+        inline
+        compact={mobile}
+        containerRef={topBarRef}
+        open={activeTopPanel === "branches"}
+        onToggle={() => toggleTopPanel("branches")}
+        hasSession
+      />
+    );
+  };
+
+  // Zone A: system, full history, search this chat, search all chats — in
+  // that order, in one group right of the sidebar toggle.
+  const renderTopBarPrimaryGroup = (mobile: boolean) => {
+    return (
+      <div
+        data-top-bar-primary-group="true"
+        style={{
+          display: "flex", alignItems: "stretch", height: "100%",
+          flexShrink: 0, borderRight: "1px solid var(--border)",
+        }}
+      >
+        <button
+          ref={systemBtnRef}
+          type="button"
+          data-top-panel-toggle="true"
+          onClick={() => handleSystemInfoToggle("system", mobile)}
+          disabled={!showChat}
+          title={translate("system.prompt")}
+          aria-label={translate("system.prompt")}
+          aria-pressed={activeTopPanel === "system"}
+          style={{
+            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
+            width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
+            height: "100%", padding: mobile ? 0 : "0 12px",
+            background: activeTopPanel === "system" ? "var(--bg-selected)" : "none",
+            border: "none",
+            borderTop: activeTopPanel === "system" ? "2px solid var(--accent)" : "2px solid transparent",
+            cursor: !showChat ? "not-allowed" : "pointer",
+            color: activeTopPanel === "system" ? "var(--text)" : "var(--text-muted)",
+            opacity: !showChat ? 0.45 : 1,
+            flexShrink: 0,
+            fontSize: 11, whiteSpace: "nowrap",
+          }}
+          onMouseEnter={(event) => {
+            if (!showChat) return;
+            event.currentTarget.style.color = "var(--text)";
+          }}
+          onMouseLeave={(event) => {
+            event.currentTarget.style.color = activeTopPanel === "system" ? "var(--text)" : "var(--text-muted)";
+          }}
+          data-mobile-toolbar-action={mobile ? "system" : undefined}
+        >
+          <svg width={mobile ? 16 : 12} height={mobile ? 16 : 12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: systemPrompt ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }} aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+            <line x1="8" y1="13" x2="16" y2="13" />
+            <line x1="8" y1="17" x2="13" y2="17" />
+          </svg>
+          {!mobile && <span>{translate("system.label")}</span>}
+        </button>
         <button
           type="button"
+          data-top-panel-toggle="true"
           onClick={() => {
             handleViewFullHistory();
-            if (mobile && isNarrowMobile) setMobileToolbarMoreOpen(true);
           }}
           disabled={!selectedSession}
           title={selectedSession ? translate("history.full") : translate("history.unsaved")}
@@ -2519,7 +2518,6 @@ export function AppShell() {
             background: "none",
             border: "none",
             borderTop: "2px solid transparent",
-            borderRight: "1px solid var(--border)",
             color: selectedSession ? "var(--text-muted)" : "var(--text-dim)",
             cursor: selectedSession ? "pointer" : "not-allowed",
             opacity: selectedSession ? 1 : 0.45,
@@ -2579,7 +2577,6 @@ export function AppShell() {
             background: chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID ? "var(--bg-selected)" : "none",
             border: "none",
             borderTop: chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID ? "2px solid var(--accent)" : "2px solid transparent",
-            borderRight: "1px solid var(--border)",
             color: selectedSession ? "var(--text-muted)" : "var(--text-dim)",
             cursor: selectedSession ? "pointer" : "not-allowed",
             opacity: selectedSession ? 1 : 0.45,
@@ -2593,449 +2590,68 @@ export function AppShell() {
             <circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
           </svg>
         </button>
-        {!(mobile && isNarrowMobile) && renderAgentsButton(mobile)}
-        {sessionHasBranches && (mobile ? (
-          <button
-            type="button"
-            data-top-panel-toggle="true"
-            onClick={() => toggleTopPanel("branches", true)}
-            title={translate("i18n.branches")}
-            aria-label={translate("i18n.branches")}
-            aria-pressed={activeTopPanel === "branches"}
-            style={{
-              display: "flex", alignItems: "center", justifyContent: "center",
-              width: TOP_BAR_ICON_BUTTON_SIZE, height: "100%", padding: 0,
-              background: activeTopPanel === "branches" ? "var(--bg-selected)" : "none",
-              border: "none",
-              borderTop: activeTopPanel === "branches" ? "2px solid var(--accent)" : "2px solid transparent",
-              borderRight: "1px solid var(--border)",
-              color: activeTopPanel === "branches" ? "var(--text)" : "var(--text-muted)",
-              cursor: "pointer", flexShrink: 0,
-            }}
-            data-mobile-toolbar-action="branches"
-          >
-            <svg width={mobile ? 16 : 12} height={mobile ? 16 : 12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: branchTree.length > 0 ? "var(--accent)" : "var(--text-dim)" }} aria-hidden="true">
-              <line x1="6" y1="3" x2="6" y2="15" />
-              <circle cx="18" cy="6" r="3" />
-              <circle cx="6" cy="18" r="3" />
-              <path d="M18 9a9 9 0 0 1-9 9" />
-            </svg>
-          </button>
-        ) : (
-          <BranchNavigator
-            tree={branchTree}
-            activeLeafId={branchActiveLeafId}
-            onLeafChange={handleBranchLeafChange}
-            locked={branchSwitchLocked}
-            inline
-            containerRef={topBarRef}
-            open={activeTopPanel === "branches"}
-            onToggle={() => toggleTopPanel("branches")}
-            hasSession
-          />
-        ))}
-        <button
-          ref={systemBtnRef}
-          type="button"
-          data-top-panel-toggle="true"
-          onClick={() => handleSystemInfoToggle("system", mobile)}
-          disabled={mobile && !showChat}
-          title={translate("system.prompt")}
-          aria-label={translate("system.prompt")}
-          aria-pressed={activeTopPanel === "system"}
-          style={{
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-            width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
-            height: "100%", padding: mobile ? 0 : "0 12px",
-            background: activeTopPanel === "system" ? "var(--bg-selected)" : "none",
-            border: "none",
-            borderTop: activeTopPanel === "system" ? "2px solid var(--accent)" : "2px solid transparent",
-            borderRight: "1px solid var(--border)",
-            cursor: mobile && !showChat ? "not-allowed" : "pointer",
-            color: activeTopPanel === "system" ? "var(--text)" : "var(--text-muted)",
-            opacity: mobile && !showChat ? 0.45 : 1,
-            fontSize: 11, whiteSpace: "nowrap",
-          }}
-          onMouseEnter={(event) => {
-            if (mobile && !showChat) return;
-            event.currentTarget.style.color = "var(--text)";
-          }}
-          onMouseLeave={(event) => {
-            event.currentTarget.style.color = activeTopPanel === "system" ? "var(--text)" : "var(--text-muted)";
-          }}
-          data-mobile-toolbar-action={mobile ? "system" : undefined}
-        >
-          <svg width={mobile ? 16 : 12} height={mobile ? 16 : 12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: systemPrompt ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }} aria-hidden="true">
-            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-            <polyline points="14 2 14 8 20 8" />
-            <line x1="8" y1="13" x2="16" y2="13" />
-            <line x1="8" y1="17" x2="13" y2="17" />
-          </svg>
-          {!mobile && <span>{translate("system.label")}</span>}
-        </button>
         <button
           type="button"
-          data-top-panel-toggle="true"
-          onClick={() => handleSystemInfoToggle("tools", mobile)}
-          disabled={mobile && !showChat}
-          title={translate("tools.title")}
-          aria-label={translate("tools.title")}
-          aria-pressed={activeTopPanel === "tools"}
+          onClick={() => toggleGlobalChatSearch()}
+          title={translate("chatSearch.openGlobal")}
+          aria-label={translate("chatSearch.openGlobal")}
+          aria-pressed={globalChatSearchOpen}
+          data-mobile-toolbar-global-search={mobile ? "true" : undefined}
           style={{
-            display: "flex", alignItems: "center", justifyContent: "center", gap: 6,
-            width: mobile ? TOP_BAR_ICON_BUTTON_SIZE : undefined,
-            height: "100%", padding: mobile ? 0 : "0 12px",
-            background: activeTopPanel === "tools" ? "var(--bg-selected)" : "none",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: TOP_BAR_ICON_BUTTON_SIZE,
+            height: "100%",
+            padding: 0,
+            background: globalChatSearchOpen ? "var(--bg-selected)" : "none",
             border: "none",
-            borderTop: activeTopPanel === "tools" ? "2px solid var(--accent)" : "2px solid transparent",
-            borderRight: "1px solid var(--border)",
-            cursor: mobile && !showChat ? "not-allowed" : "pointer",
-            color: activeTopPanel === "tools" ? "var(--text)" : "var(--text-muted)",
-            opacity: mobile && !showChat ? 0.45 : 1,
-            fontSize: 11, whiteSpace: "nowrap",
+            borderTop: globalChatSearchOpen ? "2px solid var(--accent)" : "2px solid transparent",
+            color: globalChatSearchOpen ? "var(--text)" : "var(--text-muted)",
+            cursor: "pointer",
+            flexShrink: 0,
           }}
-          onMouseEnter={(event) => {
-            if (mobile && !showChat) return;
-            event.currentTarget.style.color = "var(--text)";
-          }}
-          onMouseLeave={(event) => {
-            event.currentTarget.style.color = activeTopPanel === "tools" ? "var(--text)" : "var(--text-muted)";
-          }}
-          data-mobile-toolbar-action={mobile ? "tools" : undefined}
+          onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+          onMouseLeave={(event) => { event.currentTarget.style.color = globalChatSearchOpen ? "var(--text)" : "var(--text-muted)"; }}
         >
-          <svg width={mobile ? 16 : 12} height={mobile ? 16 : 12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: systemTools?.some((tool) => tool.active) ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }} aria-hidden="true">
-            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.8-3.8a6 6 0 0 1-7.9 7.9l-6.9 6.9a2.1 2.1 0 0 1-3-3l6.9-6.9a6 6 0 0 1 7.9-7.9z" />
+          <svg width={mobile ? 16 : 14} height={mobile ? 16 : 14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+            <circle cx="4" cy="4" r="2" fill="currentColor" stroke="none" />
           </svg>
-          {!mobile && <span>{translate("tools.label")}</span>}
         </button>
       </div>
     );
   };
 
-  const renderSessionStatsButton = (mobile: boolean) => {
-    if (!mobile && (!showChat || (!sessionStats && !contextUsage))) return null;
-
-    const tokens = sessionStats?.tokens;
-    const cost = sessionStats?.cost ?? 0;
-    const costEstimate = sessionStats
-      ? estimateSessionCost({
-          tokens: sessionStats.tokens,
-          cost: sessionStats.cost,
-          costBreakdown: sessionStats.costBreakdown,
-          model: sessionStats.model ?? null,
-          price: sessionPrice.price,
-        })
-      : null;
-    const costText = costEstimate
-      ? formatSessionCost(costEstimate.peakTotal, costEstimate.currency)
-      : formatCostShort(cost);
-    const cacheHitRate = tokens ? cacheHitRatePercent(tokens) : null;
-    const sessionHealth = sessionStats
-      ? assessSessionHealth({
-          tokens: sessionStats.tokens,
-          estimate: costEstimate,
-          contextPercent: (contextUsage ?? sessionStats.contextUsage)?.percent ?? null,
-        })
-      : null;
-
-    let contextColor = "var(--text-muted)";
-    let desktopContextText: string | null = null;
-    let mobileContextText: string | null = null;
-    if (contextUsage?.contextWindow) {
-      const percent = contextUsage.percent;
-      if (percent !== null && percent > 90) contextColor = "var(--danger)";
-      else if (percent !== null && percent > 70) contextColor = "var(--warning)";
-      desktopContextText = percent !== null
-        ? `${percent.toFixed(0)}% / ${formatCompactCount(contextUsage.contextWindow)}`
-        : `? / ${formatCompactCount(contextUsage.contextWindow)}`;
-      mobileContextText = percent !== null ? `${percent.toFixed(0)}%` : null;
-    }
-
-    const tooltipParts: string[] = [];
-    if (tokens) {
-      tooltipParts.push(`${translate("session.uncachedInput")}: ${tokens.input.toLocaleString(locale)}`);
-      tooltipParts.push(`${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`);
-      tooltipParts.push(`${translate("session.output")}: ${tokens.output.toLocaleString(locale)}`);
-      if (tokens.cacheWrite > 0) tooltipParts.push(`${translate("session.cacheWrite")}: ${tokens.cacheWrite.toLocaleString(locale)}`);
-      if (cacheHitRate) tooltipParts.push(`${translate("session.cacheHitRate")}: ${cacheHitRate}`);
-    }
-    if (costEstimate) {
-      tooltipParts.push(...sessionCostItemDetailLines(costEstimate, translate, locale));
-      for (const [label, value] of sessionCostMetricRows(costEstimate, translate)) tooltipParts.push(`${label}: ${value}`);
-    } else if (cost > 0) {
-      tooltipParts.push(`${translate("session.cost")}: $${cost.toFixed(4)}`);
-    }
-    if (contextUsage?.contextWindow) {
-      const percent = contextUsage.percent;
-      tooltipParts.push(`${translate("session.context")}: ${percent !== null ? `${percent.toFixed(1)}%` : "?"} / ${contextUsage.contextWindow.toLocaleString(locale)}`);
-    }
-    if (sessionHealth) {
-      tooltipParts.push(`${translate("sessionHealth.title")}: ${sessionHealth.score}/100 (${translate(sessionHealth.levelKey)})`);
-      if (sessionHealth.recommendSwitch) {
-        tooltipParts.push(`${translate("sessionHealth.title")}: ${translate(sessionHealth.urgent ? "sessionHealth.switchNow" : "sessionHealth.switchRecommended")}`);
-      }
-    }
-    const tooltip = tooltipParts.join("  |  ");
-    const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
-    const hasMobileValues = Boolean(
-      (tokens && (tokens.input > 0 || tokens.output > 0))
-      || costText
-      || cacheHitRate
-      || mobileContextText
-      || sessionHealth?.recommendSwitch,
-    );
-
-    return (
-      <button
-        type="button"
-        data-top-panel-toggle="true"
-        onClick={() => toggleTopPanel("session")}
-        disabled={!showChat || covered}
-        tabIndex={covered ? -1 : undefined}
-        title={tooltip || translate("session.title")}
-        aria-label={translate("session.title")}
-        aria-pressed={activeTopPanel === "session"}
-        aria-hidden={covered ? true : undefined}
-        className={mobile ? "mobile-session-stats" : undefined}
-        data-mobile-toolbar-stats={mobile ? "true" : undefined}
-        style={{
-          // The Debug button before it takes the free space (renderDebugButton).
-          marginLeft: 0,
-          display: "flex", alignItems: "center", justifyContent: "flex-end",
-          flex: mobile ? 1 : undefined,
-          minWidth: 0,
-          gap: mobile ? 7 : 10,
-          paddingLeft: mobile ? 6 : 12,
-          paddingRight: mobile ? 6 : 12,
-          height: "100%",
-          overflow: "hidden",
-          visibility: covered ? "hidden" : "visible",
-          pointerEvents: covered ? "none" : "auto",
-          background: activeTopPanel === "session" ? "var(--bg-selected)" : "none",
-          border: "none",
-          borderTop: activeTopPanel === "session" ? "2px solid var(--accent)" : "2px solid transparent",
-          fontSize: 11, color: "var(--text-muted)",
-          whiteSpace: "nowrap", cursor: showChat ? "pointer" : "default",
-          fontVariantNumeric: "tabular-nums",
-        }}
-        onMouseEnter={(event) => {
-          if (showChat && !covered) event.currentTarget.style.color = "var(--text)";
-        }}
-        onMouseLeave={(event) => {
-          event.currentTarget.style.color = activeTopPanel === "session" ? "var(--text)" : "var(--text-muted)";
-        }}
-      >
-        {mobile ? (
-          <>
-            {tokens && tokens.input > 0 && (
-              <span className="mobile-session-stat-io" style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="5" y1="8.5" x2="5" y2="1.5" /><polyline points="2 4 5 1.5 8 4" />
-                </svg>
-                {formatCompactCount(tokens.input)}
-              </span>
-            )}
-            {tokens && tokens.output > 0 && (
-              <span className="mobile-session-stat-io" style={{ display: "flex", alignItems: "center", gap: 2, flexShrink: 0 }}>
-                <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="5" y1="1.5" x2="5" y2="8.5" /><polyline points="2 6 5 8.5 8 6" />
-                </svg>
-                {formatCompactCount(tokens.output)}
-              </span>
-            )}
-            {cacheHitRate && (
-              <span
-                className="mobile-session-stat-cache"
-                title={`${translate("session.cacheHitRate")}: ${cacheHitRate}`}
-                style={{ flexShrink: 0 }}
-              >
-                {cacheHitRate}
-              </span>
-            )}
-            {costText && (
-              <span className="mobile-session-stat-cost" style={{ color: "var(--text)", fontWeight: 500, flexShrink: 0 }}>
-                {costText}
-              </span>
-            )}
-            {mobileContextText && (
-              <span style={{ color: contextColor, flexShrink: 0 }}>
-                {mobileContextText}
-              </span>
-            )}
-            {!hasMobileValues && showChat && (
-              <span style={{ overflow: "hidden", textOverflow: "ellipsis", color: "var(--text-dim)" }}>
-                {translate("session.title")}
-              </span>
-            )}
-          </>
-        ) : (
-          <>
-            {tokens && tokens.input > 0 && (
-              <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="5" y1="8.5" x2="5" y2="1.5" /><polyline points="2 4 5 1.5 8 4" />
-                </svg>
-                {formatCompactCount(tokens.input)}
-              </span>
-            )}
-            {tokens && tokens.output > 0 && (
-              <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <line x1="5" y1="1.5" x2="5" y2="8.5" /><polyline points="2 6 5 8.5 8 6" />
-                </svg>
-                {formatCompactCount(tokens.output)}
-              </span>
-            )}
-            {tokens && (tokens.cacheRead > 0 || cacheHitRate) && (
-              <span
-                title={cacheHitRate
-                  ? `${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}  |  ${translate("session.cacheHitRate")}: ${cacheHitRate}`
-                  : `${translate("session.cacheRead")}: ${tokens.cacheRead.toLocaleString(locale)}`}
-                style={{ display: "flex", alignItems: "center", gap: 4 }}
-              >
-                <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M8.5 5a3.5 3.5 0 1 1-1-2.45" /><polyline points="6.5 1.5 8.5 2.5 7.5 4.5" />
-                </svg>
-                {tokens.cacheRead > 0 ? formatCompactCount(tokens.cacheRead) : null}
-                {cacheHitRate ? <span>{tokens.cacheRead > 0 ? "· " : ""}{cacheHitRate}</span> : null}
-              </span>
-            )}
-            {costText && (
-              <span style={{ display: "flex", alignItems: "center", color: "var(--text)", fontWeight: 500 }}>
-                {costText}
-              </span>
-            )}
-            {desktopContextText && (
-              <span style={{ display: "flex", alignItems: "center", gap: 4, color: contextColor }}>
-                <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M1 9 L1 5 Q1 1 5 1 Q9 1 9 5 L9 9" /><line x1="1" y1="9" x2="9" y2="9" />
-                </svg>
-                {desktopContextText}
-              </span>
-            )}
-          </>
-        )}
-        {sessionHealth?.recommendSwitch && (
-          <span
-            className={`session-switch-indicator${sessionHealth.urgent ? " is-urgent" : ""}`}
-            title={`${translate("sessionHealth.title")}: ${sessionHealth.score}/100 · ${translate(sessionHealth.urgent ? "sessionHealth.switchNow" : "sessionHealth.switchRecommended")}`}
-            aria-label={translate(sessionHealth.urgent ? "sessionHealth.switchNow" : "sessionHealth.switchRecommended")}
-          >
-            !
-          </span>
-        )}
-      </button>
-    );
-  };
-
-  // The session's title in the bar's free space, right of the chat's actions: with the
-  // sidebar hidden its row is off screen, so this is the only place the chat is named.
-  // Desktop only (a phone's bar has no room to spare), and only while a session shows.
-  // It grows into what the Debug button's auto margin would take. The outer span owns
-  // the room and can shrink to nothing; the inner one carries the padding and the
-  // ellipsis, so a bar too narrow for any text costs the cells after it nothing.
+  // Zone D: the open conversation's title in the bar's flexible middle width,
+  // between the project switch and the project preview tabs. Desktop only (a
+  // phone's bar has no room to spare). The outer span owns the room and can
+  // shrink to nothing; the inner one carries the padding and the ellipsis, so
+  // a bar too narrow for any text costs the cells after it nothing.
   const renderTopBarSessionTitle = () => {
-    if (isMobile || sidebarOpen || !selectedSession) return null;
-    const title = sessionRowTitle(selectedSession);
+    if (isMobile) return null;
+    const title = selectedSession ? sessionRowTitle(selectedSession) : "";
     return (
       <span style={{ flex: 1, minWidth: 0, alignSelf: "stretch", display: "flex", alignItems: "center", overflow: "hidden" }}>
-        <span
-          className="top-bar-session-title"
-          title={title}
-          style={{
-            minWidth: 0,
-            padding: "0 12px",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-            fontSize: 12,
-            fontWeight: 500,
-            color: "var(--text)",
-          }}
-        >
-          {title}
-        </span>
+        {title && (
+          <span
+            className="top-bar-session-title"
+            title={title}
+            style={{
+              minWidth: 0,
+              padding: "0 12px",
+              overflow: "hidden",
+              textOverflow: "ellipsis",
+              whiteSpace: "nowrap",
+              fontSize: 12,
+              fontWeight: 500,
+              color: "var(--text)",
+            }}
+          >
+            {title}
+          </span>
+        )}
       </span>
-    );
-  };
-
-  // Icon only, right of the chat's actions; on a desktop it takes the bar's free space, so it
-  // sits left of the session stats. It only opens or closes its panel: nothing is loaded here.
-  const renderDebugButton = (mobile: boolean) => {
-    if (!showChat) return null;
-    const open = activeTopPanel === "debug";
-    return (
-      <button
-        ref={debugButtonRef}
-        type="button"
-        data-top-panel-toggle="true"
-        onClick={() => toggleTopPanel("debug", mobile)}
-        title={translate("debug.title")}
-        aria-label={translate("debug.title")}
-        aria-pressed={open}
-        style={{
-          marginLeft: mobile ? 0 : "auto",
-          display: "flex", alignItems: "center", justifyContent: "center",
-          width: TOP_BAR_ICON_BUTTON_SIZE, height: "100%", padding: 0,
-          background: open ? "var(--bg-selected)" : "none",
-          border: "none",
-          borderTop: open ? "2px solid var(--accent)" : "2px solid transparent",
-          ...(mobile ? { borderRight: "1px solid var(--border)" } : { borderLeft: "1px solid var(--border)" }),
-          color: open ? "var(--text)" : "var(--text-muted)",
-          cursor: "pointer", flexShrink: 0,
-        }}
-        onMouseEnter={(event) => {
-          event.currentTarget.style.color = "var(--text)";
-        }}
-        onMouseLeave={(event) => {
-          event.currentTarget.style.color = open ? "var(--text)" : "var(--text-muted)";
-        }}
-        data-mobile-toolbar-action={mobile ? "debug" : undefined}
-      >
-        <svg width={mobile ? 16 : 13} height={mobile ? 16 : 13} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: open ? "var(--accent)" : "var(--text-dim)", flexShrink: 0 }} aria-hidden="true">
-          <path d="M8 2l1.9 1.9M16 2l-1.9 1.9M9 7.1v-1a3 3 0 0 1 6 0v1" />
-          <path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6zM12 20v-9" />
-          <path d="M6.5 9C4.6 8.8 3 7.1 3 5M6 13H2M3 21c0-2.1 1.7-3.9 3.8-4M21 5c0 2.1-1.6 3.8-3.5 4M22 13h-4M17.2 17c2.1.1 3.8 1.9 3.8 4" />
-        </svg>
-      </button>
-    );
-  };
-
-  const renderGlobalChatSearchButton = (mobile: boolean) => {
-    const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
-    return (
-      <button
-        type="button"
-        onClick={() => { if (!covered) toggleGlobalChatSearch(); }}
-        disabled={covered}
-        title={translate("chatSearch.openGlobal")}
-        aria-label={translate("chatSearch.openGlobal")}
-        aria-pressed={globalChatSearchOpen}
-        data-mobile-toolbar-global-search={mobile ? "true" : undefined}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          width: TOP_BAR_ICON_BUTTON_SIZE,
-          height: "100%",
-          padding: 0,
-          background: globalChatSearchOpen ? "var(--bg-selected)" : "none",
-          border: "none",
-          borderTop: globalChatSearchOpen ? "2px solid var(--accent)" : "2px solid transparent",
-          borderRight: "1px solid var(--border)",
-          color: covered ? "var(--text-dim)" : globalChatSearchOpen ? "var(--text)" : "var(--text-muted)",
-          opacity: covered ? 0.45 : 1,
-          cursor: covered ? "not-allowed" : "pointer",
-          flexShrink: 0,
-        }}
-        onMouseEnter={(event) => { if (!covered) event.currentTarget.style.color = "var(--text)"; }}
-        onMouseLeave={(event) => { event.currentTarget.style.color = covered ? "var(--text-dim)" : globalChatSearchOpen ? "var(--text)" : "var(--text-muted)"; }}
-      >
-        <svg width={mobile ? 16 : 14} height={mobile ? 16 : 14} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="11" cy="11" r="7" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
-          <circle cx="4" cy="4" r="2" fill="currentColor" stroke="none" />
-        </svg>
-      </button>
     );
   };
 
@@ -3063,49 +2679,6 @@ export function AppShell() {
     );
   };
 
-  // Opens the project preview beside the chat: one right-panel tab, an iframe on the
-  // project's dev server (found on open, or typed into the preview's address bar).
-  const renderPreviewButton = (mobile: boolean) => {
-    if (!showChat) return null;
-    const cwd = activeCwd ?? selectedSession?.cwd ?? null;
-    const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
-    const disabled = !cwd || covered;
-    return (
-      <button
-        type="button"
-        onClick={() => { if (cwd && !covered) void handleOpenPreview(cwd); }}
-        disabled={disabled}
-        tabIndex={covered ? -1 : undefined}
-        aria-hidden={covered ? true : undefined}
-        aria-controls="file-panel"
-        aria-expanded={rightPanelOpen && activePreviewTab !== null}
-        title={translate("preview.open")}
-        aria-label={translate("preview.open")}
-        data-mobile-toolbar-preview={mobile ? "true" : undefined}
-        style={{
-          marginLeft: !mobile && !showChat ? "auto" : 0,
-          display: "flex", alignItems: "center", justifyContent: "center",
-          width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
-          visibility: covered ? "hidden" : "visible",
-          pointerEvents: covered ? "none" : "auto",
-          background: "none",
-          border: "none",
-          borderRight: mobile ? "1px solid var(--border)" : undefined,
-          borderLeft: mobile ? undefined : "1px solid var(--border)",
-          color: "var(--text-muted)",
-          cursor: disabled ? "default" : "pointer", flexShrink: 0,
-          opacity: covered ? 0 : !cwd ? 0.45 : 1,
-        }}
-        onMouseEnter={(event) => { if (!disabled) event.currentTarget.style.color = "var(--text)"; }}
-        onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
-      >
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="2" y="4" width="20" height="13" rx="2" /><path d="M8 21h8M12 17v4" />
-        </svg>
-      </button>
-    );
-  };
-
   const renderMainFileToggle = (mobile: boolean) => {
     const covered = mobile && isNarrowMobile && mobileToolbarMoreOpen;
     return (
@@ -3121,7 +2694,6 @@ export function AppShell() {
         aria-label={rightPanelOpen ? translate("files.hidePanel") : translate("files.showPanel")}
         data-mobile-toolbar-file={mobile ? "true" : undefined}
         style={{
-          // With a chat the Debug button is right-aligned instead (renderDebugButton).
           marginLeft: !mobile && !showChat ? "auto" : 0,
           display: "flex", alignItems: "center", justifyContent: "center",
           width: TOP_BAR_ICON_BUTTON_SIZE, height: TOP_BAR_ICON_BUTTON_SIZE, padding: 0,
@@ -3290,6 +2862,8 @@ export function AppShell() {
                 height: "100%",
               }}
             >
+              {!isNarrowMobile && renderTopBarPrimaryGroup(true)}
+              {!isNarrowMobile && renderBranchNavigator(true)}
               {isNarrowMobile && renderProjectControls(true, true)}
               {isNarrowMobile && (
                 <button
@@ -3323,13 +2897,8 @@ export function AppShell() {
                 </button>
               )}
               {!isNarrowMobile && renderProjectControls(true)}
-              {!isNarrowMobile && renderChatToolbarActions(true)}
-              {!isNarrowMobile && renderDebugButton(true)}
-              {renderSessionStatsButton(true)}
-              {renderPreviewButton(true)}
               {!isNarrowMobile && renderMinimapToggle(true)}
               {renderMainFileToggle(true)}
-              {renderGlobalChatSearchButton(true)}
               {isNarrowMobile && mobileToolbarMoreOpen && (
                 <div
                   id="mobile-toolbar-actions"
@@ -3346,7 +2915,6 @@ export function AppShell() {
                     zIndex: 20,
                     display: "flex",
                     alignItems: "stretch",
-                    // More buttons than a 320px phone fits (the Debug button made seven): scroll, never clip.
                     overflowX: "auto",
                     overflowY: "hidden",
                     scrollbarWidth: "none",
@@ -3355,42 +2923,43 @@ export function AppShell() {
                     backdropFilter: "blur(10px)",
                   }}
                 >
-                  {renderAgentsButton(true, true)}
+                  {renderTopBarPrimaryGroup(true)}
+                  {renderBranchNavigator(true)}
                   {renderMinimapToggle(true, true)}
-                  {renderChatToolbarActions(true)}
-                  {renderDebugButton(true)}
                 </div>
               )}
             </div>
           )}
           {!isMobile && (
             <>
-              {renderProjectTrustWarning(false)}
-              {renderChatToolbarActions(false)}
-              {renderTopBarSessionTitle()}
-              {renderDebugButton(false)}
-              {renderSessionStatsButton(false)}
-              {renderGlobalChatSearchButton(false)}
+              {renderTopBarPrimaryGroup(false)}
+              {renderBranchNavigator(false)}
               {renderProjectControls(false)}
+              {renderProjectTrustWarning(false)}
+              {renderTopBarSessionTitle()}
+              {previewPanelTabs.length > 0 && (
+                <div
+                  data-top-bar-preview-tabs="true"
+                  style={{
+                    display: "flex", alignItems: "stretch", height: "100%",
+                    minWidth: 0, maxWidth: "45%", flexShrink: 1, overflow: "hidden",
+                  }}
+                >
+                  <TabBar
+                    tabs={previewPanelTabs}
+                    activeTabId={previewStripActiveId}
+                    onSelectTab={(id) => {
+                      setActiveFileTabId(id);
+                      setRightPanelOpen(true);
+                    }}
+                    onCloseTab={handleCloseFileTab}
+                    style={{ flex: "1 1 auto", minWidth: 0, maxWidth: "100%" }}
+                  />
+                </div>
+              )}
             </>
           )}
-          {!isMobile && renderPreviewButton(false)}
           {!isMobile && renderMainFileToggle(false)}
-          {isMobile && sessionHasBranches && (
-            <BranchNavigator
-              tree={branchTree}
-              activeLeafId={branchActiveLeafId}
-              onLeafChange={handleBranchLeafChange}
-              locked={branchSwitchLocked}
-              inline
-              compact
-              containerRef={topBarRef}
-              open={activeTopPanel === "branches"}
-              onToggle={() => toggleTopPanel("branches")}
-              hasSession={showChat}
-              hideInlineButton
-            />
-          )}
           {/* Top panel dropdown — shared, only one active at a time */}
           {activeTopPanel && topPanelPos && (
             <div key={activeTopPanel} data-top-panel="true" className="motion-open-down" style={{
@@ -3822,8 +3391,8 @@ export function AppShell() {
         }}>
           <div style={{ flex: 1, overflow: "hidden" }}>
             <TabBar
-              tabs={panelTabs}
-              activeTabId={activeFileTabId ?? ""}
+              tabs={rightPanelTabs}
+              activeTabId={rightPanelActiveTabId}
               onSelectTab={setActiveFileTabId}
               onCloseTab={handleCloseFileTab}
               onReorderTab={(source, target, after) => setPanelTabOrder(movePanelTab(panelTabs.map((tab) => tab.id), source, target, after))}

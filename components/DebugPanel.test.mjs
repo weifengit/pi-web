@@ -724,34 +724,23 @@ test("a tooltip holds the view still: the mouse on a titled element freezes what
   assert.match(panelSource, /const shown = held \?\? \{ page, server, samples \};/);
 });
 
-test("the Debug button only toggles its panel, left of the session stats", () => {
-  const button = between(shellSource, "const renderDebugButton = (mobile: boolean) => {", "const renderMainFileToggle");
-  assert.match(button, /onClick=\{\(\) => toggleTopPanel\("debug", mobile\)\}/);
-  assert.doesNotMatch(button, /handleSystemInfoToggle|sendAgentCommand|fetch\(|setSessionKey|loadSession|systemInfoLoaderRef/);
-  assert.match(button, /aria-label=\{translate\("debug\.title"\)\}/);
-  assert.match(button, /aria-pressed=\{open\}/);
-  assert.match(button, /data-mobile-toolbar-action=\{mobile \? "debug" : undefined\}/);
-  assert.match(button, /if \(!showChat\) return null;/);
+test("the desktop top bar drops the Agents, tools, debug and preview buttons", () => {
+  assert.doesNotMatch(shellSource, /renderDebugButton|renderPreviewButton|renderAgentsButton|renderSessionStatsButton/);
+  assert.doesNotMatch(shellSource, /const renderDebugButton = /);
+  assert.doesNotMatch(shellSource, /const renderPreviewButton = /);
+  assert.doesNotMatch(shellSource, /const renderAgentsButton = /);
+  // Zone A still opens the system prompt, then history and both searches, in order.
+  const group = between(shellSource, "const renderTopBarPrimaryGroup = (mobile: boolean) => {", "const renderProjectControls");
+  assert.ok(group.indexOf('handleSystemInfoToggle("system", mobile)') < group.indexOf("handleViewFullHistory()"));
+  assert.ok(group.indexOf("handleViewFullHistory()") < group.indexOf("openChatSearchTab()"));
+  assert.ok(group.indexOf("openChatSearchTab()") < group.indexOf("toggleGlobalChatSearch()"));
+  assert.doesNotMatch(group, /tools\.title|tool-preset/);
   assert.notEqual(enLocale.messages["debug.title"], enLocale.messages["session.title"], "e2e finds the stats button by its own name");
-
-  // Desktop: after the chat's actions, right before the stats, taking the free space.
-  // The session's title grows into that space while the sidebar is hidden; the Debug
-  // button keeps its auto margin for when it is not there.
-  assert.match(shellSource, /\{renderChatToolbarActions\(false\)\}\s*\{renderTopBarSessionTitle\(\)\}\s*\{renderDebugButton\(false\)\}\s*\{renderSessionStatsButton\(false\)\}/);
-  assert.match(button, /marginLeft: mobile \? 0 : "auto"/);
-  const stats = between(shellSource, "const renderSessionStatsButton = (mobile: boolean) => {", "const renderDebugButton");
-  assert.match(stats, /\n\s*marginLeft: 0,/);
-  assert.match(shellSource, /marginLeft: !mobile && !showChat \? "auto" : 0,/);
-  // Phones: before the stats on a wide one, in the "more" overlay on a narrow one.
-  assert.match(shellSource, /\{!isNarrowMobile && renderChatToolbarActions\(true\)\}\s*\{!isNarrowMobile && renderDebugButton\(true\)\}\s*\{renderSessionStatsButton\(true\)\}/);
-  assert.match(shellSource, /\{renderChatToolbarActions\(true\)\}\s*\{renderDebugButton\(true\)\}\s*<\/div>/);
 });
 
-test("Escape with focus in the panel gives it back to the Debug button, after the panel left the page", () => {
+test("the debug panel keeps its Escape handling and focus restore", () => {
   assert.match(panelSource, /<section ref=\{sectionRef\} className="debug-panel"/);
   assert.match(panelSource, /createDebugPanelEscapeListener\(\s*document,\s*\(\) => sectionRef\.current,\s*\(restoreFocus\) => onCloseRef\.current\(restoreFocus\),\s*\)/);
-  const button = between(shellSource, "const renderDebugButton = (mobile: boolean) => {", "const renderMainFileToggle");
-  assert.match(button, /<button\s+ref=\{debugButtonRef\}/);
   const close = between(shellSource, "const closeDebugPanel = useCallback(", "}, []);");
   assert.match(close, /\(restoreFocus: boolean\) => \{\s*setActiveTopPanel\(\(panel\) => panel === "debug" \? null : panel\);\s*if \(restoreFocus\) requestAnimationFrame\(\(\) => focusIfLost\(document, debugButtonRef\.current\)\);/);
   assert.match(shellSource, /import \{ focusIfLost \} from "@\/lib\/stacked-dialog";/);
@@ -763,7 +752,7 @@ test("Escape with focus in the panel gives it back to the Debug button, after th
   const body = { name: "body" };
   assert.equal(focusIfLost({ activeElement: body, body }, debugButton), true);
   assert.equal(focusIfLost({ activeElement: { name: "composer" }, body }, debugButton), false);
-  assert.equal(focusIfLost({ activeElement: body, body }, null), false, "no Debug button on screen (narrow phone, more closed)");
+  assert.equal(focusIfLost({ activeElement: body, body }, null), false, "no Debug button on screen");
   assert.deepEqual(focused, ["debug"]);
 });
 
@@ -779,7 +768,7 @@ test("the sidebar's running poll records its request alone, not the session-list
 });
 
 test("the narrow phone's more overlay scrolls the buttons it cannot fit instead of clipping the last", () => {
-  const overlay = between(shellSource, 'data-mobile-toolbar-actions="true"', "{renderChatToolbarActions(true)}");
+  const overlay = between(shellSource, 'data-mobile-toolbar-actions="true"', "{renderMinimapToggle(true, true)}");
   assert.match(overlay, /overflowX: "auto",\s*overflowY: "hidden",\s*scrollbarWidth: "none",/);
 });
 
