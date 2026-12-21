@@ -4,6 +4,8 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
 import type { ChatSearchResponse, ChatSearchScope, ChatSearchSessionResult } from "@/lib/chat-search";
+import { summarizeChatCosts, type ChatCostOverviewResponse, type ChatCostSessionResult } from "@/lib/chat-cost";
+import { formatSessionCost, type SessionCostCurrency } from "@/lib/session-cost";
 import {
   chatSearchRange,
   chatSearchTerms,
@@ -20,6 +22,7 @@ import { projectNameOf } from "@/lib/session-tree";
 import type { SessionInfo } from "@/lib/types";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { ChatSearchFilters } from "./ChatSearchFilters";
+import { ChatCostPanel } from "./ChatCostPanel";
 import { ChatSearchText } from "./ChatSearchText";
 import { SearchIcon } from "./SidebarIcons";
 
@@ -70,6 +73,9 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
   const [debouncedUrl, setDebouncedUrl] = useState<string | null>(null);
   const [settled, setSettled] = useState<{ url: string; data?: ChatSearchResponse; failed?: boolean } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [costRevision, setCostRevision] = useState(0);
+  const [costSettled, setCostSettled] = useState<{ url: string; data?: ChatCostOverviewResponse; failed?: boolean } | null>(null);
+  const [costLoading, setCostLoading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const resultsRef = useRef<HTMLDivElement>(null);
 
@@ -85,6 +91,44 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
   useEffect(() => {
     if (filtersRestored) saveChatSearchFilters(filters);
   }, [filters, filtersRestored]);
+
+  const costRequestUrl = useMemo(() => {
+    if (!filtersRestored) return null;
+    const range = chatSearchRange(filters);
+    const params = new URLSearchParams({
+      since: range.since,
+      until: range.until,
+      turns: String(range.turns),
+    });
+    if (costRevision > 0) params.set("refresh", "1");
+    return `/api/chat-costs?${params}`;
+  }, [costRevision, filters, filtersRestored]);
+
+  useEffect(() => {
+    if (!costRequestUrl) return;
+    const controller = new AbortController();
+    setCostLoading(true);
+    const timer = setTimeout(() => {
+      fetch(costRequestUrl, { signal: controller.signal, cache: "no-store" })
+        .then((res) => {
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          return res.json() as Promise<ChatCostOverviewResponse>;
+        })
+        .then((data) => {
+          if (!controller.signal.aborted) setCostSettled({ url: costRequestUrl, data });
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) setCostSettled({ url: costRequestUrl, failed: true });
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setCostLoading(false);
+        });
+    }, 150);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [costRequestUrl]);
 
   const requestUrl = useMemo(() => {
     if (!filtersRestored || !trimmed) return null;
@@ -127,6 +171,28 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
   const failed = Boolean(current && "failed" in current && current.failed);
   const searching = Boolean(trimmed) && (debouncedUrl === null || current === null);
   const activeTerms = response?.query ? chatSearchTerms(response.query) : terms;
+  const costData = costSettled?.url === costRequestUrl ? costSettled.data : null;
+  const costFailed = costSettled?.url === costRequestUrl && Boolean(costSettled && "failed" in costSettled && costSettled.failed);
+  const costBySession = useMemo(
+    () => new Map((costData?.sessions ?? []).map((session) => [session.sessionId, session])),
+    [costData],
+  );
+  const costSessions = useMemo<ChatCostSessionResult[]>(() => {
+    if (!trimmed) return costData?.sessions ?? [];
+    if (!response) return [];
+    return response.sessions
+      .map((result) => costBySession.get(result.session.id))
+      .filter((result): result is ChatCostSessionResult => result !== undefined);
+  }, [costBySession, costData, response, trimmed]);
+  const costSummary = useMemo(() => summarizeChatCosts(costSessions), [costSessions]);
+  const sessionCostText = (sessionId: string): string | null => {
+    const result = costBySession.get(sessionId);
+    if (!result || result.cost.length === 0) return null;
+    return result.cost
+      .map((group) => formatSessionCost(group.peak, group.currency as SessionCostCurrency))
+      .filter(Boolean)
+      .join(" · ");
+  };
 
   useEffect(() => {
     inputRef.current?.focus();
@@ -193,6 +259,9 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
             </span>
             <span className="chat-search-session-meta">
               {t("chatSearch.sessionCounts", { questions: result.questionTotal, paragraphs: result.paragraphTotal })}
+              {sessionCostText(session.id) && (
+                <span className="chat-search-session-cost">{sessionCostText(session.id)}</span>
+              )}
             </span>
           </button>
           <button
@@ -380,6 +449,27 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
 
         {response && response.stats.truncated && (
           <div className="chat-search-partial" role="status">{t("chatSearch.partial")}</div>
+        )}
+
+        {costRequestUrl && (
+          <ChatCostPanel
+            summary={costSummary}
+            sessions={costSessions}
+            scope={trimmed ? "matched" : "all"}
+            loading={costLoading || (Boolean(trimmed) && searching)}
+            failed={costFailed}
+            refreshing={costLoading}
+            stale={costData?.stale}
+            truncated={costData?.truncated}
+            fetchedAt={costData?.fetchedAt}
+            showSessionList={!trimmed}
+            onRefresh={() => setCostRevision((value) => value + 1)}
+            onRetry={() => setCostRevision((value) => value + 1)}
+            onOpenSession={(sessionId) => {
+              const session = sessions.find((item) => item.id === sessionId);
+              if (session) onOpenSession(session);
+            }}
+          />
         )}
 
         {!trimmed && recent.length > 0 && (

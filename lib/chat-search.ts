@@ -3,6 +3,7 @@ import { stat } from "node:fs/promises";
 import { createInterface } from "node:readline";
 import { SIDE_BOUNDARY_MESSAGE_TYPE, SIDE_SESSION_NAME } from "./session-family";
 import { parseTerms } from "./search-terms";
+import type { ChatCostModelUsage, ChatCostTokens } from "./chat-cost";
 import type { SessionInfo } from "./types";
 
 const MAX_FILES = 500;
@@ -132,6 +133,8 @@ interface ParsedTurn {
   time: number;
   parts: ParsedQuestionPart[];
   paragraphs: ParsedParagraph[];
+  /** Token and cost usage attached to this turn, grouped by model. */
+  usages: Map<string, ChatCostModelUsage>;
 }
 
 interface ParsedChatSession {
@@ -358,16 +361,86 @@ function outputFilesOf(content: unknown): { files: string[]; firstToolBlockIndex
   return { files, ...(firstToolBlockIndex !== undefined ? { firstToolBlockIndex } : {}) };
 }
 
+function emptyUsage(provider: string, modelId: string): ChatCostModelUsage {
+  return {
+    provider,
+    modelId,
+    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    cost: 0,
+    costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  };
+}
+
+function readUsage(value: unknown, provider: string, modelId: string): ChatCostModelUsage | null {
+  const record = asRecord(value);
+  if (!record) return null;
+  const number = (input: unknown) => typeof input === "number" && Number.isFinite(input) ? input : 0;
+  const tokens = {
+    input: number(record.input),
+    output: number(record.output),
+    cacheRead: number(record.cacheRead),
+    cacheWrite: number(record.cacheWrite),
+  };
+  const total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+  const cost = asRecord(record.cost);
+  const reported = number(cost?.total);
+  const breakdown = {
+    input: number(cost?.input),
+    output: number(cost?.output),
+    cacheRead: number(cost?.cacheRead),
+    cacheWrite: number(cost?.cacheWrite),
+  };
+  if (total <= 0 && reported <= 0 && breakdown.input + breakdown.output + breakdown.cacheRead + breakdown.cacheWrite <= 0) {
+    return null;
+  }
+  return {
+    provider,
+    modelId,
+    tokens: { ...tokens, total },
+    cost: reported,
+    costBreakdown: breakdown,
+  };
+}
+
+function modelOf(record: Record<string, unknown>, fallback: { provider: string; modelId: string }): { provider: string; modelId: string } {
+  const provider = typeof record.provider === "string" ? record.provider.trim() : "";
+  const modelId = typeof record.modelId === "string"
+    ? record.modelId.trim()
+    : typeof record.model === "string" ? record.model.trim() : "";
+  return {
+    provider: provider || fallback.provider,
+    modelId: modelId || fallback.modelId,
+  };
+}
+
+function addTurnUsage(turn: ParsedTurn, usage: ChatCostModelUsage | null) {
+  if (!usage) return;
+  const key = `${usage.provider}\u0000${usage.modelId}`;
+  const current = turn.usages.get(key) ?? emptyUsage(usage.provider, usage.modelId);
+  current.tokens.input += usage.tokens.input;
+  current.tokens.output += usage.tokens.output;
+  current.tokens.cacheRead += usage.tokens.cacheRead;
+  current.tokens.cacheWrite += usage.tokens.cacheWrite;
+  current.tokens.total = current.tokens.input + current.tokens.output + current.tokens.cacheRead + current.tokens.cacheWrite;
+  current.cost += usage.cost;
+  current.costBreakdown.input += usage.costBreakdown.input;
+  current.costBreakdown.output += usage.costBreakdown.output;
+  current.costBreakdown.cacheRead += usage.costBreakdown.cacheRead;
+  current.costBreakdown.cacheWrite += usage.costBreakdown.cacheWrite;
+  turn.usages.set(key, current);
+}
+
 async function parseSessionFile(path: string, side: boolean, signal: AbortSignal, deadline: number): Promise<ParsedChatSession> {
   const flags: ScanFlags = { incomplete: false, capped: false, pastBoundary: !side };
   const turns: ParsedTurn[] = [];
   let current: ParsedTurn | undefined;
+  let currentModel = { provider: "", modelId: "" };
   let ordinal = 0;
   let chars = 0;
 
   const nextTurn = (time: number): ParsedTurn => {
     ordinal += 1;
-    const turn: ParsedTurn = { turn: ordinal, time, parts: [], paragraphs: [] };
+    const turn: ParsedTurn = { turn: ordinal, time, parts: [], paragraphs: [], usages: new Map() };
     turns.push(turn);
     current = turn;
     return turn;
@@ -399,7 +472,24 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
         flags.pastBoundary = true;
         continue;
       }
-      if (!flags.pastBoundary || entry.type !== "message") continue;
+      if (!flags.pastBoundary) continue;
+      if (entry.type === "model_change") {
+        currentModel = modelOf(entry, currentModel);
+        continue;
+      }
+      if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "usage") {
+        const model = modelOf(entry, currentModel);
+        const usage = readUsage(entry.usage, model.provider, model.modelId);
+        if (usage) {
+          const time = entryTime(entry);
+          const turn = current ?? nextTurn(time);
+          stampTurn(turn, time);
+          addTurnUsage(turn, usage);
+          chars += 32;
+        }
+        continue;
+      }
+      if (entry.type !== "message") continue;
       const message = asRecord(entry.message);
       if (!message) continue;
       const role = message.role;
@@ -418,13 +508,41 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
         continue;
       }
 
+      if (role === "toolResult") {
+        const model = modelOf(message, currentModel);
+        const usage = readUsage(message.usage, model.provider, model.modelId);
+        if (usage) {
+          const turn = current ?? nextTurn(time);
+          stampTurn(turn, time);
+          addTurnUsage(turn, usage);
+          chars += 32;
+        }
+        continue;
+      }
+
       if (role === "assistant") {
-        if (!Array.isArray(content) && typeof content !== "string") continue;
+        const messageModel = modelOf(message, currentModel);
+        if (messageModel.provider || messageModel.modelId) currentModel = messageModel;
+        const usage = readUsage(message.usage, messageModel.provider, messageModel.modelId);
+        if (!Array.isArray(content) && typeof content !== "string") {
+          if (usage) {
+            const turn = current ?? nextTurn(time);
+            stampTurn(turn, time);
+            addTurnUsage(turn, usage);
+            chars += 32;
+          }
+          continue;
+        }
         const combinedText = textOfContent(content);
         const { files, firstToolBlockIndex } = outputFilesOf(content);
-        if (combinedText === "" && files.length === 0) continue;
+        if (combinedText === "" && files.length === 0 && !usage) continue;
         const turn = current ?? nextTurn(time);
         stampTurn(turn, time);
+        if (usage) {
+          addTurnUsage(turn, usage);
+          chars += 32;
+        }
+        if (combinedText === "" && files.length === 0) continue;
         const blocks = typeof content === "string" ? [{ type: "text", text: content }] : content as unknown[];
         for (let blockIndex = 0; blockIndex < blocks.length; blockIndex++) {
           const block = asRecord(blocks[blockIndex]);
@@ -464,7 +582,7 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
   }
 
   return {
-    turns: turns.filter((turn) => turn.parts.length > 0 || turn.paragraphs.length > 0),
+    turns: turns.filter((turn) => turn.parts.length > 0 || turn.paragraphs.length > 0 || turn.usages.size > 0),
     chars,
     side,
     pastBoundary: flags.pastBoundary,
@@ -747,6 +865,146 @@ export async function searchChatSessions(
   response.stats.matchMs = Date.now() - matchStarted;
   response.stats.tookMs = Date.now() - started;
   return response;
+}
+
+export interface ChatCostSessionUsage {
+  session: SessionInfo;
+  title: string;
+  turns: number;
+  tokens: ChatCostTokens;
+  reportedCost: number;
+  costBreakdown: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  models: ChatCostModelUsage[];
+}
+
+export interface ChatCostUsageResponse {
+  sessions: ChatCostSessionUsage[];
+  truncated: boolean;
+  indexed: number;
+  tookMs: number;
+}
+
+function mergeModelUsage(target: Map<string, ChatCostModelUsage>, usage: ChatCostModelUsage) {
+  const key = `${usage.provider}\u0000${usage.modelId}`;
+  const current = target.get(key) ?? emptyUsage(usage.provider, usage.modelId);
+  current.tokens.input += usage.tokens.input;
+  current.tokens.output += usage.tokens.output;
+  current.tokens.cacheRead += usage.tokens.cacheRead;
+  current.tokens.cacheWrite += usage.tokens.cacheWrite;
+  current.tokens.total = current.tokens.input + current.tokens.output + current.tokens.cacheRead + current.tokens.cacheWrite;
+  current.cost += usage.cost;
+  current.costBreakdown.input += usage.costBreakdown.input;
+  current.costBreakdown.output += usage.costBreakdown.output;
+  current.costBreakdown.cacheRead += usage.costBreakdown.cacheRead;
+  current.costBreakdown.cacheWrite += usage.costBreakdown.cacheWrite;
+  target.set(key, current);
+}
+
+/**
+ * Aggregate each session's token and cost usage inside the same date/turn
+ * window as the conversation search, from the shared parsed-session cache.
+ */
+export async function collectChatCostUsage(
+  sessions: readonly SessionInfo[],
+  options: { filters?: ChatSearchFilters; requestSignal?: AbortSignal } = {},
+): Promise<ChatCostUsageResponse> {
+  const started = Date.now();
+  const sinceMs = dayStartMs(options.filters?.since);
+  const untilMs = dayEndMs(options.filters?.until);
+  const rawTurns = Number(options.filters?.turns);
+  const turnLimit = Number.isFinite(rawTurns) && rawTurns > 0 ? Math.min(Math.floor(rawTurns), 5000) : 0;
+  const deadline = Date.now() + TIME_BUDGET_MS;
+  const timeout = AbortSignal.timeout(TIME_BUDGET_MS);
+  const signal = options.requestSignal ? AbortSignal.any([options.requestSignal, timeout]) : timeout;
+
+  const sessionIds = new Set(sessions.map((session) => session.id));
+  const candidates = sessions
+    .filter((session) => !session.transient && session.path)
+    .filter((session) => session.relation?.kind !== "side" || sessionIds.has(session.relation.parentSessionId))
+    .sort((a, b) => b.modified.localeCompare(a.modified));
+  const scoped = candidates.slice(0, MAX_SESSIONS);
+  pruneCache(new Set(scoped.map((session) => session.path)));
+  const result: ChatCostUsageResponse = {
+    sessions: [],
+    truncated: candidates.length > scoped.length,
+    indexed: scoped.length,
+    tookMs: 0,
+  };
+  let budget = MAX_SESSION_CHARS;
+
+  for (const session of scoped) {
+    if (signal.aborted || Date.now() >= deadline || budget <= 0) {
+      result.truncated = true;
+      break;
+    }
+    const side = session.relation?.kind === "side";
+    let parsed: ParsedChatSession;
+    let capped = false;
+    let incomplete = false;
+    const cached = await cachedSession(session.path, side);
+    if (cached) {
+      parsed = cached;
+      capped = cached.capped;
+    } else {
+      const before = await fileStamp(session.path);
+      if (!before) {
+        result.truncated = true;
+        continue;
+      }
+      const read = await parseSessionFile(session.path, side, signal, deadline);
+      incomplete = Boolean(read.incomplete);
+      capped = read.capped;
+      parsed = read;
+      if (!incomplete && !signal.aborted) rememberSession(session.path, before, session.modified, read);
+    }
+    budget -= parsed.chars;
+    if (capped || incomplete) result.truncated = true;
+    if (side && !parsed.pastBoundary) continue;
+
+    const lastTurn = parsed.turns.length > 0 ? parsed.turns[parsed.turns.length - 1].turn : -1;
+    const minTurn = turnLimit > 0 && lastTurn >= 0 ? lastTurn - turnLimit + 1 : Number.NEGATIVE_INFINITY;
+    const models = new Map<string, ChatCostModelUsage>();
+    let includedTurns = 0;
+    for (const turn of parsed.turns) {
+      if (turn.turn < minTurn) continue;
+      if (!inWindow(turn.time, sinceMs, untilMs)) continue;
+      let used = false;
+      for (const usage of turn.usages.values()) {
+        mergeModelUsage(models, usage);
+        used = true;
+      }
+      if (used) includedTurns += 1;
+    }
+    if (models.size === 0) continue;
+
+    const tokens: ChatCostTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+    const costBreakdown = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
+    let reportedCost = 0;
+    for (const usage of models.values()) {
+      tokens.input += usage.tokens.input;
+      tokens.output += usage.tokens.output;
+      tokens.cacheRead += usage.tokens.cacheRead;
+      tokens.cacheWrite += usage.tokens.cacheWrite;
+      reportedCost += usage.cost;
+      costBreakdown.input += usage.costBreakdown.input;
+      costBreakdown.output += usage.costBreakdown.output;
+      costBreakdown.cacheRead += usage.costBreakdown.cacheRead;
+      costBreakdown.cacheWrite += usage.costBreakdown.cacheWrite;
+    }
+    tokens.total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+    if (tokens.total <= 0 && reportedCost <= 0) continue;
+    result.sessions.push({
+      session,
+      title: displayTitle(session),
+      turns: includedTurns,
+      tokens,
+      reportedCost,
+      costBreakdown,
+      models: [...models.values()],
+    });
+  }
+  result.tookMs = Date.now() - started;
+  return result;
 }
 
 export const CHAT_SEARCH_LIMITS = {
