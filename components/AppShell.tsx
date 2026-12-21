@@ -39,7 +39,6 @@ import {
   parseSharedPreviewTabs,
   PREVIEW_TABS_KEY,
   PREVIEW_TABS_SHARED_KEY,
-  previewTabForProject,
   readPreviewTabsForRestore,
   restorePreviewTabs,
   updateSharedPreviewTabs,
@@ -620,6 +619,15 @@ export function AppShell() {
     setRightPanelExpanded((expanded) => !expanded);
   }, []);
 
+  // Leave a center preview (and any full-width right panel) so the chat returns
+  // to the middle. Used by the floating chat's return-to-center controls and
+  // when switching project / opening another conversation.
+  const returnToChatCenter = useCallback(() => {
+    setActivePreviewId(null);
+    setRightPanelExpanded(false);
+    if (isMobile) setRightPanelOpen(false);
+  }, [isMobile]);
+
   const closeMobileMinimap = useCallback(() => {
     setMobileMinimapOpen(false);
   }, []);
@@ -844,24 +852,6 @@ export function AppShell() {
     }
     return () => { disposed = true; };
   }, []);
-
-  // A project preview follows the open project: when a center preview is
-  // showing and the user switches projects, show that project's preview tab
-  // instead of leaving another project's page in the center. (With no preview
-  // tab for the new project, the preview action opens its waiting preview.)
-  // Only a project switch does this: clicking another project's preview tab
-  // is the user's choice and must stick.
-  const previewFollowCwdRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!previewTabsRestored || !activeCwd) return;
-    if (previewFollowCwdRef.current === activeCwd) return;
-    const activePreview = previewTabs.find((tab) => tab.id === activePreviewId);
-    if (activePreview && activePreview.cwd !== activeCwd) {
-      const target = previewTabForProject(previewTabs, activeCwd);
-      if (target) setActivePreviewId(target.id);
-    }
-    previewFollowCwdRef.current = activeCwd;
-  }, [activeCwd, activePreviewId, previewTabs, previewTabsRestored]);
 
   useEffect(() => {
     if (!terminalsRestored) return;
@@ -1234,6 +1224,8 @@ export function AppShell() {
   }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, newSessionCwd, router, selectedSession, restoreWorkspaceContext]);
 
   const handleSelectSession = useCallback((session: SessionInfo, isRestore = false, entryId?: string, blockIndex?: number, options?: SelectSessionOptions) => {
+    // Choosing another conversation puts the chat back in the center.
+    if (!isRestore) returnToChatCenter();
     // A sidebar pick still waiting for its view yields to this one.
     noteSessionNavigation();
     setSearchTarget(entryId ? {
@@ -1287,9 +1279,10 @@ export function AppShell() {
     if (!isRestore || new URLSearchParams(window.location.search).get("session") !== session.id) {
       router.replace(`?session=${encodeURIComponent(session.id)}`, { scroll: false });
     }
-  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, router, isMobile, newSessionCwd, selectedSession]);
+  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, returnToChatCenter, router, isMobile, newSessionCwd, selectedSession]);
 
   const handleNewSession = useCallback((sessionId: string, cwd: string, projectKey?: string | null, options?: NewSessionOptions) => {
+    returnToChatCenter();
     noteSessionNavigation();
     invalidateWorkspaceRestore();
     const draftKey = `new:${sessionId}:${cwd}`;
@@ -1336,7 +1329,7 @@ export function AppShell() {
         chatInputRef.current?.focus();
       });
     }
-  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, isMobile, newSessionCwd, router, selectedSession]);
+  }, [activeCwd, changeFileWorkspace, invalidateWorkspaceRestore, isMobile, newSessionCwd, returnToChatCenter, router, selectedSession]);
 
 
   // Client-built transient SessionInfo (new session / fork) lacks the
@@ -2097,11 +2090,12 @@ export function AppShell() {
   }, [selectedSession, visibleSessions, handleSelectSession, handleNewSession]);
 
   const handleOpenProjectSession = useCallback((sessionId: string) => {
+    returnToChatCenter();
     if (selectedSession?.id === sessionId) return;
     if (sidebarControlRef.current?.openSession(sessionId)) return;
     const target = sessionCatalog.find((session) => session.id === sessionId);
     if (target) handleSelectSession(target);
-  }, [selectedSession?.id, sessionCatalog, handleSelectSession]);
+  }, [selectedSession?.id, sessionCatalog, handleSelectSession, returnToChatCenter]);
 
   const handleAddProject = useCallback(async (target: { cwd: string; root: string; key: string }) => {
     updateHiddenProjects((previous) => {
@@ -2137,6 +2131,7 @@ export function AppShell() {
   }, [removeProject, updateHiddenProjects]);
 
   const handleProjectNewSession = useCallback((project?: ProjectSummary) => {
+    returnToChatCenter();
     const cwd = project ? project.root : currentProjectCwd;
     if (!cwd) return;
     const projectKey = project ? project.key : currentProjectKey;
@@ -2147,7 +2142,7 @@ export function AppShell() {
       handleNewSession(`ui-${Date.now()}`, cwd, projectKey);
     }
     if (isMobile) setSidebarOpen(false);
-  }, [currentProjectCwd, currentProjectRoot, currentProjectKey, handleNewSession, isMobile]);
+  }, [currentProjectCwd, currentProjectRoot, currentProjectKey, handleNewSession, isMobile, returnToChatCenter]);
 
   // Interrupted or failed sessions can be nudged with one Continue prompt without opening them.
   const handleContinueSession = useCallback(async (session: SessionInfo) => {
@@ -2157,6 +2152,7 @@ export function AppShell() {
 
   // Entering another project from the switch list: its newest session, or a fresh composer when it has none.
   const handleSwitchProject = useCallback((project: ProjectSummary) => {
+    returnToChatCenter();
     const latest = projectSwitchTarget(project);
     // Already on this project's fresh composer: keep the draft there instead of starting another.
     if (!latest && project.key === currentProjectKey) return;
@@ -2168,7 +2164,7 @@ export function AppShell() {
       handleNewSession(`ui-${Date.now()}`, project.root, project.key);
     }
     if (isMobile) setSidebarOpen(false);
-  }, [handleSelectSession, handleNewSession, isMobile, currentProjectKey]);
+  }, [handleSelectSession, handleNewSession, isMobile, currentProjectKey, returnToChatCenter]);
 
   const showChat = selectedSession !== null || effectiveNewSessionCwd !== null;
   const projectTrustCwd = selectedSession?.cwd ?? effectiveNewSessionCwd;
@@ -2923,7 +2919,7 @@ export function AppShell() {
                   <TabBar
                     tabs={previewPanelTabs}
                     activeTabId={previewStripActiveId}
-                    onSelectTab={(id) => setActivePreviewId(id)}
+                    onSelectTab={(id) => setActivePreviewId((current) => current === id ? null : id)}
                     onCloseTab={handleCloseFileTab}
                     style={{ flex: "1 1 auto", minWidth: 0, maxWidth: "100%" }}
                   />
@@ -3017,6 +3013,7 @@ export function AppShell() {
           <FloatingChatDock
             floating={rightPanelFullWidth || activePreviewTab !== null}
             running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
+            onReturnToCenter={returnToChatCenter}
           >
         {/* Chat content */}
         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>

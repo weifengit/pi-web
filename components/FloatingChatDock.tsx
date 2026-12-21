@@ -7,9 +7,13 @@ import { FloatingSmallChatContext } from "./floating-chat-context";
 import {
   clampFloatingChatPosition,
   FLOATING_CHAT_KEY,
+  FLOATING_CHAT_SIDE_KEY,
   restoreFloatingChat,
+  restoreFloatingChatSide,
   serializeFloatingChat,
+  serializeFloatingChatSide,
   type FloatingChatPosition,
+  type FloatingChatSide,
 } from "./floating-chat-state";
 
 const PANEL_WIDTH = 400;
@@ -23,6 +27,8 @@ interface Props {
   floating: boolean;
   /** The open session is running: the collapsed ball shows a dot. */
   running: boolean;
+  /** Exit floating mode: leave the center preview / full-width panel and put the chat back in the center. */
+  onReturnToCenter?: () => void;
   /** The chat column: the top bar and the chat content, kept mounted through every dock state. */
   children: ReactNode;
 }
@@ -51,7 +57,7 @@ const DRAG_THRESHOLD = 4;
  * The chat itself is never mounted twice: collapsing hides it rather than
  * unmounting, so scroll position and the running turn stay put.
  */
-export function FloatingChatDock({ floating, running, children }: Props) {
+export function FloatingChatDock({ floating, running, onReturnToCenter, children }: Props) {
   const { t } = useI18n();
   const dockRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
@@ -65,6 +71,7 @@ export function FloatingChatDock({ floating, running, children }: Props) {
   const ballDraggedRef = useRef(false);
   const [collapsed, setCollapsed] = useState(false);
   const [maximized, setMaximized] = useState(false);
+  const [largeSide, setLargeSide] = useState<FloatingChatSide>("right");
   const [dragging, setDragging] = useState(false);
 
   const rememberPosition = () => {
@@ -81,6 +88,19 @@ export function FloatingChatDock({ floating, running, children }: Props) {
       positionRef.current = saved;
       setPosition(saved);
     } catch { /* storage is optional */ }
+    try {
+      setLargeSide(restoreFloatingChatSide(window.localStorage.getItem(FLOATING_CHAT_SIDE_KEY)));
+    } catch { /* storage is optional */ }
+  }, []);
+
+  const toggleLargeSide = useCallback(() => {
+    setLargeSide((side) => {
+      const next: FloatingChatSide = side === "left" ? "right" : "left";
+      try {
+        window.localStorage.setItem(FLOATING_CHAT_SIDE_KEY, serializeFloatingChatSide(next));
+      } catch { /* storage is optional */ }
+      return next;
+    });
   }, []);
 
   // Keep the remembered spot on screen after the window changes size or the dock starts floating.
@@ -275,10 +295,10 @@ export function FloatingChatDock({ floating, running, children }: Props) {
   } : maximized ? {
     position: "fixed",
     zIndex: 300,
-    // Below the right panel's own tab bar, so its restore/hide buttons stay reachable.
+    // Below the top bar / right panel's tab bar, so its controls stay reachable.
     top: `calc(var(--top-bar-height) + env(safe-area-inset-top, 0px) + ${LARGE_MARGIN}px)`,
-    right: LARGE_MARGIN,
     bottom: LARGE_MARGIN,
+    ...(largeSide === "left" ? { left: LARGE_MARGIN } : { right: LARGE_MARGIN }),
     width: "40vw",
     maxWidth: `calc(100vw - ${LARGE_MARGIN * 2}px)`,
     display: "flex",
@@ -313,6 +333,7 @@ export function FloatingChatDock({ floating, running, children }: Props) {
       data-floating-chat={floating ? "true" : undefined}
       data-floating-chat-collapsed={floating && collapsed ? "true" : undefined}
       data-floating-chat-maximized={floating && maximized ? "true" : undefined}
+      data-floating-chat-side={floating && maximized ? largeSide : undefined}
       style={rootStyle}
     >
       {floating && !collapsed && (
@@ -339,6 +360,41 @@ export function FloatingChatDock({ floating, running, children }: Props) {
           <span style={{ flex: 1, minWidth: 0, fontSize: 12, color: "var(--text-muted)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
             {t("chat.floatingTitle")}
           </span>
+          {onReturnToCenter && (
+            <button
+              type="button"
+              data-floating-chat-return="true"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={onReturnToCenter}
+              title={t("chat.floatingReturnToCenter")}
+              aria-label={t("chat.floatingReturnToCenter")}
+              style={headerButtonStyle}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="M8 12H3M16 12h5" />
+                <polyline points="10 9 7 12 10 15" />
+                <polyline points="14 9 17 12 14 15" />
+              </svg>
+            </button>
+          )}
+          {maximized && (
+            <button
+              type="button"
+              data-floating-chat-side-toggle="true"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={toggleLargeSide}
+              title={t(largeSide === "left" ? "chat.floatingMoveRight" : "chat.floatingMoveLeft")}
+              aria-label={t(largeSide === "left" ? "chat.floatingMoveRight" : "chat.floatingMoveLeft")}
+              style={headerButtonStyle}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                {largeSide === "left"
+                  ? <polyline points="9 6 15 12 9 18" />
+                  : <polyline points="15 6 9 12 15 18" />}
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
@@ -374,34 +430,68 @@ export function FloatingChatDock({ floating, running, children }: Props) {
         </FloatingSmallChatContext.Provider>
       </div>
       {floating && collapsed && (
-        <button
-          type="button"
-          onPointerDown={handleBallPointerDown}
-          onClick={expandFromBall}
-          title={t("chat.floatingExpand")}
-          aria-label={t("chat.floatingExpand")}
-          style={{
-            position: "relative",
-            display: "grid",
-            placeItems: "center",
-            width: "100%",
-            height: "100%",
-            padding: 0,
-            borderRadius: "50%",
-            border: "1px solid var(--border)",
-            background: "var(--bg-panel)",
-            color: "var(--text)",
-            cursor: "pointer",
-            boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
-          }}
-        >
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-          {running && (
-            <span aria-hidden="true" style={{ position: "absolute", top: 5, right: 5, width: 9, height: 9, borderRadius: "50%", background: "var(--accent)", border: "2px solid var(--bg-panel)" }} />
+        <>
+          <button
+            type="button"
+            onPointerDown={handleBallPointerDown}
+            onClick={expandFromBall}
+            title={t("chat.floatingExpand")}
+            aria-label={t("chat.floatingExpand")}
+            style={{
+              position: "relative",
+              display: "grid",
+              placeItems: "center",
+              width: "100%",
+              height: "100%",
+              padding: 0,
+              borderRadius: "50%",
+              border: "1px solid var(--border)",
+              background: "var(--bg-panel)",
+              color: "var(--text)",
+              cursor: "pointer",
+              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+            }}
+          >
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            {running && (
+              <span aria-hidden="true" style={{ position: "absolute", top: 5, right: 5, width: 9, height: 9, borderRadius: "50%", background: "var(--accent)", border: "2px solid var(--bg-panel)" }} />
+            )}
+          </button>
+          {onReturnToCenter && (
+            <button
+              type="button"
+              data-floating-chat-return="true"
+              onClick={onReturnToCenter}
+              title={t("chat.floatingReturnToCenter")}
+              aria-label={t("chat.floatingReturnToCenter")}
+              style={{
+                position: "absolute",
+                right: `calc(100% + 8px)`,
+                top: 8,
+                display: "grid",
+                placeItems: "center",
+                width: 32,
+                height: 32,
+                padding: 0,
+                borderRadius: "50%",
+                border: "1px solid var(--border)",
+                background: "var(--bg-panel)",
+                color: "var(--text)",
+                cursor: "pointer",
+                boxShadow: "0 6px 18px rgba(0, 0, 0, 0.22)",
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="M8 12H3M16 12h5" />
+                <polyline points="10 9 7 12 10 15" />
+                <polyline points="14 9 17 12 14 15" />
+              </svg>
+            </button>
           )}
-        </button>
+        </>
       )}
     </div>
     {floating && dragging && createPortal(

@@ -92,7 +92,7 @@ test("desktop project preview tabs live in the center top bar E zone, not the ri
   assert.ok(eStart !== -1 && eEnd > eStart);
   const zone = shell.slice(eStart, eEnd);
   assert.match(zone, /tabs=\{previewPanelTabs\}/);
-  assert.match(zone, /onSelectTab=\{\(id\) => setActivePreviewId\(id\)\}/);
+  assert.match(zone, /onSelectTab=\{\(id\) => setActivePreviewId\(\(current\) => current === id \? null : id\)\}/);
   assert.match(shell, /<TabBar\s+tabs=\{rightPanelTabs\}\s+activeTabId=\{rightPanelActiveTabId\}/);
 });
 

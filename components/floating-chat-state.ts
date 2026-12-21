@@ -39,3 +39,22 @@ export function clampFloatingChatPosition(
     y: Math.min(Math.max(position.y, margin), maxY),
   };
 }
+
+/** Which edge the large (maximized) floating chat window docks to. */
+export type FloatingChatSide = "left" | "right";
+
+export const FLOATING_CHAT_SIDE_KEY = "pi-web:floating-chat-side";
+
+/** Reads the saved large-dock side; a missing or broken value defaults to the right edge. */
+export function restoreFloatingChatSide(raw: string | null): FloatingChatSide {
+  try {
+    const saved = JSON.parse(raw ?? "null");
+    return saved?.side === "left" ? "left" : "right";
+  } catch {
+    return "right";
+  }
+}
+
+export function serializeFloatingChatSide(side: FloatingChatSide): string {
+  return JSON.stringify({ side });
+}

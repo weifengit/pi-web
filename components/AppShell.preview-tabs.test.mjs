@@ -1,61 +1,53 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { stripTypeScriptTypes } from "node:module";
 import test from "node:test";
-import vm from "node:vm";
 import { createJiti } from "jiti";
 
 const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
-const start = source.indexOf("  // A project preview follows the open project:");
-const end = source.indexOf("  useEffect(() => {\n    if (!terminalsRestored) return;", start);
-assert.ok(start !== -1 && end > start);
-const effect = stripTypeScriptTypes(source.slice(start, end));
+const dock = await readFile(new URL("./FloatingChatDock.tsx", import.meta.url), "utf8");
+const { enLocale } = await createJiti(import.meta.url, { tsconfigPaths: true })
+  .import("@/lib/i18n/messages/en.ts");
 
-const { previewTabForProject } = await createJiti(import.meta.url, { tsconfigPaths: true })
-  .import("./preview-tab-state.ts");
-
-const ctrl = { id: "c".repeat(32), url: "http://localhost:3100/", cwd: "/work/ctrl-zone" };
-const assemble = { id: "a".repeat(32), url: "http://localhost:3200/", cwd: "/work/assemble" };
-
-test("clicking another project's preview tab sticks instead of snapping back to the open project", () => {
-  const followRef = { current: null };
-  const context = vm.createContext({
-    previewTabsRestored: true,
-    activeCwd: assemble.cwd,
-    previewTabs: [ctrl, assemble],
-    activePreviewId: assemble.id,
-    previewTabForProject,
-    previewFollowCwdRef: followRef,
-    setActivePreviewId(value) { context.activePreviewId = value; },
-    useRef: () => followRef,
-    useEffect(callback) { callback(); },
-  });
-  const run = () => vm.runInContext(`{ ${effect} }`, context);
-
-  run();
-  assert.equal(context.activePreviewId, assemble.id, "the open project's preview stays selected");
-
-  // The user clicks the Ctrl-Zone tab while the chat is on assemble.
-  context.activePreviewId = ctrl.id;
-  run();
-  assert.equal(context.activePreviewId, ctrl.id, "a clicked preview tab is not overridden by the follow-project rule");
+test("returnToChatCenter exits a center preview and full-width right panel", () => {
+  const body = source.slice(source.indexOf("const returnToChatCenter = useCallback("), source.indexOf("}, [isMobile]);", source.indexOf("const returnToChatCenter = useCallback(")) + "}, [isMobile]);".length);
+  assert.match(body, /setActivePreviewId\(null\);/);
+  assert.match(body, /setRightPanelExpanded\(false\);/);
+  assert.match(source, /<FloatingChatDock\s+floating=\{rightPanelFullWidth \|\| activePreviewTab !== null\}[\s\S]*?onReturnToCenter=\{returnToChatCenter\}/);
 });
 
-test("switching projects selects that project's preview tab", () => {
-  const followRef = { current: null };
-  const context = vm.createContext({
-    previewTabsRestored: true,
-    activeCwd: ctrl.cwd,
-    previewTabs: [ctrl, assemble],
-    activePreviewId: assemble.id,
-    previewTabForProject,
-    previewFollowCwdRef: followRef,
-    setActivePreviewId(value) { context.activePreviewId = value; },
-    useRef: () => followRef,
-    useEffect(callback) { callback(); },
-  });
-  const run = () => vm.runInContext(`{ ${effect} }`, context);
+test("switching project and opening another conversation return to the chat-centered view", () => {
+  const start = (name) => source.indexOf(`const ${name} = useCallback(`);
+  const body = (name) => source.slice(start(name), start(name) + 900);
+  assert.match(body("handleSelectSession"), /if \(!isRestore\) returnToChatCenter\(\);/);
+  assert.match(body("handleNewSession"), /returnToChatCenter\(\);/);
+  assert.match(body("handleOpenProjectSession"), /returnToChatCenter\(\);/);
+  assert.match(body("handleSwitchProject"), /returnToChatCenter\(\);/);
+  assert.match(body("handleProjectNewSession"), /returnToChatCenter\(\);/);
+  // The automatic follow-project preview effect is gone: a project switch returns to chat instead.
+  assert.doesNotMatch(source, /previewFollowCwdRef|previewTabForProject/);
+});
 
-  run();
-  assert.equal(context.activePreviewId, ctrl.id, "the new project's preview replaces the other project's preview");
+test("the floating dock has return-to-center controls on the ball, small window and large window", () => {
+  assert.equal(dock.match(/data-floating-chat-return="true"/g)?.length, 2, "ball and window header");
+  assert.match(dock, /onClick=\{onReturnToCenter\}/);
+  assert.match(dock, /title=\{t\("chat\.floatingReturnToCenter"\)\}/);
+});
+
+test("the maximized chat window can dock on the left or right and remembers the choice", () => {
+  assert.match(dock, /data-floating-chat-side=\{floating && maximized \? largeSide : undefined\}/);
+  assert.match(dock, /data-floating-chat-side-toggle="true"/);
+  assert.match(dock, /largeSide === "left" \? \{ left: LARGE_MARGIN \} : \{ right: LARGE_MARGIN \}/);
+  assert.match(dock, /window\.localStorage\.setItem\(FLOATING_CHAT_SIDE_KEY, serializeFloatingChatSide\(next\)\)/);
+  assert.match(dock, /t\(largeSide === "left" \? "chat\.floatingMoveRight" : "chat\.floatingMoveLeft"\)/);
+});
+
+test("a preview tab toggles both ways: click enters the preview, clicking the active tab returns to chat", () => {
+  assert.match(source, /onSelectTab=\{\(id\) => setActivePreviewId\(\(current\) => current === id \? null : id\)\}/);
+  assert.match(source, /<FloatingChatDock\s+floating=\{rightPanelFullWidth \|\| activePreviewTab !== null\}/);
+});
+
+test("new floating chat labels exist in the message catalog", () => {
+  for (const key of ["chat.floatingReturnToCenter", "chat.floatingMoveLeft", "chat.floatingMoveRight"]) {
+    assert.equal(typeof enLocale.messages[key], "string", key);
+  }
 });
