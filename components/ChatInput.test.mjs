@@ -9,7 +9,7 @@ const jiti = createJiti(import.meta.url, {
 });
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
-const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, RUN_END_CLICK_GUARD_MS, filterModelOptions, isRunEndStrayClick, modelSupportsImageInput, stacksComposerLayout } = await jiti.import("./ChatInput.tsx");
+const { ChatInput, ModelErrorBanner, ModelScopeWarningBanner, RUN_END_CLICK_GUARD_MS, filterModelOptions, isRunEndStrayClick, modelSupportsImageInput } = await jiti.import("./ChatInput.tsx");
 const { autoGrowTextarea, scrollTextareaCaretIntoView, replaceLinksWithMarkdown, replaceTextareaRange } = await jiti.import("../lib/composer-textarea.ts");
 const { attachPickedFiles, canRestoreUserMessage, getUserMessageText, getUserMessageDraftImages, readImageFile } = await jiti.import("../lib/composer-images.ts");
 const { BUILTIN_SLASH_COMMANDS, canRunBuiltinSlashCommandWhileStreaming, isExactSlashCommand, offersBuiltinSlashCommandWhileStreaming, submitsSlashCommandOnEnter } = await jiti.import("../lib/composer-slash-commands.ts");
@@ -55,19 +55,6 @@ test("preserves pasted HTML links as Markdown without changing plain text layout
     "Engineer and [Engineer](https://example.com/job)",
   );
   assert.equal(replaceLinksWithMarkdown("plain text", [link("missing", "https://example.com")]), null);
-});
-
-test("a phone stacks the streaming buttons under the draft instead of beside it", () => {
-  // Two buttons in the draft's row leave the placeholder about 150px on a 360px
-  // phone. Only a streaming run has those buttons; idle keeps the icon-only send
-  // button in the row, and a desktop has width for the row either way.
-  assert.equal(stacksComposerLayout(false, false, false), false);
-  assert.equal(stacksComposerLayout(false, false, true), false);
-  assert.equal(stacksComposerLayout(false, true, false), false);
-  assert.equal(stacksComposerLayout(false, true, true), true);
-  // Quote mode always stacks: it is a short excerpt, whichever platform shows it.
-  assert.equal(stacksComposerLayout(true, false, false), true);
-  assert.equal(stacksComposerLayout(true, true, false), true);
 });
 
 // composerKeyAction's state from the composer's own names (the cases below were written

@@ -107,6 +107,8 @@ interface Props {
   isStreaming: boolean;
   /** Text-only composer without the session controls or outer spacing. */
   compact?: boolean;
+  /** The small floating chat dock: no controls row, and the send button moves to the last line under the draft. */
+  dockCompact?: boolean;
   model?: { provider: string; modelId: string } | null;
   isAutoModelSelection?: boolean;
   modelNames?: Record<string, string>;
@@ -228,18 +230,6 @@ export const RUN_END_CLICK_GUARD_MS = 600;
  */
 export function isRunEndStrayClick(detail: number, msSinceRunEnd: number): boolean {
   return detail > 0 && msSinceRunEnd < RUN_END_CLICK_GUARD_MS;
-}
-
-/**
- * Whether the composer box stacks its draft above its buttons instead of sitting
- * them side by side. A phone has no room for the steer and follow-up buttons next
- * to the draft: in one row the two of them take more than half the width and the
- * placeholder is cut to "立即引导 / 排队后...". So while a run streams they move to
- * their own right-aligned row below the draft. Quote mode (`compact`) stacks for
- * its own reason: it is a short excerpt, not a full composer.
- */
-export function stacksComposerLayout(compact: boolean, isMobile: boolean, isStreaming: boolean): boolean {
-  return compact || (isMobile && isStreaming);
 }
 
 function QueuedMessageRow({ kind, text }: { kind: "steer" | "follow-up"; text: string }) {
@@ -476,6 +466,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
   cwd,
   onAttachFiles,
   compact = false,
+  dockCompact = false,
 }: Props, ref) {
   const { t, locale } = useI18n();
   const { fontSize } = useChatAppearance();
@@ -1076,7 +1067,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     : t(slashQuery ? "chat.matches" : "chat.commands", { count: filteredSlashCommands.length });
   const hasInputText = Boolean(value.trim());
   const canQueueStreamingMessage = hasInputText || attachedImages.length > 0 || attachedReferences.length > 0;
-  const stackedComposer = stacksComposerLayout(compact, isMobile, isStreaming);
+  // Every composer stacks its draft above a last row holding the buttons: the
+  // draft keeps the full width instead of leaving a blank column beside the send button.
+  const stackedComposer = true;
   // Warn when images are attached but the selected model is known not to accept
   // image input (#584), including a resolved default. Unknown models stay silent.
   const showImageUnsupportedWarning = (
@@ -1856,7 +1849,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         padding: compact ? 0 : "0 16px 8px",
         // The transcript's right side: its 16px padding, the ChatMinimap's 36px
         // on a desktop, and its scrollbar's gutter, measured by ChatWindow (#1991).
-        paddingRight: compact ? 0 : `calc(${isMobile ? 16 : 52}px + var(--chat-scrollbar, 0px))`,
+        paddingRight: compact ? 0 : dockCompact
+          ? `calc(16px + var(--chat-scrollbar, 0px))`
+          : `calc(${isMobile ? 16 : 52}px + var(--chat-scrollbar, 0px))`,
         opacity: builtinCommandPending ? 0.5 : 1,
         transition: "opacity 0.15s",
       }}
@@ -2605,6 +2600,32 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             }}
           />
 
+          <div style={dockCompact
+            ? { display: "flex", alignItems: "center", gap: 6, flexShrink: 0, minWidth: 0 }
+            : { display: "contents" }}>
+          {dockCompact && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              title={t("chat.attachFiles")}
+              aria-label={t("chat.attachFiles")}
+              style={{
+                flexShrink: 0,
+                display: "flex", alignItems: "center", justifyContent: "center",
+                width: 30, height: 30, padding: 0,
+                background: "none", border: "none", borderRadius: 8,
+                color: attachedImages.length ? "var(--accent)" : "var(--text-muted)",
+                cursor: "pointer",
+              }}
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                <circle cx="8.5" cy="8.5" r="1.5" />
+                <polyline points="21 15 16 10 5 21" />
+              </svg>
+            </button>
+          )}
+          {dockCompact && <div style={{ flex: 1 }} />}
           {isStreaming && !bashMode ? (
             <div style={{ display: "flex", alignItems: "stretch", gap: 6, flexShrink: 0, alignSelf: "flex-end" }}>
               {onSideChat && (
@@ -2709,6 +2730,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             </button>
           )}
           </div>
+          </div>
         </div>
 
         {/* Bash mode status label */}
@@ -2719,7 +2741,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         )}
 
         {/* Bottom bar: left | center (context) | right */}
-        {!compact && <div className="chat-input-controls" style={{
+        {!compact && !dockCompact && <div className="chat-input-controls" style={{
           marginTop: isMobile ? 4 : 8,
           display: isMobile ? "grid" : "flex",
           gridTemplateColumns: isMobile ? "minmax(0, 1fr) auto" : undefined,

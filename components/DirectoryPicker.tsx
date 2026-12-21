@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
+import { GitHubCloneDialog } from "./GitHubCloneDialog";
 
 interface DirectoryEntry {
   name: string;
@@ -112,9 +113,11 @@ interface Props {
   initialPath?: string;
   busy?: boolean;
   error?: string | null;
+  /** Offer cloning a GitHub repository into the listed folder as an alternative to picking one. */
+  githubClone?: boolean;
 }
 
-export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false, error }: Props) {
+export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false, error, githubClone = false }: Props) {
   const { t } = useI18n();
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const [currentPath, setCurrentPath] = useState("");
@@ -125,6 +128,7 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(false);
   const [directoryName, setDirectoryName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -251,14 +255,14 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
         // dismisses the picker.
         const pressedBackdrop = backdropPressRef.current;
         backdropPressRef.current = false;
-        if (pressedBackdrop && event.target === event.currentTarget && !busy) onCancel();
+        if (pressedBackdrop && event.target === event.currentTarget && !busy && !cloneOpen) onCancel();
       }}
       onPointerCancel={() => {
         backdropPressRef.current = false;
       }}
       onKeyDown={(event) => {
         if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-        if (event.key === "Escape" && !busy) onCancel();
+        if (event.key === "Escape" && !busy && !cloneOpen) onCancel();
       }}
       style={{ position: "fixed", inset: 0, zIndex: 1300, display: "flex", alignItems: "center", justifyContent: "center", background: "rgba(0,0,0,0.35)" }}
     >
@@ -269,11 +273,11 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
           </div>
           <button
             type="button"
-            onClick={onCancel}
-            disabled={busy}
+            onClick={() => { if (!cloneOpen) onCancel(); }}
+            disabled={busy || cloneOpen}
             title={t("i18n.close")}
             aria-label={t("i18n.close")}
-            style={{ padding: "2px 6px", border: 0, background: "none", color: "var(--text-muted)", fontSize: 20, lineHeight: 1, cursor: busy ? "default" : "pointer", opacity: busy ? 0.5 : 1 }}
+            style={{ padding: "2px 6px", border: 0, background: "none", color: "var(--text-muted)", fontSize: 20, lineHeight: 1, cursor: busy || cloneOpen ? "default" : "pointer", opacity: busy || cloneOpen ? 0.5 : 1 }}
           >
             ×
           </button>
@@ -360,18 +364,33 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
         </div>
 
         <div className="directory-picker-footer" style={{ display: "flex", justifyContent: "flex-end", alignItems: "center", gap: 10, flexShrink: 0, padding: "10px 18px", borderTop: "1px solid var(--border)" }}>
-          <button
-            className="directory-picker-action"
-            type="button"
-            onClick={() => {
-              setCreateOpen(true);
-              setCreateError(null);
-            }}
-            disabled={!canCreate}
-            style={{ ...secondaryActionStyle, marginRight: "auto", opacity: canCreate ? 1 : 0.6, cursor: canCreate ? "pointer" : "default" }}
-          >
-            {t("directoryPicker.newDirectory")}
-          </button>
+          <div style={{ display: "flex", alignItems: "center", gap: 8, marginRight: "auto" }}>
+            <button
+              className="directory-picker-action"
+              type="button"
+              onClick={() => {
+                setCreateOpen(true);
+                setCreateError(null);
+              }}
+              disabled={!canCreate}
+              style={{ ...secondaryActionStyle, opacity: canCreate ? 1 : 0.6, cursor: canCreate ? "pointer" : "default" }}
+            >
+              {t("directoryPicker.newDirectory")}
+            </button>
+            {githubClone && (
+              <button
+                className="directory-picker-action directory-picker-clone"
+                type="button"
+                data-directory-clone="true"
+                onClick={() => setCloneOpen(true)}
+                disabled={!canCreate}
+                title={t("directoryPicker.cloneFromGithub")}
+                style={{ ...secondaryActionStyle, opacity: canCreate ? 1 : 0.6, cursor: canCreate ? "pointer" : "default" }}
+              >
+                {t("directoryPicker.cloneFromGithub")}
+              </button>
+            )}
+          </div>
           <button className="directory-picker-action" type="button" onClick={onCancel} disabled={busy} style={{ ...secondaryActionStyle, cursor: busy ? "default" : "pointer" }}>{t("i18n.cancel")}</button>
           <button
             className="directory-picker-action"
@@ -384,6 +403,17 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
             {busy ? t("i18n.checking") : t("directoryPicker.selectThisFolder")}
           </button>
         </div>
+
+        {cloneOpen && (
+          <GitHubCloneDialog
+            parentPath={currentPath}
+            onClose={() => { if (!busy) setCloneOpen(false); }}
+            onAdd={(path) => {
+              setCloneOpen(false);
+              onSelect(path);
+            }}
+          />
+        )}
 
         {createOpen && (
           <div

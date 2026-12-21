@@ -1,8 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
+import { FloatingSmallChatContext } from "./floating-chat-context";
 import {
   clampFloatingChatPosition,
   FLOATING_CHAT_KEY,
@@ -13,6 +14,7 @@ import {
 
 const PANEL_WIDTH = 400;
 const PANEL_HEIGHT = 560;
+const LARGE_MARGIN = 12;
 const EDGE = 16;
 const BALL_SIZE = 48;
 
@@ -55,7 +57,14 @@ export function FloatingChatDock({ floating, running, children }: Props) {
   const dragRef = useRef<DragState | null>(null);
   const positionRef = useRef<FloatingChatPosition>({ x: null, y: null });
   const [position, setPosition] = useState<FloatingChatPosition>({ x: null, y: null });
+  // Where the ball sits while collapsed: the window's bottom-right corner at the
+  // moment it was minimized, so it stays where the chat was. A dragged ball moves
+  // the spot a re-expanded window opens at.
+  const ballPositionRef = useRef<{ x: number; y: number } | null>(null);
+  const [ballPosition, setBallPosition] = useState<{ x: number; y: number } | null>(null);
+  const ballDraggedRef = useRef(false);
   const [collapsed, setCollapsed] = useState(false);
+  const [maximized, setMaximized] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   const rememberPosition = () => {
@@ -74,15 +83,21 @@ export function FloatingChatDock({ floating, running, children }: Props) {
     } catch { /* storage is optional */ }
   }, []);
 
-  // Every maximize starts with the chat open; collapsing is for the visit only.
-  useEffect(() => {
-    if (!floating) setCollapsed(false);
-  }, [floating]);
-
   // Keep the remembered spot on screen after the window changes size or the dock starts floating.
   useEffect(() => {
     if (!floating) return;
     const clamp = () => {
+      const viewport = { width: window.innerWidth, height: window.innerHeight };
+      if (collapsed) {
+        const current = ballPositionRef.current;
+        if (!current) return;
+        const next = clampFloatingChatPosition(current, { width: BALL_SIZE, height: BALL_SIZE }, viewport);
+        if (next.x === current.x && next.y === current.y) return;
+        ballPositionRef.current = next;
+        setBallPosition(next);
+        return;
+      }
+      if (maximized) return;
       const current = positionRef.current;
       const dock = dockRef.current;
       if (!dock || current.x === null || current.y === null) return;
@@ -90,7 +105,7 @@ export function FloatingChatDock({ floating, running, children }: Props) {
       const next = clampFloatingChatPosition(
         { x: current.x, y: current.y },
         { width: rect.width, height: rect.height },
-        { width: window.innerWidth, height: window.innerHeight },
+        viewport,
       );
       if (next.x === current.x && next.y === current.y) return;
       positionRef.current = next;
@@ -99,10 +114,10 @@ export function FloatingChatDock({ floating, running, children }: Props) {
     clamp();
     window.addEventListener("resize", clamp);
     return () => window.removeEventListener("resize", clamp);
-  }, [floating, collapsed]);
+  }, [floating, collapsed, maximized]);
 
   const beginDrag = (event: ReactPointerEvent<HTMLElement>, ball: boolean) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || maximized) return;
     const dock = dockRef.current;
     if (!dock) return;
     const rect = dock.getBoundingClientRect();
@@ -124,16 +139,68 @@ export function FloatingChatDock({ floating, running, children }: Props) {
   const handleDragStart = (event: ReactPointerEvent<HTMLDivElement>) => beginDrag(event, false);
   const handleBallPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => beginDrag(event, true);
 
+  const expandFromBall = () => {
+    const ball = ballPositionRef.current;
+    if (ballDraggedRef.current && ball) {
+      const height = Math.min(PANEL_HEIGHT, Math.max(BALL_SIZE, window.innerHeight - EDGE * 2));
+      const next = clampFloatingChatPosition(
+        ball,
+        { width: PANEL_WIDTH, height },
+        { width: window.innerWidth, height: window.innerHeight },
+      );
+      positionRef.current = next;
+      setPosition(next);
+      rememberPosition();
+      ballDraggedRef.current = false;
+    }
+    setCollapsed(false);
+  };
+
+  // Minimize to a ball at the window's bottom-right corner, not at its top-left:
+  // the ball stays where the chat just was, and re-expanding without dragging it
+  // puts the chat back exactly where it was.
+  const collapseToBall = useCallback(() => {
+    const rect = dockRef.current?.getBoundingClientRect();
+    const raw = rect
+      ? { x: rect.right - BALL_SIZE, y: rect.bottom - BALL_SIZE }
+      : { x: window.innerWidth - EDGE - BALL_SIZE, y: window.innerHeight - EDGE - BALL_SIZE };
+    const next = clampFloatingChatPosition(
+      raw,
+      { width: BALL_SIZE, height: BALL_SIZE },
+      { width: window.innerWidth, height: window.innerHeight },
+    );
+    ballPositionRef.current = next;
+    setBallPosition(next);
+    ballDraggedRef.current = false;
+    setMaximized(false);
+    setCollapsed(true);
+  }, []);
+
+  // Every full-width visit (the monitor button or the panel's full-width toggle)
+  // enters with the chat already minimized to its ball, not as a small dialog.
+  // Leaving full-width (or the next visit) resets the local dock state.
+  useEffect(() => {
+    if (floating) {
+      collapseToBall();
+      return;
+    }
+    setCollapsed(false);
+    setMaximized(false);
+    ballPositionRef.current = null;
+    ballDraggedRef.current = false;
+    setBallPosition(null);
+  }, [floating, collapseToBall]);
+
   const endDrag = (activateBall: boolean) => {
     const drag = dragRef.current;
     dragRef.current = null;
     setDragging(false);
     if (!drag) return;
     if (activateBall && drag.ball && !drag.moved) {
-      setCollapsed(false);
+      expandFromBall();
       return;
     }
-    if (drag.moved) rememberPosition();
+    if (drag.moved && !drag.ball) rememberPosition();
   };
 
   // Pointer capture does not survive crossing the preview iframe, so a
@@ -155,8 +222,14 @@ export function FloatingChatDock({ floating, running, children }: Props) {
       { width: drag.width, height: drag.height },
       { width: window.innerWidth, height: window.innerHeight },
     );
-    positionRef.current = next;
-    setPosition(next);
+    if (drag.ball) {
+      ballPositionRef.current = next;
+      setBallPosition(next);
+      ballDraggedRef.current = true;
+    } else {
+      positionRef.current = next;
+      setPosition(next);
+    }
   };
 
   const handleDragEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -172,6 +245,19 @@ export function FloatingChatDock({ floating, running, children }: Props) {
   };
 
   const anchored = position.x === null || position.y === null;
+  const floatingSmall = floating && !collapsed && !maximized;
+  const headerButtonStyle: CSSProperties = {
+    display: "grid",
+    placeItems: "center",
+    width: 26,
+    height: 26,
+    borderRadius: 6,
+    border: "none",
+    background: "transparent",
+    color: "var(--text-muted)",
+    cursor: "pointer",
+    flexShrink: 0,
+  };
   const rootStyle: CSSProperties = !floating ? {
     flex: 1,
     display: "flex",
@@ -181,11 +267,27 @@ export function FloatingChatDock({ floating, running, children }: Props) {
   } : collapsed ? {
     position: "fixed",
     zIndex: 300,
-    right: anchored ? EDGE : undefined,
-    bottom: anchored ? EDGE : undefined,
-    ...(anchored ? {} : { left: position.x ?? 0, top: position.y ?? 0 }),
+    ...(ballPosition
+      ? { left: ballPosition.x, top: ballPosition.y }
+      : { right: EDGE, bottom: EDGE }),
     width: BALL_SIZE,
     height: BALL_SIZE,
+  } : maximized ? {
+    position: "fixed",
+    zIndex: 300,
+    // Below the right panel's own tab bar, so its restore/hide buttons stay reachable.
+    top: `calc(var(--top-bar-height) + env(safe-area-inset-top, 0px) + ${LARGE_MARGIN}px)`,
+    right: LARGE_MARGIN,
+    bottom: LARGE_MARGIN,
+    width: "40vw",
+    maxWidth: `calc(100vw - ${LARGE_MARGIN * 2}px)`,
+    display: "flex",
+    flexDirection: "column",
+    overflow: "hidden",
+    background: "var(--bg)",
+    border: "1px solid var(--border)",
+    borderRadius: 12,
+    boxShadow: "0 16px 48px rgba(0, 0, 0, 0.28)",
   } : {
     position: "fixed",
     zIndex: 300,
@@ -210,12 +312,13 @@ export function FloatingChatDock({ floating, running, children }: Props) {
       ref={dockRef}
       data-floating-chat={floating ? "true" : undefined}
       data-floating-chat-collapsed={floating && collapsed ? "true" : undefined}
+      data-floating-chat-maximized={floating && maximized ? "true" : undefined}
       style={rootStyle}
     >
       {floating && !collapsed && (
         <div
           data-floating-chat-handle="true"
-          onPointerDown={handleDragStart}
+          onPointerDown={maximized ? undefined : handleDragStart}
           onPointerMove={handleDragMove}
           onPointerUp={handleDragEnd}
           onPointerCancel={handleDragCancel}
@@ -228,7 +331,7 @@ export function FloatingChatDock({ floating, running, children }: Props) {
             padding: "0 6px 0 12px",
             background: "var(--bg-panel)",
             borderBottom: "1px solid var(--border)",
-            cursor: "grab",
+            cursor: maximized ? "default" : "grab",
             touchAction: "none",
             userSelect: "none",
           }}
@@ -239,21 +342,25 @@ export function FloatingChatDock({ floating, running, children }: Props) {
           <button
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => setCollapsed(true)}
+            onClick={() => setMaximized((value) => !value)}
+            title={t(maximized ? "chat.floatingRestore" : "chat.floatingMaximize")}
+            aria-label={t(maximized ? "chat.floatingRestore" : "chat.floatingMaximize")}
+            aria-pressed={maximized}
+            style={headerButtonStyle}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d={maximized
+                ? "M9 3v6H3m12-6v6h6M9 21v-6H3m12 6v-6h6M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"
+                : "M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6"} />
+            </svg>
+          </button>
+          <button
+            type="button"
+            onPointerDown={(event) => event.stopPropagation()}
+            onClick={collapseToBall}
             title={t("chat.floatingCollapse")}
             aria-label={t("chat.floatingCollapse")}
-            style={{
-              display: "grid",
-              placeItems: "center",
-              width: 26,
-              height: 26,
-              borderRadius: 6,
-              border: "none",
-              background: "transparent",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-              flexShrink: 0,
-            }}
+            style={headerButtonStyle}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M5 12h14" />
@@ -262,13 +369,15 @@ export function FloatingChatDock({ floating, running, children }: Props) {
         </div>
       )}
       <div style={{ display: floating && collapsed ? "none" : "flex", flex: 1, flexDirection: "column", minHeight: 0, minWidth: 0, overflow: "hidden" }}>
-        {children}
+        <FloatingSmallChatContext.Provider value={floatingSmall}>
+          {children}
+        </FloatingSmallChatContext.Provider>
       </div>
       {floating && collapsed && (
         <button
           type="button"
           onPointerDown={handleBallPointerDown}
-          onClick={() => setCollapsed(false)}
+          onClick={expandFromBall}
           title={t("chat.floatingExpand")}
           aria-label={t("chat.floatingExpand")}
           style={{

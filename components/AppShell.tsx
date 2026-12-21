@@ -13,6 +13,7 @@ import { ChatSearchPage, type ChatSearchOpenTarget } from "./ChatSearchPage";
 import { ChatSearchPanel, type ChatSearchSeed } from "./ChatSearchPanel";
 import { ChatWindow } from "./ChatWindow";
 import { FloatingChatDock } from "./FloatingChatDock";
+import { CtrlZoneHost } from "./CtrlZoneHost";
 import { EMPTY_CHAT_TOOLBAR_STATE, type ChatToolbarFeed } from "@/lib/chat-toolbar-feed";
 import { NewSessionContextBar, type NewSessionContextControl } from "./NewSessionContextBar";
 import { GetStarted } from "./GetStarted";
@@ -33,7 +34,19 @@ import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
 import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
-import { newPreviewTab, PREVIEW_TABS_KEY, restorePreviewTabs, type PreviewTab } from "./preview-tab-state";
+import {
+  applyPreviewProbe,
+  newPreviewTab,
+  parseSharedPreviewTabs,
+  PREVIEW_TABS_KEY,
+  PREVIEW_TABS_SHARED_KEY,
+  previewPanelOpenOnRestore,
+  previewTabForProject,
+  readPreviewTabsForRestore,
+  restorePreviewTabs,
+  updateSharedPreviewTabs,
+  type PreviewTab,
+} from "./preview-tab-state";
 import { previewTabTitle } from "@/lib/preview-url";
 import { listProjects, mergeProjects, projectHistory, projectSwitchTarget, type ProjectSummary } from "@/lib/project-controls";
 import { useAddedProjects } from "@/hooks/useAddedProjects";
@@ -746,6 +759,9 @@ export function AppShell() {
   const [terminalsRestored, setTerminalsRestored] = useState(false);
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
   const [previewTabsRestored, setPreviewTabsRestored] = useState(false);
+  // The preview tabs this page has already merged into the browser-wide memory:
+  // only real changes are written there, so another tab's previews are never wiped.
+  const savedPreviewTabsRef = useRef<PreviewTab[]>([]);
   // A preview tab whose dev server answers only on this computer's loopback: its address, for the panel's notice.
   const [previewBlockedUrls, setPreviewBlockedUrls] = useState<Record<string, string>>({});
   // Subagent tabs remain open within a project; side tabs follow their main session.
@@ -813,22 +829,65 @@ export function AppShell() {
   }, [panelStripIds]);
 
   useEffect(() => {
+    let disposed = false;
+    let restoredPreviews: PreviewTab[] = [];
+    let savedTerminals: ReturnType<typeof restoreTerminalTabs> = { tabs: [], activeId: null, open: false };
+    let savedPreviews: ReturnType<typeof restorePreviewTabs> = { tabs: [], activeId: null, open: false };
     try {
-      const saved = restoreTerminalTabs(window.sessionStorage.getItem(TERMINAL_TABS_KEY));
-      const savedPreviews = restorePreviewTabs(window.sessionStorage.getItem(PREVIEW_TABS_KEY));
-      setTerminalTabs(saved.tabs);
-      setPreviewTabs(savedPreviews.tabs);
-      if (saved.activeId) {
-        setActiveFileTabId(saved.activeId);
-        setRightPanelOpen(saved.open);
-      } else if (savedPreviews.activeId) {
-        setActiveFileTabId(savedPreviews.activeId);
-        setRightPanelOpen(savedPreviews.open);
-      }
+      savedTerminals = restoreTerminalTabs(window.sessionStorage.getItem(TERMINAL_TABS_KEY));
+      setTerminalTabs(savedTerminals.tabs);
     } catch { /* storage is optional */ }
+    try {
+      savedPreviews = readPreviewTabsForRestore(window.sessionStorage, window.localStorage);
+      restoredPreviews = savedPreviews.tabs;
+      savedPreviewTabsRef.current = savedPreviews.tabs;
+      setPreviewTabs(savedPreviews.tabs);
+    } catch { /* storage is optional */ }
+    if (savedTerminals.activeId) {
+      setActiveFileTabId(savedTerminals.activeId);
+      setRightPanelOpen(savedTerminals.open);
+    } else if (savedPreviews.activeId) {
+      setActiveFileTabId(savedPreviews.activeId);
+      setRightPanelOpen(previewPanelOpenOnRestore(savedPreviews));
+    }
     setTerminalsRestored(true);
     setPreviewTabsRestored(true);
+    /* A dev server can stop/start or change its URL across a restart: ask once
+     * for every restored preview tab. Live → use the new address; loopbackOnly
+     * → show the notice; gone → clear the stale URL so the panel shows its
+     * empty prompt (在上方输入开发服务器地址。) instead of a dead iframe. */
+    for (const tab of restoredPreviews) {
+      if (!tab.cwd) continue;
+      void probePreview(tab.cwd).then((probed) => {
+        if (disposed) return;
+        setPreviewTabs((tabs) => applyPreviewProbe(tabs, tab.id, probed));
+        if (probed.loopbackOnly) {
+          setPreviewBlockedUrls((current) => ({ ...current, [tab.id]: probed.loopbackOnly as string }));
+        } else {
+          setPreviewBlockedUrls((current) => {
+            if (!(tab.id in current)) return current;
+            const next = { ...current };
+            delete next[tab.id];
+            return next;
+          });
+        }
+      }).catch(() => { /* probe failure: keep restored tab as-is */ });
+    }
+    return () => { disposed = true; };
   }, []);
+
+  // A project preview follows the open project: when the right panel is
+  // already showing a preview and the user switches projects, show that
+  // project's preview tab instead of leaving another project's page beside
+  // the chat. (With no preview tab for the new project, the monitor button
+  // opens its waiting preview.)
+  useEffect(() => {
+    if (!rightPanelOpen || !activeCwd) return;
+    const activePreview = previewTabs.find((tab) => tab.id === activeFileTabId);
+    if (!activePreview || activePreview.cwd === activeCwd) return;
+    const target = previewTabForProject(previewTabs, activeCwd);
+    if (target) setActiveFileTabId(target.id);
+  }, [activeCwd, activeFileTabId, previewTabs, rightPanelOpen]);
 
   useEffect(() => {
     if (!terminalsRestored) return;
@@ -843,6 +902,7 @@ export function AppShell() {
 
   useEffect(() => {
     if (!previewTabsRestored) return;
+    // This browser tab keeps its own full state for reloads.
     try {
       window.sessionStorage.setItem(PREVIEW_TABS_KEY, JSON.stringify({
         tabs: previewTabs.map(({ id, url, cwd }) => ({ id, url, cwd })),
@@ -850,6 +910,24 @@ export function AppShell() {
         open: rightPanelOpen,
       }));
     } catch { /* storage is optional */ }
+    // The browser-wide memory is merged per project: writing only this tab's
+    // changes keeps a preview tab open in another tab from being wiped by this
+    // one (a chat-only tab saves nothing there at all).
+    try {
+      const local = window.localStorage;
+      let existingRaw: string | null = null;
+      try { existingRaw = local.getItem(PREVIEW_TABS_SHARED_KEY); } catch { /* storage is optional */ }
+      const existing = existingRaw === null
+        ? { tabs: [], activeCwd: null }
+        : parseSharedPreviewTabs(existingRaw);
+      const activePreview = previewTabs.find((tab) => tab.id === activeFileTabId);
+      const activePreviewCwd = activePreview?.cwd ? activePreview.cwd : undefined;
+      const next = updateSharedPreviewTabs(existing, savedPreviewTabsRef.current, previewTabs, activePreviewCwd);
+      if (next !== existing || (existingRaw === null && next.tabs.length > 0)) {
+        local.setItem(PREVIEW_TABS_SHARED_KEY, JSON.stringify(next));
+      }
+    } catch { /* storage is optional */ }
+    savedPreviewTabsRef.current = previewTabs;
   }, [previewTabs, activeFileTabId, rightPanelOpen, previewTabsRestored]);
 
   const rememberSideTabs = useCallback((key: string) => {
@@ -1568,7 +1646,7 @@ export function AppShell() {
     const existing = previewTabs.find((tab) => tab.cwd === target);
     const tab = existing ?? newPreviewTab(target, url);
     if (!existing) setPreviewTabs((tabs) => [...tabs, tab]);
-    else if (!existing.url) setPreviewTabs((tabs) => tabs.map((item) => (item.id === tab.id ? { ...item, url } : item)));
+    else if (existing.url !== url) setPreviewTabs((tabs) => tabs.map((item) => (item.id === tab.id ? { ...item, url } : item)));
     setActiveFileTabId(tab.id);
     setRightPanelOpen(true);
     if (maximize) setRightPanelExpanded(true);
@@ -1588,16 +1666,11 @@ export function AppShell() {
   const handleOpenPreview = useCallback(async (cwd: string | null) => {
     const target = cwd ?? activeCwd;
     if (!target) return;
-    const existing = previewTabs.find((tab) => tab.cwd === target);
-    if (existing?.url) {
-      showPreviewTab(target, existing.url, "", true);
-      return;
-    }
     const probed = await probePreview(target);
     if (probed.url) showPreviewTab(target, probed.url, "", true);
     else if (probed.loopbackOnly) showPreviewTab(target, probed.loopbackOnly, probed.loopbackOnly, true);
     else showPreviewTab(target, "", "", true);
-  }, [previewTabs, activeCwd, showPreviewTab]);
+  }, [activeCwd, showPreviewTab]);
 
   const handlePreviewUrlChange = useCallback((id: string, url: string) => {
     setPreviewTabs((tabs) => tabs.map((tab) => (tab.id === id ? { ...tab, url } : tab)));
@@ -3700,6 +3773,8 @@ export function AppShell() {
           ) : null}
         </div>
       </FloatingChatDock>
+
+      <CtrlZoneHost previewUrls={previewTabs.map((tab) => tab.url)} />
 
       <div
         aria-hidden="true"

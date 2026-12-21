@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { rewriteLoopbackPreviewUrl } from "@/lib/preview-url";
+import { withPiWebHostBridge } from "@/lib/ctrlzone-preview-url";
 import type { PreviewTab } from "./preview-tab-state";
 
 interface Props {
@@ -30,6 +31,7 @@ export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
   // address, not the `localhost` the server-side probe sees.
   const remoteHost = typeof window === "undefined" ? "" : window.location.hostname;
   const shownUrl = blocked || !tab.url ? "" : rewriteLoopbackPreviewUrl(tab.url, remoteHost);
+  const frameUrl = withPiWebHostBridge(shownUrl);
 
   useEffect(() => {
     setBlocked(blockedUrl ?? "");
@@ -95,9 +97,10 @@ export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
         </div>
       ) : shownUrl ? (
         <iframe
-          key={shownUrl}
-          src={shownUrl}
+          key={frameUrl}
+          src={frameUrl}
           title={shownUrl}
+          allow="fullscreen; autoplay"
           style={{ display: "block", width: "100%", height: "100%", border: "none", background: "var(--bg)" }}
         />
       ) : (

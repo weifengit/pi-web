@@ -716,7 +716,7 @@ export function ProjectControls({
                           <button
                             type="button"
                             className="project-history-preview"
-                            onClick={() => { if (onOpenPreview && !missing) onOpenPreview(session.cwd || project.root); }}
+                            onClick={() => { if (onOpenPreview && !missing) { setOpen(false); onOpenPreview(session.cwd || project.root); } }}
                             disabled={!onOpenPreview || missing}
                             title={t("preview.open")}
                             aria-label={`${t("preview.open")}: ${sessionTitle}`}
@@ -813,6 +813,7 @@ export function ProjectControls({
           initialPath={ADD_PROJECT_START_PATH}
           busy={pickerBusy}
           error={pickerError}
+          githubClone
           onCancel={() => {
             if (!pickerBusy) {
               setPickerOpen(false);

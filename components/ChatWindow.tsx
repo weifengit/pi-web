@@ -43,6 +43,7 @@ import type { SessionReferenceTarget } from "@/lib/session-reference-target";
 import { MessageView } from "./MessageView";
 import { MarkdownBody } from "./MarkdownBody";
 import { ChatInput, type ChatInputHandle } from "./ChatInput";
+import { useFloatingSmallChat } from "./floating-chat-context";
 import { getUserMessageDraftImages, getUserMessageText } from "@/lib/composer-images";
 import { DirectoryPicker } from "./DirectoryPicker";
 import { GetStarted } from "./GetStarted";
@@ -359,6 +360,7 @@ const noop = () => {};
 export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, soundSettings, playingSound = null, onSoundSettingsChange, onPreviewSound, onStopSound, playDoneSound = () => {}, playFailSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
+  const floatingSmall = useFloatingSmallChat();
   const completionNotificationsEnabled = !isHiddenRelation(session?.relation);
 
   // A page load puts the caret in the main composer once it renders, as pi's TUI editor has
@@ -967,7 +969,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // content box is the gutter, fractional where zoom makes it so.
   const chatRootRef = useRef<HTMLDivElement | null>(null);
   const transcriptShown = !loading && !error && !isEmptyNew;
-  const showsMinimapRail = !isMobile && !isEmptyNew;
+  const showsMinimapRail = !isMobile && !isEmptyNew && !floatingSmall;
   useLayoutEffect(() => {
     const root = chatRootRef.current;
     const container = scrollContainerRef.current;
@@ -1116,6 +1118,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       onFollowUp={agentRunning ? handleFollowUp : undefined}
       onPromptWithStreamingBehavior={agentRunning ? handlePromptWithStreamingBehavior : undefined}
       isStreaming={sessionBusy}
+      dockCompact={floatingSmall}
       model={displayModelValue}
       isAutoModelSelection={isAutoModelSelection}
       modelNames={modelNames}
@@ -1238,7 +1241,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             top: 12,
             bottom: 12,
             left: 0,
-            right: isMobile ? 0 : CHAT_MINIMAP_WIDTH,
+            right: isMobile || floatingSmall ? 0 : CHAT_MINIMAP_WIDTH,
             zIndex: 40,
             display: "flex",
             // Toasts live in the top-right corner
@@ -1575,7 +1578,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
             not scroll yet, a scroll restore): the column stays put when it
             shows, and the composer's 52px keeps matching it (#1991). The
             minimap itself is the chat's full-height rail below. */}
-        {isMobile ? null : <div aria-hidden="true" data-chat-minimap-rail="true" style={{ width: CHAT_MINIMAP_WIDTH, flexShrink: 0 }} />}
+        {isMobile || floatingSmall ? null : <div aria-hidden="true" data-chat-minimap-rail="true" style={{ width: CHAT_MINIMAP_WIDTH, flexShrink: 0 }} />}
         </>}
       </div>
 
@@ -1595,7 +1598,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
               bottom: "100%",
               left: 0,
               // Centred over the transcript's column: the minimap and the scrollbar's gutter stay out.
-              right: `calc(${isMobile ? 0 : CHAT_MINIMAP_WIDTH}px + var(--chat-scrollbar, 0px))`,
+              right: `calc(${isMobile || floatingSmall ? 0 : CHAT_MINIMAP_WIDTH}px + var(--chat-scrollbar, 0px))`,
               display: "flex",
               justifyContent: "center",
               paddingBottom: 10,
@@ -1651,16 +1654,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
           </div>
         )}
         {chatInputElement}
-        {/* The status shelf ends at the minimap's rail, as the composer does. */}
-        <div style={{ flexShrink: 0, minWidth: 0, marginRight: showsMinimapRail ? CHAT_MINIMAP_WIDTH : 0 }}>
-          <ExtensionStatusBar
-            statuses={extensionStatuses}
-            widgets={extensionWidgets}
-            footer={extensionFooter}
-            onCommand={handleSend}
-            commandsDisabled={sessionBusy}
-          />
-        </div>
+        {/* The status shelf ends at the minimap's rail, as the composer does. The
+            small floating dock hides it: its composer keeps only the input and send row. */}
+        {!floatingSmall && (
+          <div style={{ flexShrink: 0, minWidth: 0, marginRight: showsMinimapRail ? CHAT_MINIMAP_WIDTH : 0 }}>
+            <ExtensionStatusBar
+              statuses={extensionStatuses}
+              widgets={extensionWidgets}
+              footer={extensionFooter}
+              onCommand={handleSend}
+              commandsDisabled={sessionBusy}
+            />
+          </div>
+        )}
       </div>
       {/* The minimap's rail runs the chat's full height, beside the composer
           as well as the transcript (#2088): the composer's right padding and
