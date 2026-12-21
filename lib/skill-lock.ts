@@ -132,8 +132,15 @@ export function annotateSkillsWithInstallInfo(
   const globalEntries = readSkillLock(globalLockPath);
   const projectEntries = readSkillLock(projectLockPath);
   // The skills CLI installs for pi into its own dirs up to 1.5.x and into the
-  // Agent Skills dirs (.agents/skills) since 1.7; pi loads both.
-  const globalSkillsRoots = [join(agentDir, "skills"), join(homeDir, ".agents", "skills")];
+  // Agent Skills dirs (.agents/skills) since 1.7; pi loads both. A parked copy in
+  // the sibling -off folder keeps its install source, so packages stay grouped.
+  const globalSkillsRoots = [
+    join(agentDir, "skills"),
+    join(homeDir, ".agents", "skills"),
+    join(homeDir, ".agents", "skills-off"),
+    join(homeDir, ".dsh", "skills"),
+    join(homeDir, ".dsh", "skills-off"),
+  ];
   const projectSkillsRoots = [join(cwd, ".pi", "skills"), join(cwd, ".agents", "skills")];
   const isWithinAny = (path: string, roots: string[]) => roots.some((root) => isWithin(path, root));
 

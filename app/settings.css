@@ -2972,3 +2972,182 @@ select.mcp-add-input {
   font-family: var(--font-mono);
   overflow-wrap: anywhere;
 }
+
+/* Skills master switches: presets and category switches above the list. */
+.skill-masters {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 8px;
+  max-height: 38%;
+  overflow: auto;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border);
+}
+
+.skill-masters-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.skill-masters-label {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.skill-masters-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.skill-master-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.2;
+}
+
+.skill-master-button:hover:not(:disabled),
+.skill-master-button:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.skill-master-button:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.skill-category-button[aria-pressed="true"],
+.skill-category-button[data-partial="true"] {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.skill-master-count {
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.skill-essential-mark {
+  flex-shrink: 0;
+  color: var(--accent);
+  font-size: 10px;
+}
+
+.skill-essential-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+/* Skills directory tree: scope group -> package (bundle / suite / installed) -> skill rows. */
+.skill-tree-branch-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.skill-tree-package {
+  display: flex;
+  flex-direction: column;
+}
+
+.skill-tree-package-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  padding: 3px 6px 3px 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.skill-tree-package-head > .config-sidebar-group-switch {
+  margin-left: auto;
+}
+
+.skill-tree-toggle {
+  display: grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  cursor: pointer;
+}
+
+.skill-tree-toggle:hover,
+.skill-tree-toggle:focus-visible {
+  color: var(--text);
+  outline: none;
+}
+
+.skill-tree-package-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-tree-package-kind {
+  flex-shrink: 0;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  color: var(--text-dim);
+  font-size: 9px;
+  line-height: 1.5;
+}
+
+.skill-tree-children {
+  display: flex;
+  flex-direction: column;
+  margin-left: 15px;
+  border-left: 1px solid var(--border);
+}
+
+.skill-tree-children .config-sidebar-item {
+  padding-left: 10px;
+}
+
+.skill-tree-extra {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 4px 8px 4px 10px;
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.skill-tree-extra .config-sidebar-text {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+}

@@ -102,15 +102,34 @@ export interface SkillUpdateResult {
   message?: string;
 }
 
+/** A skill package: several skills that belong together (a bundle folder or an install source). */
+export interface SkillPackageInfo {
+  /** Stable group key across live, parked and refreshed listings. */
+  id: string;
+  name: string;
+  /** `bundle`: one folder holding several skills and switched as one; `collection`/`install`: separately mounted skills of one source. */
+  kind: "bundle" | "collection" | "install";
+  /** True when members cannot be switched on or off separately. */
+  atomic: boolean;
+  /** Every skill name physically inside a bundle folder (loaded members included). */
+  contents?: string[];
+  path?: string;
+}
+
 export interface SkillInfo {
   name: string;
   description: string;
   filePath: string;
   baseDir: string;
   disableModelInvocation: boolean;
+  /** True when the skill was switched off by moving its folder into the shared `-off` folder. */
+  parked?: boolean;
+  package?: SkillPackageInfo;
   sourceInfo: {
     source?: string;
     scope?: string;
+    origin?: string;
+    baseDir?: string;
   };
   install?: SkillInstallInfo;
 }
@@ -127,10 +146,21 @@ export interface SkillContentResponse {
 
 /** One file of a bulk `PATCH /api/skills`; `error` means it was left as it was. */
 export interface SkillToggleResult {
+  /** The path the panel sent; after a parked move the skill now lives at `newFilePath`. */
   filePath: string;
+  /** Set when the switch moved the skill folder (into or out of `-off`). */
+  newFilePath?: string;
+  baseDir?: string;
+  parked?: boolean;
   error?: string;
-  /** `read_only`: the file the skill loads from could not be written. */
-  code?: "read_only";
+  /** `read_only`: the file or folder the skill loads from could not be changed. */
+  code?: "read_only" | "conflict";
+}
+
+/** One entry of `PATCH /api/skills` `targets`: the desired state per skill. */
+export interface SkillToggleTarget {
+  filePath: string;
+  disableModelInvocation: boolean;
 }
 
 export interface ProjectTrustStatus {

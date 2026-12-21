@@ -9,6 +9,7 @@ import type {
   SkillSearchResult,
   SkillsResponse,
   SkillToggleResult,
+  SkillToggleTarget,
   SkillUpdateResult,
   ProjectTrustStatus,
 } from "@/lib/api-types";
@@ -48,9 +49,18 @@ import {
 } from "./SettingsUi";
 import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
 import { MarkdownBody } from "./MarkdownBody";
-import type { Translate } from "@/lib/i18n/types";
+import type { MessageKey, Translate } from "@/lib/i18n/types";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
+import {
+  classifySkill,
+  isEssentialSkill,
+  presetEnablesSkill,
+  SKILL_CATEGORIES,
+  SKILL_PRESETS,
+  type SkillCategoryKey,
+  type SkillPresetId,
+} from "@/lib/skill-taxonomy";
 
 type SkillScope = "global" | "project" | "path";
 function sourceLabel(skill: Skill): SkillScope {
@@ -86,13 +96,176 @@ export function skillsToSwitch<
   return itemsToSwitch(skills, enabled, (skill) => !skill.disableModelInvocation);
 }
 
+/** The purpose category of a skill, as the category switches count it. */
+export function skillCategoryOf(skill: Pick<Skill, "name" | "description">): SkillCategoryKey {
+  return classifySkill(skill.name, skill.description ?? "");
+}
+
+export type SkillPlanTarget = SkillToggleTarget;
+type PlanSkill = Pick<Skill, "name" | "description" | "filePath" | "disableModelInvocation">
+  & Partial<Pick<Skill, "package">>;
+
+/**
+ * The switches a plan needs, as mixed-target PATCH entries. A bundle package
+ * (one folder holding several skills) is atomic: if any member's plan is
+ * defined, the whole bundle gets that state and only one representative is
+ * sent, because moving the folder switches every member together. An unchanged
+ * bundle or skill emits nothing.
+ */
+export function planSkillTargets<T extends PlanSkill>(
+  skills: T[],
+  desired: (skill: T) => boolean | undefined,
+): SkillPlanTarget[] {
+  const targets: SkillPlanTarget[] = [];
+  const handledAtomic = new Set<string>();
+  for (const skill of skills) {
+    const pkg = skill.package;
+    if (pkg?.atomic) {
+      if (handledAtomic.has(pkg.id)) continue;
+      handledAtomic.add(pkg.id);
+      const members = skills.filter((entry) => entry.package?.id === pkg.id);
+      const wanted = members
+        .map((member) => desired(member))
+        .filter((value): value is boolean => value !== undefined);
+      if (wanted.length === 0) continue;
+      const enable = wanted.some(Boolean);
+      if (members.every((member) => (!member.disableModelInvocation) === enable)) continue;
+      targets.push({ filePath: members[0].filePath, disableModelInvocation: !enable });
+      continue;
+    }
+    const enable = desired(skill);
+    if (enable === undefined) continue;
+    if (enable === !skill.disableModelInvocation) continue;
+    targets.push({ filePath: skill.filePath, disableModelInvocation: !enable });
+  }
+  return targets;
+}
+
+/**
+ * The switches a preset needs: all on, all off, minimal (essential skills) or
+ * an activity category (essential skills plus that category).
+ */
+export function presetTargets<T extends PlanSkill>(
+  skills: T[],
+  presetId: SkillPresetId,
+): SkillPlanTarget[] {
+  return planSkillTargets(skills, (skill) => presetEnablesSkill(skill, presetId));
+}
+
+/** The switches one category's master switch needs (only skills not already in that state). */
+export function categoryTargets<T extends PlanSkill>(
+  skills: T[],
+  category: SkillCategoryKey,
+  enabled: boolean,
+): SkillPlanTarget[] {
+  return planSkillTargets(skills, (skill) => skillCategoryOf(skill) === category ? enabled : undefined);
+}
+
+/** The switches a package's switch needs (all members on or off). */
+export function packageTargets<T extends PlanSkill>(
+  skills: T[],
+  packageId: string,
+  enabled: boolean,
+): SkillPlanTarget[] {
+  const members = skills.filter((skill) => skill.package?.id === packageId);
+  return planSkillTargets(members, () => enabled);
+}
+
+export interface SkillTreePackage {
+  id: string;
+  name: string;
+  kind: "bundle" | "collection" | "install";
+  atomic: boolean;
+  path?: string;
+  skills: Skill[];
+  /** Bundle contents that are not loaded as separate skills (shown muted under the package). */
+  extras: string[];
+}
+
+export interface SkillTreeGroup {
+  label: string;
+  packages: SkillTreePackage[];
+  skills: Skill[];
+  all: Skill[];
+}
+
+/**
+ * Build the directory tree's groups: scope groups, inside each the packages
+ * (bundles, collections, install packages) with their member rows, then the
+ * loose single skills.
+ */
+export function buildSkillTree(
+  skills: Skill[],
+  groups: ReadonlyArray<{ label: string; matches: (skill: Skill) => boolean }>,
+): SkillTreeGroup[] {
+  const tree: SkillTreeGroup[] = [];
+  for (const { label, matches } of groups) {
+    const groupSkills = skills.filter(matches);
+    if (groupSkills.length === 0) continue;
+    const packages: SkillTreePackage[] = [];
+    const byId = new Map<string, SkillTreePackage>();
+    const singles: Skill[] = [];
+    for (const skill of groupSkills) {
+      const pkg = skill.package;
+      if (!pkg) {
+        singles.push(skill);
+        continue;
+      }
+      let node = byId.get(pkg.id);
+      if (!node) {
+        node = {
+          id: pkg.id,
+          name: pkg.name,
+          kind: pkg.kind,
+          atomic: pkg.atomic,
+          ...(pkg.path ? { path: pkg.path } : {}),
+          skills: [],
+          extras: [],
+        };
+        byId.set(pkg.id, node);
+        packages.push(node);
+      }
+      node.skills.push(skill);
+    }
+    for (const node of packages) {
+      const loaded = new Set(node.skills.map((skill) => skill.name));
+      const contents = groupSkills.find((skill) => skill.package?.id === node.id)?.package?.contents ?? [];
+      node.extras = [...new Set(contents)].filter((name) => !loaded.has(name));
+    }
+    packages.sort((a, b) => a.name.localeCompare(b.name));
+    singles.sort((a, b) => a.name.localeCompare(b.name));
+    tree.push({ label, packages, skills: singles, all: groupSkills });
+  }
+  return tree;
+}
+
+/** Applies a mixed-target PATCH's results; a refused skill keeps its state and path. */
+export function applySkillTargetResults<
+  T extends Pick<Skill, "filePath" | "disableModelInvocation"> & Partial<Pick<Skill, "baseDir" | "parked">>,
+>(skills: T[], targets: readonly SkillPlanTarget[], results: readonly SkillToggleResult[]): T[] {
+  const desired = new Map(targets.map((target) => [target.filePath, target.disableModelInvocation]));
+  const byPath = new Map(results.map((result) => [result.filePath, result]));
+  return skills.map((skill) => {
+    const result = byPath.get(skill.filePath);
+    const disable = desired.get(skill.filePath);
+    if (!result || result.error || disable === undefined) return skill;
+    return {
+      ...skill,
+      disableModelInvocation: disable,
+      ...(result.newFilePath ? { filePath: result.newFilePath, baseDir: result.baseDir ?? skill.baseDir } : {}),
+      ...(result.parked !== undefined ? { parked: result.parked } : {}),
+    };
+  });
+}
+
 /** Applies a bulk toggle's results; a skill whose file reported an error keeps its state. */
 export function applySkillToggleResults<
-  T extends Pick<Skill, "filePath" | "disableModelInvocation">,
+  T extends Pick<Skill, "filePath" | "disableModelInvocation"> & Partial<Pick<Skill, "baseDir" | "parked">>,
 >(skills: T[], results: SkillToggleResult[], disableModelInvocation: boolean): T[] {
-  const changed = new Set(results.filter((result) => !result.error).map((result) => result.filePath));
-  return skills.map((skill) =>
-    changed.has(skill.filePath) ? { ...skill, disableModelInvocation } : skill,
+  return applySkillTargetResults(
+    skills,
+    results.map((result) => ({ filePath: result.filePath, disableModelInvocation })),
+    results,
   );
 }
 
@@ -100,6 +273,36 @@ export function applySkillToggleResults<
 export function skillToggleError(result: Pick<SkillToggleResult, "error" | "code">, t: Translate): string | undefined {
   return result.code === "read_only" ? t("skills.readOnly") : result.error;
 }
+
+const PRESET_LABELS: Record<SkillPresetId, MessageKey> = {
+  allOn: "skills.preset.allOn",
+  allOff: "skills.preset.allOff",
+  minimal: "skills.preset.minimal",
+  ppt: "skills.preset.ppt",
+  report: "skills.preset.report",
+  video: "skills.preset.video",
+  research: "skills.preset.research",
+};
+
+const CATEGORY_LABELS: Record<SkillCategoryKey, MessageKey> = {
+  ocr_doc: "skills.category.ocr_doc",
+  ppt: "skills.category.ppt",
+  image: "skills.category.image",
+  research: "skills.category.research",
+  data: "skills.category.data",
+  consult: "skills.category.consult",
+  video: "skills.category.video",
+  dev: "skills.category.dev",
+  meta: "skills.category.meta",
+  life: "skills.category.life",
+  other: "skills.category.other",
+};
+
+const PACKAGE_KIND_LABELS: Record<SkillTreePackage["kind"], MessageKey> = {
+  bundle: "skills.packageKind.bundle",
+  collection: "skills.packageKind.collection",
+  install: "skills.packageKind.install",
+};
 
 /**
  * One line of the footer's diagnostics, worded as the Plugins panel words its
@@ -250,6 +453,9 @@ function SkillDetail({
             <span className="config-detail-path">
               {label === "project" ? displayPathWithin(skill.filePath, cwd) : shortenPath(skill.filePath)}
             </span>
+            {isEssentialSkill(skill.name) && (
+              <span className="skill-essential-tag">{t("skills.essential")}</span>
+            )}
           </ConfigDetailHeaderInfo>
           <ConfigDetailActions>
             <ConfigSwitch
@@ -263,7 +469,7 @@ function SkillDetail({
         <div className="skill-detail-status-row">
           {!enabled && (
             <span style={{ fontSize: 11, color: "var(--text-dim)" }}>
-              {t("i18n.hiddenButInvocable")}
+              {skill.parked ? t("skills.parkedNote") : t("i18n.hiddenButInvocable")}
             </span>
           )}
           {saveError && (
@@ -680,6 +886,8 @@ export function SkillsConfig({
   // The group switch that is running, and what the last one left undone.
   const [bulkGroup, setBulkGroup] = useState<string | null>(null);
   const [groupStatus, setGroupStatus] = useState<{ group: string; error: string } | null>(null);
+  const [masterStatus, setMasterStatus] = useState<{ group: string; error: string } | null>(null);
+  const [collapsedPackages, setCollapsedPackages] = useState<Set<string>>(() => new Set());
   const [addMode, setAddMode] = useState(false);
   const [updateStatuses, setUpdateStatuses] = useState<Record<string, SkillUpdateResult>>({});
   const [checkingUpdates, setCheckingUpdates] = useState<Set<string>>(new Set());
@@ -688,8 +896,8 @@ export function SkillsConfig({
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [projectResourcesLoaded, setProjectResourcesLoaded] = useState(true);
 
-  const loadSkills = useCallback(async () => {
-    setLoading(true);
+  const loadSkills = useCallback(async (silent = false) => {
+    if (!silent) setLoading(true);
     setError(null);
     try {
       const res = await fetch(`/api/skills?cwd=${encodeURIComponent(cwd)}`);
@@ -708,7 +916,7 @@ export function SkillsConfig({
       setError(String(e));
       return [];
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, [cwd]);
 
@@ -824,6 +1032,27 @@ export function SkillsConfig({
     setSaveError(null);
     setGroupStatus(null);
     try {
+      if (skill.package?.atomic) {
+        // A bundle folder cannot split its skills: switching any member
+        // switches the whole package through one representative target, then
+        // the list reloads for every member's new path and state.
+        const targets = packageTargets(skills, skill.package.id, next);
+        if (targets.length > 0) {
+          const res = await fetch("/api/skills", {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ cwd, targets }),
+          });
+          const d = await readJsonOrThrow<{ results?: SkillToggleResult[] }>(res);
+          const failure = d.results?.find((result) => result.error);
+          if (failure) {
+            setSaveError(skillToggleError(failure, t) ?? failure.error ?? `HTTP ${res.status}`);
+            return;
+          }
+        }
+        await loadSkills(true);
+        return;
+      }
       const res = await fetch("/api/skills", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
@@ -833,18 +1062,27 @@ export function SkillsConfig({
           disableModelInvocation: next,
         }),
       });
-      const d = (await res.json()) as { success?: boolean } & Pick<SkillToggleResult, "error" | "code">;
+      const d = (await res.json()) as {
+        success?: boolean;
+        newFilePath?: string;
+        baseDir?: string;
+        parked?: boolean;
+      } & Pick<SkillToggleResult, "error" | "code">;
       if (!res.ok || d.error) {
         setSaveError(skillToggleError(d, t) ?? `HTTP ${res.status}`);
         return;
       }
-      setSkills((prev) =>
-        prev.map((s) =>
-          s.filePath === skill.filePath
-            ? { ...s, disableModelInvocation: next }
-            : s,
-        ),
-      );
+      setSkills((prev) => applySkillTargetResults(
+        prev,
+        [{ filePath: skill.filePath, disableModelInvocation: next }],
+        [{
+          filePath: skill.filePath,
+          ...(d.newFilePath ? { newFilePath: d.newFilePath, baseDir: d.baseDir, parked: d.parked } : {}),
+        }],
+      ));
+      if (d.newFilePath) {
+        setSelected((current) => (current === skill.filePath ? d.newFilePath! : current));
+      }
     } catch (e) {
       setSaveError(String(e));
     } finally {
@@ -854,35 +1092,51 @@ export function SkillsConfig({
         return n;
       });
     }
-  }, [cwd, t]);
+  }, [cwd, t, loadSkills, skills]);
 
-  // One PATCH for the whole group: each file is edited on its own and
-  // reported separately, so the skills the route refuses keep their state and
-  // are named under the group heading while the rest switch.
-  const setGroupSkills = useCallback(async (group: string, groupSkills: Skill[], enabled: boolean) => {
-    const targets = skillsToSwitch(groupSkills, enabled);
+  // One PATCH for a set of skills (a sidebar group, a preset or a category
+  // master switch): each file is changed on its own and reported separately,
+  // so the skills the route refuses keep their state and are named while the
+  // rest switch.
+  const applySkillPlan = useCallback(async (
+    statusKey: string,
+    targets: SkillPlanTarget[],
+    sourceSkills: Skill[],
+    setStatus: (status: { group: string; error: string } | null) => void,
+  ) => {
     if (targets.length === 0) return;
-    const filePaths = targets.map((skill) => skill.filePath);
-    const disableModelInvocation = !enabled;
+    const filePaths = targets.map((target) => target.filePath);
     setToggling((current) => new Set([...current, ...filePaths]));
-    setBulkGroup(group);
+    setBulkGroup(statusKey);
     setSaveError(null);
-    setGroupStatus(null);
+    setStatus(null);
     try {
       const res = await fetch("/api/skills", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ cwd, filePaths, disableModelInvocation }),
+        body: JSON.stringify({ cwd, targets }),
       });
       const d = await readJsonOrThrow<{ results?: SkillToggleResult[] }>(res);
       if (!d.results) throw new Error(`HTTP ${res.status}`);
       const results = d.results;
-      setSkills((prev) => applySkillToggleResults(prev, results, disableModelInvocation));
+      const sourceByPath = new Map(sourceSkills.map((skill) => [skill.filePath, skill]));
+      const atomicTouched = targets.some((target) => sourceByPath.get(target.filePath)?.package?.atomic);
+      if (atomicTouched) {
+        // A bundle folder's switch moves all its members: reload for authoritative paths and states.
+        await loadSkills(true);
+      } else {
+        setSkills((prev) => applySkillTargetResults(prev, targets, results));
+        setSelected((current) => {
+          if (!current) return current;
+          const moved = results.find((result) => result.filePath === current && result.newFilePath);
+          return moved?.newFilePath ?? current;
+        });
+      }
       const failures = results.filter((result) => result.error);
       if (failures.length > 0) {
-        const names = new Map(targets.map((skill) => [skill.filePath, skill.name]));
-        setGroupStatus({
-          group,
+        const names = new Map(sourceSkills.map((skill) => [skill.filePath, skill.name]));
+        setStatus({
+          group: statusKey,
           error: [
             t("skills.bulkFailed", { count: failures.length, total: results.length }),
             ...failures.map((failure) => `${names.get(failure.filePath) ?? failure.filePath}: ${skillToggleError(failure, t)}`),
@@ -890,7 +1144,7 @@ export function SkillsConfig({
         });
       }
     } catch (e) {
-      setGroupStatus({ group, error: errorMessage(e) });
+      setStatus({ group: statusKey, error: errorMessage(e) });
     } finally {
       setBulkGroup(null);
       setToggling((current) => {
@@ -899,7 +1153,26 @@ export function SkillsConfig({
         return next;
       });
     }
-  }, [cwd, t]);
+  }, [cwd, t, loadSkills]);
+
+  const setGroupSkills = useCallback((group: string, groupSkills: Skill[], enabled: boolean) => {
+    const targets = planSkillTargets(groupSkills, () => enabled);
+    return applySkillPlan(group, targets, groupSkills, setGroupStatus);
+  }, [applySkillPlan]);
+
+  const setPackageSkills = useCallback((pkg: SkillTreePackage, enabled: boolean) => {
+    const targets = packageTargets(skills, pkg.id, enabled);
+    return applySkillPlan(`package:${pkg.id}`, targets, skills, setMasterStatus);
+  }, [applySkillPlan, skills]);
+
+  // Presets and category switches act on every skill the panel lists, parked ones included.
+  const applyPreset = useCallback((presetId: SkillPresetId) => {
+    return applySkillPlan(`preset:${presetId}`, presetTargets(skills, presetId), skills, setMasterStatus);
+  }, [applySkillPlan, skills]);
+
+  const applyCategory = useCallback((category: SkillCategoryKey, enabled: boolean) => {
+    return applySkillPlan(`category:${category}`, categoryTargets(skills, category, enabled), skills, setMasterStatus);
+  }, [applySkillPlan, skills]);
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
   const bulkBusy = loading || toggling.size > 0 || updatingSkill !== null;
@@ -908,6 +1181,62 @@ export function SkillsConfig({
     <ConfigPanelShell embedded={embedded} title={t("common.skills")} subtitle={shortenPath(cwd)} closeLabel={t("i18n.close")} onClose={onClose}>
 
         {!projectResourcesLoaded && <ConfigTrustNotice message={t("trust.skillsNotLoaded")} />}
+
+        {skills.length > 0 && (() => {
+          const categories = [...SKILL_CATEGORIES, "other" as const]
+            .map((key) => {
+              const items = skills.filter((skill) => skillCategoryOf(skill) === key);
+              return { key, total: items.length, on: items.filter((skill) => !skill.disableModelInvocation).length };
+            })
+            .filter((entry) => entry.total > 0);
+          return (
+            <div className="skill-masters" data-skill-masters="true">
+              <div className="skill-masters-group">
+                <span className="skill-masters-label">{t("skills.presets")}</span>
+                <div className="skill-masters-buttons">
+                  {SKILL_PRESETS.map((preset) => (
+                    <button
+                      key={preset.id}
+                      type="button"
+                      className="skill-master-button"
+                      data-skill-preset={preset.id}
+                      disabled={bulkBusy}
+                      onClick={() => void applyPreset(preset.id)}
+                    >
+                      {t(PRESET_LABELS[preset.id])}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="skill-masters-group">
+                <span className="skill-masters-label">{t("skills.categories")}</span>
+                <div className="skill-masters-buttons">
+                  {categories.map((entry) => (
+                    <button
+                      key={entry.key}
+                      type="button"
+                      className="skill-master-button skill-category-button"
+                      data-skill-category={entry.key}
+                      aria-pressed={entry.on === entry.total}
+                      data-partial={entry.on > 0 && entry.on < entry.total ? "true" : undefined}
+                      disabled={bulkBusy}
+                      title={t("skills.categoryToggle", {
+                        category: t(CATEGORY_LABELS[entry.key]),
+                        on: entry.on,
+                        total: entry.total,
+                      })}
+                      onClick={() => void applyCategory(entry.key, entry.on < entry.total)}
+                    >
+                      {t(CATEGORY_LABELS[entry.key])}
+                      <span className="skill-master-count">{entry.on}/{entry.total}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {masterStatus && <ConfigSidebarGroupStatus error={masterStatus.error} />}
+            </div>
+          );
+        })()}
 
         {/* Body */}
         <ConfigSplitView>
@@ -928,7 +1257,6 @@ export function SkillsConfig({
                 </div>
               ) : (
                 (() => {
-                  const groups: { label: string; skills: typeof skills }[] = [];
                   const scopeLabels = {
                     project: t("skills.scope.project"),
                     global: t("skills.scope.global"),
@@ -964,11 +1292,7 @@ export function SkillsConfig({
                       matches: (skill: Skill) => sourceLabel(skill) === "path",
                     },
                   ];
-                  for (const { label, matches } of groupDefinitions) {
-                    const grpSkills = skills.filter(matches);
-                    if (grpSkills.length > 0)
-                      groups.push({ label, skills: grpSkills });
-                  }
+                  const groups = buildSkillTree(skills, groupDefinitions);
                   const renderSkillRow = (skill: Skill) => {
                     const isSelected =
                       !addMode && selected === skill.filePath;
@@ -976,6 +1300,7 @@ export function SkillsConfig({
                     return (
                       <ConfigSidebarItem
                         key={skill.filePath}
+                        className="skill-tree-leaf"
                         active={isSelected}
                         onClick={() => {
                           setSelected(skill.filePath);
@@ -986,6 +1311,15 @@ export function SkillsConfig({
                         <ConfigSidebarText className={`is-grow${disabled ? " is-muted" : ""}`}>
                           {skill.name}
                         </ConfigSidebarText>
+                        {isEssentialSkill(skill.name) && (
+                          <span
+                            className="skill-essential-mark"
+                            title={t("skills.essential")}
+                            aria-label={t("skills.essential")}
+                          >
+                            ★
+                          </span>
+                        )}
                         {(() => {
                           const key = updateKey(skill);
                           const status = key ? updateStatuses[key] : undefined;
@@ -999,32 +1333,85 @@ export function SkillsConfig({
                       </ConfigSidebarItem>
                     );
                   };
-                  return groups.map(
-                    ({ label: grpLabel, skills: grpSkills }) => {
-                      const visible = grpSkills.filter((skill) => !skill.disableModelInvocation).length;
-                      const allVisible = visible === grpSkills.length;
-                      return (
-                        <div key={grpLabel} className="config-sidebar-group">
-                          <ConfigSidebarGroupLabel
-                            aside={
-                              <ConfigSidebarGroupSwitch
-                                enabled={visible}
-                                total={grpSkills.length}
-                                disabled={bulkBusy}
-                                loading={bulkGroup === grpLabel}
-                                label={t(allVisible ? "skills.groupSwitchOn" : "skills.groupSwitchOff", { group: grpLabel })}
-                                onChange={(enabled) => void setGroupSkills(grpLabel, grpSkills, enabled)}
-                              />
-                            }
+                  const renderPackage = (pkg: SkillTreePackage) => {
+                    const collapsed = collapsedPackages.has(pkg.id);
+                    const enabled = pkg.skills.filter((skill) => !skill.disableModelInvocation).length;
+                    const total = pkg.skills.length;
+                    const packageOn = total > 0 && enabled === total;
+                    return (
+                      <div key={pkg.id} className="skill-tree-package" data-skill-package={pkg.id}>
+                        <div className="skill-tree-package-head">
+                          <button
+                            type="button"
+                            className="skill-tree-toggle"
+                            aria-expanded={!collapsed}
+                            aria-label={t(collapsed ? "skills.expandPackage" : "skills.collapsePackage", { name: pkg.name })}
+                            title={t("skills.expandPackage", { name: pkg.name })}
+                            onClick={() => setCollapsedPackages((previous) => {
+                              const next = new Set(previous);
+                              if (next.has(pkg.id)) next.delete(pkg.id);
+                              else next.add(pkg.id);
+                              return next;
+                            })}
                           >
-                            {grpLabel}
-                          </ConfigSidebarGroupLabel>
-                          {groupStatus?.group === grpLabel && <ConfigSidebarGroupStatus error={groupStatus.error} />}
-                          {orderSkillsByDormancy(grpSkills).map(renderSkillRow)}
+                            <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                              <polyline points={collapsed ? "9 6 15 12 9 18" : "6 9 12 15 18 9"} />
+                            </svg>
+                          </button>
+                          <span className="skill-tree-package-name" title={pkg.path ?? pkg.name}>{pkg.name}</span>
+                          <span className="skill-tree-package-kind" title={t("skills.packageKindTitle")}>
+                            {t(PACKAGE_KIND_LABELS[pkg.kind])}
+                          </span>
+                          <ConfigSidebarGroupSwitch
+                            enabled={enabled}
+                            total={total}
+                            disabled={bulkBusy}
+                            loading={bulkGroup === `package:${pkg.id}`}
+                            label={t(packageOn ? "skills.packageSwitchOff" : "skills.packageSwitchOn", { name: pkg.name })}
+                            onChange={(next) => void setPackageSkills(pkg, next)}
+                          />
                         </div>
-                      );
-                    },
-                  );
+                        {!collapsed && (
+                          <div className="skill-tree-children">
+                            {orderSkillsByDormancy(pkg.skills).map(renderSkillRow)}
+                            {pkg.extras.map((name) => (
+                              <div key={`extra:${name}`} className="skill-tree-extra" title={t("skills.packageExtraTitle", { name })}>
+                                <ConfigStatusDot active={packageOn} />
+                                <ConfigSidebarText className="is-grow is-muted">{name}</ConfigSidebarText>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  };
+                  return groups.map((group) => {
+                    const visible = group.all.filter((skill) => !skill.disableModelInvocation).length;
+                    const allVisible = visible === group.all.length;
+                    return (
+                      <div key={group.label} className="config-sidebar-group skill-tree-group">
+                        <ConfigSidebarGroupLabel
+                          aside={
+                            <ConfigSidebarGroupSwitch
+                              enabled={visible}
+                              total={group.all.length}
+                              disabled={bulkBusy}
+                              loading={bulkGroup === group.label}
+                              label={t(allVisible ? "skills.groupSwitchOn" : "skills.groupSwitchOff", { group: group.label })}
+                              onChange={(enabled) => void setGroupSkills(group.label, group.all, enabled)}
+                            />
+                          }
+                        >
+                          {group.label}
+                        </ConfigSidebarGroupLabel>
+                        {groupStatus?.group === group.label && <ConfigSidebarGroupStatus error={groupStatus.error} />}
+                        <div className="skill-tree-branch-list">
+                          {group.packages.map(renderPackage)}
+                          {group.skills.map(renderSkillRow)}
+                        </div>
+                      </div>
+                    );
+                  });
                 })()
               )}
             </ConfigSidebarList>
