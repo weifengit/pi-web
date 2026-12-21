@@ -880,14 +880,19 @@ export function AppShell() {
   // already showing a preview and the user switches projects, show that
   // project's preview tab instead of leaving another project's page beside
   // the chat. (With no preview tab for the new project, the monitor button
-  // opens its waiting preview.)
+  // opens its waiting preview.) Only a project switch does this: clicking
+  // another project's preview tab is the user's choice and must stick.
+  const previewFollowCwdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!rightPanelOpen || !activeCwd) return;
+    if (!previewTabsRestored || !rightPanelOpen || !activeCwd) return;
+    if (previewFollowCwdRef.current === activeCwd) return;
     const activePreview = previewTabs.find((tab) => tab.id === activeFileTabId);
-    if (!activePreview || activePreview.cwd === activeCwd) return;
-    const target = previewTabForProject(previewTabs, activeCwd);
-    if (target) setActiveFileTabId(target.id);
-  }, [activeCwd, activeFileTabId, previewTabs, rightPanelOpen]);
+    if (activePreview && activePreview.cwd !== activeCwd) {
+      const target = previewTabForProject(previewTabs, activeCwd);
+      if (target) setActiveFileTabId(target.id);
+    }
+    previewFollowCwdRef.current = activeCwd;
+  }, [activeCwd, activeFileTabId, previewTabs, previewTabsRestored, rightPanelOpen]);
 
   useEffect(() => {
     if (!terminalsRestored) return;
