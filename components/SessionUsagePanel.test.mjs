@@ -104,3 +104,19 @@ test("a live models.dev price names its provider and prices in USD", () => {
   assert.match(html, /\$4\.25/);
   assert.match(html, /58\.8%/);
 });
+
+test("hideHeader drops the title, price source, health pill and refresh for the composer popover", () => {
+  const usage = stats({ input: 891_370, output: 200_171, cacheRead: 50_618_624, cacheWrite: 0, total: 51_710_165 });
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(51.1),
+    onRefreshPrice: () => {},
+    hideHeader: true,
+  })));
+  assert.doesNotMatch(html, /session-usage-head|session-usage-title|session-usage-source|session-health-pill|session-usage-refresh/);
+  assert.doesNotMatch(html, /DeepSeek official peak price/);
+  // The remaining content stays: health card, bill table and metrics.
+  assert.match(html, /Session health/);
+  assert.match(html, /Cost share/);
+  assert.match(html, /Avg cache hit rate/);
+});

@@ -139,7 +139,9 @@ interface Props {
   /** The composer's usage strip: cache hit rate, cost, context share and health. */
   sessionStats?: SessionStatsInfo | null;
   contextUsage?: ChatContextUsage | null;
-  onOpenSessionStatsPanel?: () => void;
+  sessionStatsOpen?: boolean;
+  onSessionStatsPanelToggle?: () => void;
+  onSessionStatsPanelClose?: () => void;
   compactError?: string | null;
   onDismissCompactError?: () => void;
   compactResult?: CompactResultInfo | null;
@@ -460,7 +462,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
-  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, sessionStats, contextUsage, onOpenSessionStatsPanel, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, sessionStats, contextUsage, sessionStatsOpen, onSessionStatsPanelToggle, onSessionStatsPanelClose, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, queuedMessages, inputHistory = [], onRecallQueue,
@@ -2805,7 +2807,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
           {/* CENTER: usage stats between the model selector and reasoning control */}
           {!isMobile && (
             <div style={{ flex: "1 1 auto", minWidth: 0, height: controlSize, display: "flex", alignItems: "center", justifyContent: "center" }}>
-              <ComposerStats stats={sessionStats ?? null} contextUsage={contextUsage ?? null} onOpen={onOpenSessionStatsPanel} />
+              <ComposerStats
+                stats={sessionStats ?? null}
+                contextUsage={contextUsage ?? null}
+                open={sessionStatsOpen}
+                onToggle={onSessionStatsPanelToggle}
+                onClose={onSessionStatsPanelClose}
+              />
             </div>
           )}
 
@@ -2885,7 +2893,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               <ComposerStats
                 stats={sessionStats ?? null}
                 contextUsage={contextUsage ?? null}
-                onOpen={onOpenSessionStatsPanel ? () => { setControlsMenuOpen(false); onOpenSessionStatsPanel(); } : undefined}
+                open={sessionStatsOpen}
+                onToggle={onSessionStatsPanelToggle}
+                onClose={onSessionStatsPanelClose}
               />
             )}
             {onThinkingLevelChange && (

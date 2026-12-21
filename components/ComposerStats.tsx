@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useModelPrice } from "@/hooks/useModelPrice";
 import type { ChatContextUsage } from "@/lib/chat-toolbar-feed";
@@ -8,22 +8,27 @@ import type { SessionStatsInfo } from "@/lib/pi-types";
 import { assessSessionHealth } from "@/lib/session-health";
 import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
 import { cacheHitRatePercent, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
+import { SessionUsagePanel } from "./SessionUsagePanel";
 
 interface Props {
   stats: SessionStatsInfo | null;
   contextUsage?: ChatContextUsage | null;
-  onOpen?: () => void;
+  open?: boolean;
+  onToggle?: () => void;
+  onClose?: () => void;
 }
 
 /**
- * The composer's usage strip (zone C in the old top bar): cache hit rate, total
- * price, context share / window and the health warning. Sits in the controls
- * row between the model selector and the reasoning control; clicking opens the
- * session info panel.
+ * The composer's usage strip: cache hit rate, total price, context share /
+ * window and the health warning, sitting in the controls row between the model
+ * selector and the reasoning control. Clicking it opens a compact usage
+ * popover directly above the composer (adaptive width, not the full window);
+ * `/session` opens the same popover.
  */
-export function ComposerStats({ stats, contextUsage, onOpen }: Props) {
+export function ComposerStats({ stats, contextUsage, open = false, onToggle, onClose }: Props) {
   const { t } = useI18n();
   const price = useModelPrice(stats?.model ?? null);
+  const rootRef = useRef<HTMLSpanElement>(null);
 
   const costEstimate = useMemo(() => stats
     ? estimateSessionCost({
@@ -34,6 +39,27 @@ export function ComposerStats({ stats, contextUsage, onOpen }: Props) {
         price: price.price,
       })
     : null, [stats, price.price]);
+
+  useEffect(() => {
+    if (!open || !onClose) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const root = rootRef.current;
+      if (root && event.composedPath().includes(root)) return;
+      onClose();
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      onClose();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open, onClose]);
 
   if (!stats && !contextUsage) return null;
 
@@ -127,20 +153,48 @@ export function ComposerStats({ stats, contextUsage, onOpen }: Props) {
     borderRadius: 8,
   } as const;
 
-  if (!onOpen) return <span className="composer-stats" style={style}>{content}</span>;
+  const popover = open && stats ? (
+    <div
+      className="composer-stats-popover motion-open-up"
+      role="dialog"
+      aria-label={t("session.usageTitle")}
+    >
+      <SessionUsagePanel
+        stats={stats}
+        context={context}
+        livePrice={price.price}
+        priceRefreshing={price.refreshing}
+        priceStale={price.stale}
+        hideHeader
+      />
+    </div>
+  ) : null;
 
   return (
-    <button
-      type="button"
-      className="composer-stats"
-      onClick={onOpen}
-      title={tooltip || t("session.title")}
-      aria-label={t("session.title")}
-      style={{ ...style, cursor: "pointer" }}
-      onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
-      onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
+    <span
+      ref={rootRef}
+      className="composer-stats-root"
+      style={{ position: "relative", display: "inline-flex", alignItems: "center", height: "100%", minWidth: 0 }}
     >
-      {content}
-    </button>
+      {onToggle ? (
+        <button
+          type="button"
+          className="composer-stats"
+          onClick={onToggle}
+          title={tooltip || t("session.title")}
+          aria-label={t("session.title")}
+          aria-expanded={open}
+          aria-haspopup="dialog"
+          style={{ ...style, cursor: "pointer" }}
+          onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; }}
+          onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-muted)"; }}
+        >
+          {content}
+        </button>
+      ) : (
+        <span className="composer-stats" style={style}>{content}</span>
+      )}
+      {popover}
+    </span>
   );
 }

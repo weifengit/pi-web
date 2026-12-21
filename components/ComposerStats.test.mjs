@@ -13,6 +13,7 @@ const chatInput = await readFile(new URL("./ChatInput.tsx", import.meta.url), "u
 const chatWindow = await readFile(new URL("./ChatWindow.tsx", import.meta.url), "utf8");
 const statsSource = await readFile(new URL("./ComposerStats.tsx", import.meta.url), "utf8");
 const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const sessionInfoCss = await readFile(new URL("../app/session-info.css", import.meta.url), "utf8");
 
 const h = React.createElement;
 
@@ -45,24 +46,65 @@ test("the composer stats show cache hit rate, cost, context share/window and hea
   assert.doesNotMatch(statsSource, /tokens\.input > 0|formatCompactCount\(tokens\.input\)|formatCompactCount\(tokens\.output\)/);
 });
 
+test("clicking the stats opens a compact adaptive popover above the composer, without the old red-box sections", () => {
+  const openHtml = renderToStaticMarkup(h(I18nProvider, null, h(ComposerStats, {
+    stats,
+    contextUsage: { percent: 6, contextWindow: 1_000_000, tokens: null },
+    open: true,
+    onToggle: () => {},
+    onClose: () => {},
+  })));
+  assert.match(openHtml, /composer-stats-popover/);
+  assert.match(openHtml, /Session health/);
+  assert.doesNotMatch(openHtml, /session-usage-head|session-usage-title|session-usage-source|session-health-pill|session-usage-refresh/);
+  assert.doesNotMatch(openHtml, /DeepSeek official peak price/);
+  assert.match(statsSource, /hideHeader/);
+  // The old top-bar session info popup with session/project/message blocks is gone.
+  assert.doesNotMatch(shell, /activeTopPanel === "session"|session\.infoSection|session\.projectSection|session\.messages/);
+  assert.doesNotMatch(shell, /SessionUsagePanel/);
+  // Bottom-anchored, narrower than the window, adaptive to content.
+  const popover = sessionInfoCss.slice(sessionInfoCss.indexOf(".composer-stats-popover {"), sessionInfoCss.indexOf("}", sessionInfoCss.indexOf(".composer-stats-popover {")));
+  assert.match(popover, /position: absolute;/);
+  assert.match(popover, /bottom: calc\(100% \+ 10px\);/);
+  assert.match(popover, /width: fit-content;/);
+  assert.match(popover, /max-width: min\(560px, calc\(100vw - 24px\)\);/);
+  assert.match(sessionInfoCss, /@media \(max-width: 640px\) \{\s*\.composer-stats-popover \{\s*left: auto;\s*right: 0;\s*transform: none;/);
+});
+
 test("zone C sits between the model selector and the reasoning control under the composer", () => {
   const modelAt = chatInput.indexOf("<ModelSelector");
-  const statsAt = chatInput.indexOf("<ComposerStats stats={sessionStats");
+  const statsAt = chatInput.indexOf("<ComposerStats");
   const thinkingAt = chatInput.indexOf("onThinkingLevelChange && (", statsAt);
   assert.ok(modelAt !== -1 && statsAt !== -1 && thinkingAt !== -1);
   assert.ok(modelAt < statsAt && statsAt < thinkingAt, "model, C zone, then reasoning");
   assert.match(chatInput, /CENTER: usage stats between the model selector and reasoning control/);
-  assert.match(chatWindow, /sessionStats=\{sessionStats\}\s*contextUsage=\{contextUsage\}\s*onOpenSessionStatsPanel=\{onSessionStatsPanelOpen\}/);
+  assert.match(chatInput, /<ComposerStats\s+stats=\{sessionStats \?\? null\}\s+contextUsage=\{contextUsage \?\? null\}\s+open=\{sessionStatsOpen\}/);
+  assert.match(chatWindow, /sessionStatsOpen=\{sessionStatsOpen\}\s*onSessionStatsPanelToggle=\{\(\) => setSessionStatsOpen/);
+  assert.match(chatWindow, /onSessionStatsPanelOpen: openSessionStatsPanel/);
+  assert.match(chatWindow, /const \[sessionStatsOpen, setSessionStatsOpen\] = useState\(false\)/);
 });
 
 test("desktop project preview tabs live in the center top bar E zone, not the right-panel tab bar", () => {
-  assert.match(shell, /const previewPanelTabs = panelTabs\.filter\(\(tab\) => tab\.kind === "preview"\);/);
-  assert.match(shell, /const rightPanelTabs = panelTabs\.filter\(\(tab\) => tab\.kind !== "preview"\);/);
+  assert.match(shell, /const previewPanelTabs: Tab\[\] = orderPanelTabs\(previewTabs\.map/);
+  assert.match(shell, /const rightPanelTabs = panelTabs;/);
   const eStart = shell.indexOf('data-top-bar-preview-tabs="true"');
   const eEnd = shell.indexOf("{!isMobile && renderMainFileToggle(false)}", eStart);
   assert.ok(eStart !== -1 && eEnd > eStart);
   const zone = shell.slice(eStart, eEnd);
   assert.match(zone, /tabs=\{previewPanelTabs\}/);
-  assert.match(zone, /setActiveFileTabId\(id\);[\s\S]*setRightPanelOpen\(true\);/);
+  assert.match(zone, /onSelectTab=\{\(id\) => setActivePreviewId\(id\)\}/);
   assert.match(shell, /<TabBar\s+tabs=\{rightPanelTabs\}\s+activeTabId=\{rightPanelActiveTabId\}/);
+});
+
+test("a center preview renders the project UI in the middle and turns the chat into a floating dock", () => {
+  const centerStart = shell.indexOf("data-center-preview=\"true\"");
+  assert.notEqual(centerStart, -1, "the center preview host exists");
+  const center = shell.slice(shell.lastIndexOf("{activePreviewTab && (", centerStart), shell.indexOf("</FloatingChatDock>", centerStart));
+  assert.match(center, /<PreviewPanel/);
+  assert.match(shell, /<FloatingChatDock\s+floating=\{rightPanelFullWidth \|\| activePreviewTab !== null\}/);
+  assert.match(shell, /const activePreviewTab = previewTabs\.find\(\(tab\) => tab\.id === activePreviewId\) \?\? null;/);
+  // No preview iframe remains in the right panel's body.
+  const rightPanel = shell.slice(shell.indexOf('id="file-panel"'));
+  assert.doesNotMatch(rightPanel, /<PreviewPanel/);
+  assert.match(shell, /setActivePreviewId\(\(cur\) => cur === tabId \? remaining\.at\(-1\)\?\.id \?\? null : cur\)/);
 });

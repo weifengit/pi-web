@@ -1,6 +1,5 @@
 "use client";
 
-import type { MessageKey } from "@/lib/i18n/types";
 import { useState, useCallback, useRef, useEffect, useLayoutEffect, useMemo, useSyncExternalStore, type RefObject } from "react";
 import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
@@ -30,7 +29,7 @@ import { SettingsSectionIcon } from "./SettingsSectionIcon";
 import type { ProjectTrustFailure } from "./ProjectTrustDialog";
 import { BranchNavigator, hasSessionBranches } from "./BranchNavigator";
 import { AgentMiniStrip } from "./AgentMiniStrip";
-import { AgentSessionPanel, sessionTitle } from "./AgentSessionPanel";
+import { AgentSessionPanel } from "./AgentSessionPanel";
 import { DebugPanelBoundary } from "./DebugPanelBoundary";
 import { SessionChatPanel } from "./SessionChatPanel";
 import { newTerminalTab, nextTerminalNumber, restoreTerminalTabs, terminalTabLabel, TERMINAL_TABS_KEY, type TerminalTab } from "./terminal-tab-state";
@@ -40,7 +39,6 @@ import {
   parseSharedPreviewTabs,
   PREVIEW_TABS_KEY,
   PREVIEW_TABS_SHARED_KEY,
-  previewPanelOpenOnRestore,
   previewTabForProject,
   readPreviewTabsForRestore,
   restorePreviewTabs,
@@ -62,7 +60,6 @@ import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useAudio } from "@/hooks/useAudio";
 import { noteSessionNavigation } from "@/lib/session-view-prefetch";
-import { copyText } from "@/lib/clipboard";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { buildAtMentionText, buildAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
 import {
@@ -110,9 +107,6 @@ import { panelScopeFor } from "@/lib/chat-search-scopes";
 import type { McpErrorResponse, ProjectTrustStatus } from "@/lib/api-types";
 import type { ChatInputHandle } from "./ChatInput";
 import type { AgentEndInfo, NewSessionChoices } from "@/hooks/useAgentSession";
-import { formatActiveDuration } from "@/lib/session-stats-format";
-import { useModelPrice } from "@/hooks/useModelPrice";
-import { SessionUsagePanel } from "./SessionUsagePanel";
 import type { FileViewerState } from "@/lib/file-viewer-state";
 import type { FileLinkTarget } from "@/lib/file-links";
 import { PRESET_READ_ONLY } from "@/lib/tool-presets";
@@ -138,7 +132,6 @@ const DebugPanel = dynamic(() => import("./DebugPanel").then((mod) => mod.DebugP
 const TerminalPanel = dynamic(() => import("./TerminalPanel").then((mod) => mod.TerminalPanel), { ssr: false });
 const PreviewPanel = dynamic(() => import("./PreviewPanel").then((mod) => mod.PreviewPanel), { ssr: false });
 
-type SessionCopyField = "file" | "id" | "projectDir" | "gitBranch" | "gitWorktree";
 // app/globals.css: 36px, 44px on a phone or touch screen.
 const TOP_BAR_ICON_BUTTON_SIZE = "var(--top-bar-height)";
 
@@ -489,15 +482,13 @@ export function AppShell() {
   toolbarFeedRef.current = toolbarFeed;
   const {
     branchTree, branchActiveLeafId, branchSwitchLocked,
-    systemPrompt, systemTools, systemInfoLoading,
-    sessionStats, contextUsage, hasTurns,
+    systemPrompt, systemTools, systemInfoLoading, hasTurns,
   } = useSyncExternalStore(
     toolbarFeed?.subscribe ?? subscribeToNothing,
     () => toolbarFeed?.getState() ?? EMPTY_CHAT_TOOLBAR_STATE,
     () => EMPTY_CHAT_TOOLBAR_STATE,
   );
   const sessionHasBranches = hasSessionBranches(branchTree);
-  const sessionPrice = useModelPrice(sessionStats?.model ?? null);
 
   const handleBranchLeafChange = useCallback((leafId: string | null) => {
     toolbarFeedRef.current?.changeLeaf(leafId);
@@ -517,26 +508,9 @@ export function AppShell() {
 
   const activeSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);
   activeSessionIdRef.current = selectedSession?.id ?? null;
-  const [copiedSessionField, setCopiedSessionField] = useState<SessionCopyField | null>(null);
-  const sessionCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const handleCopySessionField = useCallback((field: SessionCopyField, value: string) => {
-    // A refused copy is silent: no "Copied", and the rejection is handled
-    // so it never surfaces as an unhandled one (lib/clipboard.ts).
-    void copyText(value).then(() => {
-      if (sessionCopyTimerRef.current) clearTimeout(sessionCopyTimerRef.current);
-      setCopiedSessionField(field);
-      sessionCopyTimerRef.current = setTimeout(() => setCopiedSessionField(null), 1400);
-    }, () => {});
-  }, []);
-
-  useEffect(() => {
-    return () => {
-      if (sessionCopyTimerRef.current) clearTimeout(sessionCopyTimerRef.current);
-    };
-  }, []);
 
   // Single active panel — only one dropdown open at a time
-  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "session" | "debug" | null>(null);
+  const [activeTopPanel, setActiveTopPanel] = useState<"agents" | "branches" | "system" | "tools" | "debug" | null>(null);
   const [topPanelPos, setTopPanelPos] = useState<{ top: number; left: number; width: number } | null>(null);
 
   useEffect(() => {
@@ -576,7 +550,7 @@ export function AppShell() {
   }, [sidebarOpen, rightPanelOpen, activeTopPanel, mobileToolbarMoreOpen]);
 
   const toggleTopPanel = useCallback((
-    panel: "agents" | "branches" | "system" | "tools" | "session" | "debug",
+    panel: "agents" | "branches" | "system" | "tools" | "debug",
     keepMobileToolbarOpen = false,
   ) => {
     if (isMobile) setSidebarOpen(false);
@@ -604,12 +578,6 @@ export function AppShell() {
     if (!opening) return;
     toolbarFeedRef.current?.loadSystemInfo();
   }, [activeTopPanel, toggleTopPanel]);
-
-  const openSessionStatsPanel = useCallback(() => {
-    if (isMobile) setSidebarOpen(false);
-    setMobileToolbarMoreOpen(false);
-    setActiveTopPanel("session");
-  }, [isMobile]);
 
   // The composer opens Settings too: a bare /mcp opens Settings › MCP (useAgentSession), and the
   // empty new-session page a provider's pane in Settings › Models.
@@ -720,6 +688,9 @@ export function AppShell() {
   // playing with no control in sight.
   const [fileTabs, setFileTabs] = useState<Tab[]>([]);
   const [activeFileTabId, setActiveFileTabId] = useState<string | null>(null);
+  // The preview tab shown in the center area (project previews are center
+  // views now, independent of the right panel's active file/terminal tab).
+  const [activePreviewId, setActivePreviewId] = useState<string | null>(null);
   const [keptFileTabIds, setKeptFileTabIds] = useState<string[]>([]);
   const effectiveKeptFileTabIds = useMemo(
     () => updateKeptFileTabIds(
@@ -781,12 +752,6 @@ export function AppShell() {
       kind: "terminal" as const,
       closing: Boolean(tab.closing),
     })),
-    ...previewTabs.map((tab) => ({
-      id: tab.id,
-      label: previewTabTitle(tab.cwd, tab.url) || translate("preview.title"),
-      filePath: tab.url || translate("preview.title"),
-      kind: "preview" as const,
-    })),
     ...(chatSearchTabOpen ? [{
       id: CHAT_SEARCH_TAB_ID,
       label: translate("chatSearch.tabLabel"),
@@ -813,11 +778,16 @@ export function AppShell() {
   // A closed tab leaves the saved order, so reopening it appends it like any new tab.
   // A key that changes only with the ids, in JSON: a file tab's id holds its path, and a
   // path may hold any character a separator could be.
-  // Project previews live in the center top bar (E zone); the right panel bar
-  // keeps the file, terminal and session tabs.
-  const previewPanelTabs = panelTabs.filter((tab) => tab.kind === "preview");
-  const rightPanelTabs = panelTabs.filter((tab) => tab.kind !== "preview");
-  const previewStripActiveId = previewPanelTabs.some((tab) => tab.id === activeFileTabId) ? activeFileTabId ?? "" : "";
+  // Project previews are center views with their tab strip in the top bar E
+  // zone; the right panel keeps only the file, terminal and session tabs.
+  const previewPanelTabs: Tab[] = orderPanelTabs(previewTabs.map((tab) => ({
+    id: tab.id,
+    label: previewTabTitle(tab.cwd, tab.url) || translate("preview.title"),
+    filePath: tab.url || translate("preview.title"),
+    kind: "preview" as const,
+  })), panelTabOrder);
+  const rightPanelTabs = panelTabs;
+  const previewStripActiveId = previewPanelTabs.some((tab) => tab.id === activePreviewId) ? activePreviewId ?? "" : "";
   const rightPanelActiveTabId = rightPanelTabs.some((tab) => tab.id === activeFileTabId) ? activeFileTabId ?? "" : "";
   const panelTabIdsKey = JSON.stringify(panelTabs.map((tab) => tab.id));
   // The strip's tabs in the order it shows them: a closed shown tab gives way to the last one left.
@@ -845,9 +815,9 @@ export function AppShell() {
     if (savedTerminals.activeId) {
       setActiveFileTabId(savedTerminals.activeId);
       setRightPanelOpen(savedTerminals.open);
-    } else if (savedPreviews.activeId) {
-      setActiveFileTabId(savedPreviews.activeId);
-      setRightPanelOpen(previewPanelOpenOnRestore(savedPreviews));
+    }
+    if (savedPreviews.activeId) {
+      setActivePreviewId(savedPreviews.activeId);
     }
     setTerminalsRestored(true);
     setPreviewTabsRestored(true);
@@ -875,23 +845,23 @@ export function AppShell() {
     return () => { disposed = true; };
   }, []);
 
-  // A project preview follows the open project: when the right panel is
-  // already showing a preview and the user switches projects, show that
-  // project's preview tab instead of leaving another project's page beside
-  // the chat. (With no preview tab for the new project, the monitor button
-  // opens its waiting preview.) Only a project switch does this: clicking
-  // another project's preview tab is the user's choice and must stick.
+  // A project preview follows the open project: when a center preview is
+  // showing and the user switches projects, show that project's preview tab
+  // instead of leaving another project's page in the center. (With no preview
+  // tab for the new project, the preview action opens its waiting preview.)
+  // Only a project switch does this: clicking another project's preview tab
+  // is the user's choice and must stick.
   const previewFollowCwdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!previewTabsRestored || !rightPanelOpen || !activeCwd) return;
+    if (!previewTabsRestored || !activeCwd) return;
     if (previewFollowCwdRef.current === activeCwd) return;
-    const activePreview = previewTabs.find((tab) => tab.id === activeFileTabId);
+    const activePreview = previewTabs.find((tab) => tab.id === activePreviewId);
     if (activePreview && activePreview.cwd !== activeCwd) {
       const target = previewTabForProject(previewTabs, activeCwd);
-      if (target) setActiveFileTabId(target.id);
+      if (target) setActivePreviewId(target.id);
     }
     previewFollowCwdRef.current = activeCwd;
-  }, [activeCwd, activeFileTabId, previewTabs, previewTabsRestored, rightPanelOpen]);
+  }, [activeCwd, activePreviewId, previewTabs, previewTabsRestored]);
 
   useEffect(() => {
     if (!terminalsRestored) return;
@@ -910,7 +880,7 @@ export function AppShell() {
     try {
       window.sessionStorage.setItem(PREVIEW_TABS_KEY, JSON.stringify({
         tabs: previewTabs.map(({ id, url, cwd }) => ({ id, url, cwd })),
-        activeId: activeFileTabId,
+        activeId: activePreviewId,
         open: rightPanelOpen,
       }));
     } catch { /* storage is optional */ }
@@ -924,7 +894,7 @@ export function AppShell() {
       const existing = existingRaw === null
         ? { tabs: [], activeCwd: null }
         : parseSharedPreviewTabs(existingRaw);
-      const activePreview = previewTabs.find((tab) => tab.id === activeFileTabId);
+      const activePreview = previewTabs.find((tab) => tab.id === activePreviewId);
       const activePreviewCwd = activePreview?.cwd ? activePreview.cwd : undefined;
       const next = updateSharedPreviewTabs(existing, savedPreviewTabsRef.current, previewTabs, activePreviewCwd);
       if (next !== existing || (existingRaw === null && next.tabs.length > 0)) {
@@ -932,7 +902,7 @@ export function AppShell() {
       }
     } catch { /* storage is optional */ }
     savedPreviewTabsRef.current = previewTabs;
-  }, [previewTabs, activeFileTabId, rightPanelOpen, previewTabsRestored]);
+  }, [previewTabs, activePreviewId, rightPanelOpen, previewTabsRestored]);
 
   const rememberSideTabs = useCallback((key: string) => {
     try {
@@ -1641,19 +1611,22 @@ export function AppShell() {
     if (isMobile) setSidebarOpen(false);
   }, [terminalTabs, isMobile]);
 
-  // The project preview: one tab per project folder, an iframe on its dev server.
-  // Shows the right-panel preview tab for a project folder: the existing one, or a
-  // new one on the given address. `blockedUrl` marks a dev server that answers
-  // only on this computer's loopback, for the panel's notice instead of an iframe.
+  // The project preview: one tab per project folder, an iframe shown in the
+  // center area while the chat docks as a floating ball or small window.
+  // Shows the preview tab for a project folder: the existing one, or a new one
+  // on the given address. `blockedUrl` marks a dev server that answers only on
+  // this computer's loopback, for the notice instead of an iframe.
   const showPreviewTab = useCallback((cwd: string | null, url: string, blockedUrl = "", maximize = false) => {
     const target = cwd ?? activeCwd;
     const existing = previewTabs.find((tab) => tab.cwd === target);
     const tab = existing ?? newPreviewTab(target, url);
     if (!existing) setPreviewTabs((tabs) => [...tabs, tab]);
     else if (existing.url !== url) setPreviewTabs((tabs) => tabs.map((item) => (item.id === tab.id ? { ...item, url } : item)));
-    setActiveFileTabId(tab.id);
-    setRightPanelOpen(true);
-    if (maximize) setRightPanelExpanded(true);
+    setActivePreviewId(tab.id);
+    if (maximize) {
+      setRightPanelOpen(false);
+      setRightPanelExpanded(false);
+    }
     if (isMobile) setSidebarOpen(false);
     setPreviewBlockedUrls((current) => {
       if (blockedUrl) return { ...current, [tab.id]: blockedUrl };
@@ -1664,9 +1637,9 @@ export function AppShell() {
     });
   }, [previewTabs, activeCwd, isMobile]);
 
-  // The preview button: a live dev server gets an iframe; without one the preview
-  // tab still opens maximized with its empty/waiting view, so the icon always
-  // enters the project preview.
+  // The project preview action: a live dev server gets an iframe in the center;
+  // without one the preview tab still opens with its empty/waiting view, so the
+  // action always enters the project preview (and the chat docks as a ball).
   const handleOpenPreview = useCallback(async (cwd: string | null) => {
     const target = cwd ?? activeCwd;
     if (!target) return;
@@ -1918,10 +1891,9 @@ export function AppShell() {
       return;
     }
     if (previewTabs.some((tab) => tab.id === tabId)) {
-      setPreviewTabs((tabs) => tabs.filter((tab) => tab.id !== tabId));
-      const next = panelTabAfterClosing(panelStripIds, [tabId]);
-      setActiveFileTabId((cur) => (cur === tabId ? next : cur));
-      if (!next) setRightPanelOpen(false);
+      const remaining = previewTabs.filter((tab) => tab.id !== tabId);
+      setPreviewTabs(remaining);
+      setActivePreviewId((cur) => cur === tabId ? remaining.at(-1)?.id ?? null : cur);
       return;
     }
     if (tabId === CHAT_SEARCH_TAB_ID) {
@@ -2277,7 +2249,7 @@ export function AppShell() {
   // Subagent work tabs: like files, only the active one is mounted.
   const activeAgentTab = agentTabs.find((tab) => `agent:${tab.sessionId}` === activeFileTabId) ?? null;
   const activeLongLivedTab = longLivedTabs.find((tab) => tab.id === activeFileTabId) ?? null;
-  const activePreviewTab = previewTabs.find((tab) => tab.id === activeFileTabId) ?? null;
+  const activePreviewTab = previewTabs.find((tab) => tab.id === activePreviewId) ?? null;
   const activeCwdName = activeCwd ? getFileName(activeCwd) || activeCwd : null;
   const windowTitle = activeCwdName ? `${activeCwdName} - Pi Web` : "Pi Web";
 
@@ -2818,10 +2790,13 @@ export function AppShell() {
         />
       )}
 
-      {/* Center: chat. When the right panel fills the window, the chat floats above it. */}
-      <FloatingChatDock
-        floating={rightPanelFullWidth}
-        running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
+      {/* Center: chat, or the project preview when a preview tab is active.
+          The chat column itself becomes a floating dock (ball / small window)
+          while a preview occupies the center, just as it does over a full-width
+          right panel. */}
+      <div
+        data-center-column="true"
+        style={{ flex: 1, minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden" }}
       >
         {/* Top bar with sidebar toggle */}
         <div ref={topBarRef} style={{ display: rightPanelFullWidth ? "none" : undefined, flexShrink: 0, background: "var(--bg-panel)" }}>
@@ -2948,10 +2923,7 @@ export function AppShell() {
                   <TabBar
                     tabs={previewPanelTabs}
                     activeTabId={previewStripActiveId}
-                    onSelectTab={(id) => {
-                      setActiveFileTabId(id);
-                      setRightPanelOpen(true);
-                    }}
+                    onSelectTab={(id) => setActivePreviewId(id)}
                     onCloseTab={handleCloseFileTab}
                     style={{ flex: "1 1 auto", minWidth: 0, maxWidth: "100%" }}
                   />
@@ -3003,202 +2975,6 @@ export function AppShell() {
                   translate={translate}
                 />
               )}
-              {activeTopPanel === "session" && (
-                <div className="session-info-popover" style={{
-                  background: "var(--bg-panel)",
-                  borderBottom: "1px solid var(--border)",
-                  boxShadow: "0 10px 28px rgba(0,0,0,0.10)",
-                  padding: "12px 16px",
-                }}>
-                  {sessionStats ? (() => {
-                    const totalActiveMs = sessionStats.totalActiveMs ?? 0;
-                    const ws = selectedSession;
-                    // A fork links back to its origin while that session still exists.
-                    const forkOriginId = ws?.relation?.kind === "fork" ? ws.relation.originSessionId : undefined;
-                    const forkParent = forkOriginId ? sessionCatalog.find((s) => s.id === forkOriginId) : undefined;
-                    const sessionRows: { label: string; value: string; copyField: SessionCopyField | null; onOpen?: () => void }[] = [
-                       ...(sessionStats.sessionName ? [{ label: translate("session.name"), value: sessionStats.sessionName, copyField: null }] : []),
-                       { label: translate("session.file"), value: sessionStats.sessionFile ?? translate("session.inMemory"), copyField: "file" as const },
-                       { label: translate("session.id"), value: sessionStats.sessionId, copyField: "id" as const },
-                       ...(totalActiveMs > 0 ? [{ label: translate("session.totalActive"), value: formatActiveDuration(totalActiveMs), copyField: null }] : []),
-                       ...(forkParent ? [{ label: translate("session.forkedFrom"), value: sessionTitle(forkParent), copyField: null, onOpen: () => handleSelectSession(forkParent) }] : []),
-                    ];
-                    const projectRows = [
-                      ...(ws ? [{ label: translate("session.projectDir"), value: ws.projectRoot ?? ws.cwd, copyField: "projectDir" as const }] : []),
-                      ...(ws?.branch ? [{ label: translate("session.gitBranch"), value: ws.branch, copyField: "gitBranch" as const }] : []),
-                      ...(ws?.isWorktree ? [{ label: translate("session.gitWorktree"), value: ws.cwd, copyField: "gitWorktree" as const }] : []),
-                    ];
-                    const messageRows = [
-                       [translate("session.user"), sessionStats.userMessages.toLocaleString(locale)],
-                       [translate("session.assistant"), sessionStats.assistantMessages.toLocaleString(locale)],
-                       [translate("session.toolCalls"), sessionStats.toolCalls.toLocaleString(locale)],
-                       [translate("session.toolResults"), sessionStats.toolResults.toLocaleString(locale)],
-                       [translate("session.total"), sessionStats.totalMessages.toLocaleString(locale)],
-                    ];
-                    const ctx = contextUsage ?? sessionStats.contextUsage;
-                    const section = (
-                      title: string,
-                      sectionRows: string[][],
-                      valueAlign: "left" | "right" = "left",
-                      compact = false,
-                    ) => (
-                        <div style={{ minWidth: 0 }}>
-                          <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text)", marginBottom: 6 }}>{title}</div>
-                          <div style={{
-                            display: "grid",
-                            gridTemplateColumns: compact ? "max-content max-content" : "auto minmax(0, 1fr)",
-                            columnGap: compact ? 14 : 12,
-                            rowGap: 4,
-                            justifyContent: compact ? "start" : undefined,
-                          }}>
-                            {sectionRows.map(([label, value]) => (
-                              <div key={`${title}:${label}`} style={{ display: "contents" }}>
-                                <div style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>{label}</div>
-                                <div style={{
-                                  color: "var(--text-muted)",
-                                  minWidth: 0,
-                                  overflowWrap: compact ? "normal" : "anywhere",
-                                  textAlign: valueAlign,
-                                  whiteSpace: valueAlign === "right" ? "nowrap" : "normal",
-                                }}>{value}</div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      );
-                    const copyTitleKey: Record<SessionCopyField, MessageKey> = {
-                      file: "session.copyFile",
-                      id: "session.copyId",
-                      projectDir: "session.copyProjectDir",
-                      gitBranch: "session.copyGitBranch",
-                      gitWorktree: "session.copyGitWorktree",
-                    };
-                    const copyButton = (field: SessionCopyField, value: string) => {
-                      const copied = copiedSessionField === field;
-                      return (
-                        <button
-                          type="button"
-                          title={copied ? translate("session.copied") : translate(copyTitleKey[field])}
-                          onClick={() => handleCopySessionField(field, value)}
-                          style={{
-                            alignSelf: "start",
-                            display: "inline-flex",
-                            alignItems: "center",
-                            justifyContent: "center",
-                            width: 22,
-                            height: 22,
-                            marginTop: -2,
-                            color: copied ? "var(--accent)" : "var(--text-dim)",
-                            background: "transparent",
-                            border: "1px solid var(--border)",
-                            borderRadius: 4,
-                            cursor: "pointer",
-                            flex: "0 0 auto",
-                          }}
-                          onMouseEnter={(e) => {
-                            e.currentTarget.style.color = "var(--accent)";
-                            e.currentTarget.style.borderColor = "var(--accent)";
-                            e.currentTarget.style.background = "var(--bg-hover)";
-                          }}
-                          onMouseLeave={(e) => {
-                            e.currentTarget.style.color = copied ? "var(--accent)" : "var(--text-dim)";
-                            e.currentTarget.style.borderColor = "var(--border)";
-                            e.currentTarget.style.background = "transparent";
-                          }}
-                        >
-                          {copied ? (
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          ) : (
-                            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                              <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                            </svg>
-                          )}
-                        </button>
-                      );
-                    };
-                    const sessionInfoSection = (
-                      <div style={{ minWidth: 0 }}>
-                         <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text)", marginBottom: 6 }}>{translate("session.infoSection")}</div>
-                        <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", columnGap: 12, rowGap: 8, alignItems: "start" }}>
-                          {sessionRows.map((row) => (
-                            <div key={`session-info:${row.label}`} style={{ display: "contents" }}>
-                              <div style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>{row.label}</div>
-                              {row.onOpen ? (
-                                <button type="button" className="session-info-link" onClick={row.onOpen}>
-                                  {row.value}
-                                </button>
-                              ) : (
-                                <div style={{
-                                  color: "var(--text-muted)",
-                                  minWidth: 0,
-                                  overflowWrap: "anywhere",
-                                  wordBreak: "break-word",
-                                  whiteSpace: "normal",
-                                }}>{row.value}</div>
-                              )}
-                              <div>{row.copyField ? copyButton(row.copyField, row.value) : null}</div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    );
-                    const projectInfoSection = projectRows.length > 0 ? (
-                      <div style={{ minWidth: 0 }}>
-                        <div style={{ fontSize: 11, fontWeight: 700, color: "var(--text)", marginBottom: 6 }}>{translate("session.projectSection")}</div>
-                        <div style={{ display: "grid", gridTemplateColumns: "auto minmax(0, 1fr) auto", columnGap: 12, rowGap: 8, alignItems: "start" }}>
-                          {projectRows.map((row) => (
-                            <div key={`project-info:${row.label}`} style={{ display: "contents" }}>
-                              <div style={{ color: "var(--text-dim)", whiteSpace: "nowrap" }}>{row.label}</div>
-                              <div style={{
-                                color: "var(--text-muted)",
-                                minWidth: 0,
-                                overflowWrap: "anywhere",
-                                wordBreak: "break-word",
-                                whiteSpace: "normal",
-                              }}>{row.value}</div>
-                              <div>{row.copyField ? copyButton(row.copyField, row.value) : null}</div>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null;
-
-                    return (
-                      <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 16 : 20 }}>
-                        <div style={{
-                          display: "grid",
-                          gridTemplateColumns: isMobile ? "1fr" : "minmax(280px, 1fr) minmax(160px, 0.5fr)",
-                          gap: isMobile ? 16 : 24,
-                          fontSize: 12,
-                          lineHeight: 1.5,
-                          fontFamily: "var(--font-mono)",
-                        }}>
-                          <div style={{ display: "flex", flexDirection: "column", gap: isMobile ? 16 : 20 }}>
-                            {sessionInfoSection}
-                            {projectInfoSection}
-                          </div>
-                          {section(translate("session.messages"), messageRows)}
-                        </div>
-                        <SessionUsagePanel
-                          stats={sessionStats}
-                          context={ctx}
-                          livePrice={sessionPrice.price}
-                          priceRefreshing={sessionPrice.refreshing}
-                          priceStale={sessionPrice.stale}
-                          onRefreshPrice={sessionPrice.refresh}
-                        />
-                      </div>
-                    );
-                  })() : (
-                    <div style={{ fontSize: 12, color: "var(--text-muted)", fontStyle: "italic" }}>
-                       {translate("session.load")}
-                    </div>
-                  )}
-                </div>
-              )}
               {activeTopPanel === "debug" && (
                 <DebugPanelBoundary fallback={translate("debug.failed")}>
                   <DebugPanel
@@ -3227,6 +3003,21 @@ export function AppShell() {
         {isMobile && renderProjectTrustWarning(true)}
         </div>
 
+        <div style={{ flex: 1, minHeight: 0, overflow: "hidden", position: "relative", display: "flex", flexDirection: "column" }}>
+          {activePreviewTab && (
+            <div data-center-preview="true" style={{ position: "absolute", inset: 0, zIndex: 0 }}>
+              <PreviewPanel
+                key={activePreviewTab.id}
+                tab={activePreviewTab}
+                blockedUrl={previewBlockedUrls[activePreviewTab.id]}
+                onUrlChange={handlePreviewUrlChange}
+              />
+            </div>
+          )}
+          <FloatingChatDock
+            floating={rightPanelFullWidth || activePreviewTab !== null}
+            running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
+          >
         {/* Chat content */}
         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
           {globalChatSearchOpen ? (
@@ -3262,7 +3053,6 @@ export function AppShell() {
               chatInputRef={chatInputRef}
               onToolbarFeed={handleToolbarFeed}
               onLongLivedUiFeed={setLongLivedUiFeed}
-              onSessionStatsPanelOpen={openSessionStatsPanel}
               onOpenSettings={openSettingsSection}
               onOpenFile={handleOpenLinkedFile}
               onFilesUploaded={handleExplorerRefresh}
@@ -3346,7 +3136,9 @@ export function AppShell() {
             )
           ) : null}
         </div>
-      </FloatingChatDock>
+          </FloatingChatDock>
+        </div>
+      </div>
 
       <CtrlZoneHost previewUrls={previewTabs.map((tab) => tab.url)} />
 
@@ -3469,7 +3261,7 @@ export function AppShell() {
               </div>
             );
           })}
-          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !activePreviewTab && !(chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID) && (
+          {!activeFileTab?.filePath && !terminalTabs.some((tab) => tab.id === activeFileTabId) && !activeAgentTab && !activeLongLivedTab && !(chatSearchTabOpen && activeFileTabId === CHAT_SEARCH_TAB_ID) && (
             <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-dim)", fontSize: 12 }}>
                {translate("files.noneOpen")}
             </div>
@@ -3483,15 +3275,6 @@ export function AppShell() {
                 onRestart={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: "restart" } : item))}
                 onClosed={() => handleTerminalClosed(tab)}
                 onCloseError={() => setTerminalTabs((tabs) => tabs.map((item) => item.id === tab.id ? { ...item, closing: undefined } : item))}
-              />
-            </div>
-          ))}
-          {previewTabs.map((tab) => (
-            <div key={tab.id} hidden={tab.id !== activeFileTabId} style={{ width: "100%", height: "100%" }}>
-              <PreviewPanel
-                tab={tab}
-                blockedUrl={previewBlockedUrls[tab.id]}
-                onUrlChange={handlePreviewUrlChange}
               />
             </div>
           ))}

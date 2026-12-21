@@ -580,3 +580,38 @@
   background: color-mix(in srgb, var(--danger) 12%, transparent);
   color: var(--danger);
 }
+
+/* The composer usage popover: opens from the stats strip above the input,
+   adaptive to its content and never the whole window width. */
+.composer-stats-popover {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 240;
+  width: fit-content;
+  min-width: 0;
+  max-width: min(560px, calc(100vw - 24px));
+  max-height: min(70vh, calc(100dvh - 96px));
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
+}
+.composer-stats-popover .session-usage {
+  width: max-content;
+  max-width: 100%;
+}
+.composer-stats-popover .session-usage-table-wrap {
+  max-width: 100%;
+}
+@media (max-width: 640px) {
+  .composer-stats-popover {
+    left: auto;
+    right: 0;
+    transform: none;
+    max-width: calc(100vw - 16px);
+  }
+}

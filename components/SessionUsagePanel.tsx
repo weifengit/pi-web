@@ -45,6 +45,8 @@ interface Props {
   priceRefreshing?: boolean;
   priceStale?: boolean;
   onRefreshPrice?: () => void;
+  /** The compact composer popover drops the title/price-source/health-pill header (the red-box content). */
+  hideHeader?: boolean;
 }
 
 function sourceText(
@@ -73,7 +75,7 @@ function sourceText(
  * (tokens, unit price, cost, cost share), the cost metrics, and the 100-point
  * session health score with a switch-recommended flag.
  */
-export function SessionUsagePanel({ stats, context, livePrice = null, priceRefreshing = false, priceStale = false, onRefreshPrice }: Props) {
+export function SessionUsagePanel({ stats, context, livePrice = null, priceRefreshing = false, priceStale = false, onRefreshPrice, hideHeader = false }: Props) {
   const { t, locale } = useI18n();
   const tokens = stats.tokens;
   const estimate = estimateSessionCost({
@@ -147,34 +149,36 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
 
   return (
     <section className="session-usage" aria-label={t("session.usageTitle")}>
-      <div className="session-usage-head">
-        <div className="session-usage-heading">
-          <div className="session-usage-title">{t("session.usageTitle")}</div>
-          {priceSource && <div className="session-usage-source">{priceSource}</div>}
+      {!hideHeader && (
+        <div className="session-usage-head">
+          <div className="session-usage-heading">
+            <div className="session-usage-title">{t("session.usageTitle")}</div>
+            {priceSource && <div className="session-usage-source">{priceSource}</div>}
+          </div>
+          <div className="session-usage-actions">
+            {health && (
+              <span className={`session-health-pill is-${health.level}`} title={t("sessionHealth.title")}>
+                <b>{health.score}</b><span>/100</span>
+                <i>{t(health.levelKey)}</i>
+              </span>
+            )}
+            {onRefreshPrice && (
+              <button
+                type="button"
+                className={`session-usage-refresh${priceRefreshing ? " is-spinning" : ""}`}
+                onClick={onRefreshPrice}
+                disabled={priceRefreshing}
+                title={priceRefreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
+                aria-label={priceRefreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
+                </svg>
+              </button>
+            )}
+          </div>
         </div>
-        <div className="session-usage-actions">
-          {health && (
-            <span className={`session-health-pill is-${health.level}`} title={t("sessionHealth.title")}>
-              <b>{health.score}</b><span>/100</span>
-              <i>{t(health.levelKey)}</i>
-            </span>
-          )}
-          {onRefreshPrice && (
-            <button
-              type="button"
-              className={`session-usage-refresh${priceRefreshing ? " is-spinning" : ""}`}
-              onClick={onRefreshPrice}
-              disabled={priceRefreshing}
-              title={priceRefreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
-              aria-label={priceRefreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
-              </svg>
-            </button>
-          )}
-        </div>
-      </div>
+      )}
 
       {health && (
         <div className={`session-health-card is-${health.level}${health.recommendSwitch ? " recommends-switch" : ""}`}>

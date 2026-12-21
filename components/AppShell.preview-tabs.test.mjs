@@ -21,43 +21,41 @@ test("clicking another project's preview tab sticks instead of snapping back to 
   const followRef = { current: null };
   const context = vm.createContext({
     previewTabsRestored: true,
-    rightPanelOpen: true,
     activeCwd: assemble.cwd,
     previewTabs: [ctrl, assemble],
-    activeFileTabId: assemble.id,
+    activePreviewId: assemble.id,
     previewTabForProject,
     previewFollowCwdRef: followRef,
-    setActiveFileTabId(value) { context.activeFileTabId = value; },
+    setActivePreviewId(value) { context.activePreviewId = value; },
     useRef: () => followRef,
     useEffect(callback) { callback(); },
   });
   const run = () => vm.runInContext(`{ ${effect} }`, context);
 
   run();
-  assert.equal(context.activeFileTabId, assemble.id, "the open project's preview stays selected");
+  assert.equal(context.activePreviewId, assemble.id, "the open project's preview stays selected");
 
   // The user clicks the Ctrl-Zone tab while the chat is on assemble.
-  context.activeFileTabId = ctrl.id;
+  context.activePreviewId = ctrl.id;
   run();
-  assert.equal(context.activeFileTabId, ctrl.id, "a clicked preview tab is not overridden by the follow-project rule");
+  assert.equal(context.activePreviewId, ctrl.id, "a clicked preview tab is not overridden by the follow-project rule");
 });
 
 test("switching projects selects that project's preview tab", () => {
   const followRef = { current: null };
   const context = vm.createContext({
     previewTabsRestored: true,
-    rightPanelOpen: true,
     activeCwd: ctrl.cwd,
     previewTabs: [ctrl, assemble],
-    activeFileTabId: assemble.id,
+    activePreviewId: assemble.id,
     previewTabForProject,
     previewFollowCwdRef: followRef,
-    setActiveFileTabId(value) { context.activeFileTabId = value; },
+    setActivePreviewId(value) { context.activePreviewId = value; },
     useRef: () => followRef,
     useEffect(callback) { callback(); },
   });
   const run = () => vm.runInContext(`{ ${effect} }`, context);
 
   run();
-  assert.equal(context.activeFileTabId, ctrl.id, "the new project's preview replaces the other project's preview");
+  assert.equal(context.activePreviewId, ctrl.id, "the new project's preview replaces the other project's preview");
 });

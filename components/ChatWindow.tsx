@@ -137,7 +137,6 @@ interface Props {
    * null once this chat unmounts. A panel chat keeps its own in the floating extension panel.
    */
   onLongLivedUiFeed?: (feed: LongLivedUiFeed | null) => void;
-  onSessionStatsPanelOpen?: () => void;
   /** Opens Settings on a section: a bare `/mcp` that pi's built-in MCP extension owns opens Settings › MCP. */
   onOpenSettings?: (section: SettingsSection, modelsTarget?: ModelsSettingsTarget) => void;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
@@ -357,7 +356,7 @@ function scrollParent(element: HTMLElement): HTMLElement | null {
 let composerFocusedOnPageLoad = false;
 const noop = () => {};
 
-export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onSessionStatsPanelOpen, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, soundSettings, playingSound = null, onSoundSettingsChange, onPreviewSound, onStopSound, playDoneSound = () => {}, playFailSound = () => {}, unlockAudio, holdAudio }: Props) {
+export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initialScrollPosition, onScrollPositionChange, sessionRunning, newSessionCwd, newSessionDraftKey, newSessionContextBar, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, panel = false, mobileMinimapOpen = false, onMobileMinimapClose, onSideSession, modelsRefreshKey, chatInputRef, onToolbarFeed, onLongLivedUiFeed, onOpenSettings, onOpenFile, onFilesUploaded, onOpenSubagent, quoteSelectionEnabled = false, initialPrompt, onInitialPromptConsumed, soundEnabled = true, onSoundToggle, soundSettings, playingSound = null, onSoundSettingsChange, onPreviewSound, onStopSound, playDoneSound = () => {}, playFailSound = () => {}, unlockAudio, holdAudio }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   const floatingSmall = useFloatingSmallChat();
@@ -428,6 +427,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     onSystemInfoLoaderChange: (loader: (() => Promise<void>) | null) => toolbarFeed.setActions({ loadSystemInfo: loader ?? undefined }),
     onDebugSnapshotReaderChange: (reader: (() => DebugClientSession) | null) => toolbarFeed.setActions({ readDebugSnapshot: reader ?? undefined }),
   }));
+  // The composer's usage popover opens at the bottom; `/session` opens the same one.
+  const [sessionStatsOpen, setSessionStatsOpen] = useState(false);
+  const openSessionStatsPanel = useCallback(() => setSessionStatsOpen(true), []);
   useEffect(() => {
     if (!onToolbarFeed) return;
     onToolbarFeed(toolbarFeed);
@@ -459,7 +461,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     loadContext, activeLeafId,
   } = useAgentSession({
     session, sessionRunning, newSessionCwd, newSessionDraftKey, initialNewSessionChoices, onNewSessionChoicesChange, onAgentEnd: wrappedOnAgentEnd, onSessionEnded, onToolEnd, onAttentionNeeded, onSessionCreated, onSessionForked, onSideSession,
-    modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen, onOpenSettings, t,
+    modelsRefreshKey, chatInputRef, onSessionStatsPanelOpen: openSessionStatsPanel, onOpenSettings, t,
     ...toolbarReports,
     onPromptSent: anchorSentPrompt,
     onStreamOutput: followStreamOutput,
@@ -1141,7 +1143,9 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       compactResult={compactResult}
       sessionStats={sessionStats}
       contextUsage={contextUsage}
-      onOpenSessionStatsPanel={onSessionStatsPanelOpen}
+      sessionStatsOpen={sessionStatsOpen}
+      onSessionStatsPanelToggle={() => setSessionStatsOpen((open) => !open)}
+      onSessionStatsPanelClose={() => setSessionStatsOpen(false)}
       toolPreset={toolPreset}
       onToolPresetChange={(session && !isHiddenRelation(session.relation)) || isNew ? handleToolPresetChange : undefined}
       thinkingLevel={thinkingLevel}
