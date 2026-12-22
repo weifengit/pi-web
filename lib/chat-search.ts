@@ -145,6 +145,8 @@ interface ParsedChatSession {
   capped: boolean;
   /** Returned early or skipped a line while parsing. */
   incomplete?: boolean;
+  /** Parsed for usage only (cost stats): no paragraphs, files or text bodies. */
+  usageOnly?: boolean;
 }
 
 interface CachedChatSession extends ParsedChatSession {
@@ -430,7 +432,15 @@ function addTurnUsage(turn: ParsedTurn, usage: ChatCostModelUsage | null) {
   turn.usages.set(key, current);
 }
 
-async function parseSessionFile(path: string, side: boolean, signal: AbortSignal, deadline: number): Promise<ParsedChatSession> {
+async function parseSessionFile(
+  path: string,
+  side: boolean,
+  signal: AbortSignal | undefined,
+  deadline: number,
+  options: { complete?: boolean; usageOnly?: boolean } = {},
+): Promise<ParsedChatSession> {
+  const complete = options.complete === true;
+  const usageOnly = options.usageOnly === true;
   const flags: ScanFlags = { incomplete: false, capped: false, pastBoundary: !side };
   const turns: ParsedTurn[] = [];
   let current: ParsedTurn | undefined;
@@ -449,18 +459,22 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
     if (turn.time === 0 && time > 0) turn.time = time;
   };
 
-  const stream = createReadStream(path, { encoding: "utf8", end: MAX_FILE_BYTES - 1, signal });
+  const stream = createReadStream(path, {
+    encoding: "utf8",
+    ...(complete ? {} : { end: MAX_FILE_BYTES - 1 }),
+    ...(signal ? { signal } : {}),
+  });
   const lines = createInterface({ input: stream, crlfDelay: Infinity });
   try {
     for await (const line of lines) {
-      if (signal.aborted || Date.now() >= deadline) {
+      if (signal?.aborted || (!complete && Date.now() >= deadline)) {
         flags.incomplete = true;
         break;
       }
       // A side chat copies its parent's whole history first: lines before its
       // boundary are skipped before parsing, unless they might be the boundary.
       if (!flags.pastBoundary && !line.includes(SIDE_BOUNDARY_MESSAGE_TYPE)) continue;
-      if (line.length > MAX_LINE_CHARS) {
+      if (!complete && line.length > MAX_LINE_CHARS) {
         flags.incomplete = true;
         continue;
       }
@@ -485,7 +499,7 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
           const turn = current ?? nextTurn(time);
           stampTurn(turn, time);
           addTurnUsage(turn, usage);
-          chars += 32;
+          chars += usageOnly ? line.length : 32;
         }
         continue;
       }
@@ -499,12 +513,12 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
 
       if (role === "user") {
         const text = textOfContent(content);
-        const files = inputFilesOf(content);
+        const files = usageOnly ? [] : inputFilesOf(content);
         if (text === "" && files.length === 0) continue;
         // Every user message starts a turn, as pi-web's transcript groups them.
         const turn = nextTurn(time);
-        turn.parts.push({ text, files, ...(entryId ? { entryId } : {}) });
-        chars += text.length + files.join(" ").length + 64;
+        turn.parts.push({ text: usageOnly ? "" : text, files, ...(entryId ? { entryId } : {}) });
+        chars += usageOnly ? line.length : text.length + files.join(" ").length + 64;
         continue;
       }
 
@@ -515,7 +529,7 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
           const turn = current ?? nextTurn(time);
           stampTurn(turn, time);
           addTurnUsage(turn, usage);
-          chars += 32;
+          chars += usageOnly ? line.length : 32;
         }
         continue;
       }
@@ -524,6 +538,14 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
         const messageModel = modelOf(message, currentModel);
         if (messageModel.provider || messageModel.modelId) currentModel = messageModel;
         const usage = readUsage(message.usage, messageModel.provider, messageModel.modelId);
+        if (usageOnly) {
+          if (!usage) continue;
+          const turn = current ?? nextTurn(time);
+          stampTurn(turn, time);
+          addTurnUsage(turn, usage);
+          chars += line.length;
+          continue;
+        }
         if (!Array.isArray(content) && typeof content !== "string") {
           if (usage) {
             const turn = current ?? nextTurn(time);
@@ -576,7 +598,7 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
   } catch {
     flags.incomplete = true;
   } finally {
-    flags.capped = stream.bytesRead >= MAX_FILE_BYTES;
+    flags.capped = !complete && stream.bytesRead >= MAX_FILE_BYTES;
     lines.close();
     stream.destroy();
   }
@@ -588,6 +610,7 @@ async function parseSessionFile(path: string, side: boolean, signal: AbortSignal
     pastBoundary: flags.pastBoundary,
     capped: flags.capped,
     ...(flags.incomplete ? { incomplete: true } : {}),
+    ...(usageOnly ? { usageOnly: true } : {}),
   };
 }
 
@@ -736,7 +759,7 @@ export async function searchChatSessions(
     let capped = false;
     let incomplete = false;
     const cached = await cachedSession(session.path, side);
-    if (cached) {
+    if (cached && !cached.usageOnly) {
       parsed = cached;
       capped = cached.capped;
     } else {
@@ -902,7 +925,9 @@ function mergeModelUsage(target: Map<string, ChatCostModelUsage>, usage: ChatCos
 
 /**
  * Aggregate each session's token and cost usage inside the same date/turn
- * window as the conversation search, from the shared parsed-session cache.
+ * window as the conversation search. Cost statistics scan every session file
+ * completely: no file-size/line-length/session-count/character/time budget may
+ * drop a turn, and archived sessions stay in (they are still session files).
  */
 export async function collectChatCostUsage(
   sessions: readonly SessionInfo[],
@@ -912,52 +937,43 @@ export async function collectChatCostUsage(
   const sinceMs = dayStartMs(options.filters?.since);
   const untilMs = dayEndMs(options.filters?.until);
   const rawTurns = Number(options.filters?.turns);
-  const turnLimit = Number.isFinite(rawTurns) && rawTurns > 0 ? Math.min(Math.floor(rawTurns), 5000) : 0;
-  const deadline = Date.now() + TIME_BUDGET_MS;
-  const timeout = AbortSignal.timeout(TIME_BUDGET_MS);
-  const signal = options.requestSignal ? AbortSignal.any([options.requestSignal, timeout]) : timeout;
+  const turnLimit = Number.isFinite(rawTurns) && rawTurns > 0 ? Math.floor(rawTurns) : 0;
+  const signal = options.requestSignal;
 
   const sessionIds = new Set(sessions.map((session) => session.id));
   const candidates = sessions
     .filter((session) => !session.transient && session.path)
     .filter((session) => session.relation?.kind !== "side" || sessionIds.has(session.relation.parentSessionId))
     .sort((a, b) => b.modified.localeCompare(a.modified));
-  const scoped = candidates.slice(0, MAX_SESSIONS);
-  pruneCache(new Set(scoped.map((session) => session.path)));
+  pruneCache(new Set(candidates.map((session) => session.path)));
   const result: ChatCostUsageResponse = {
     sessions: [],
-    truncated: candidates.length > scoped.length,
-    indexed: scoped.length,
+    truncated: false,
+    indexed: candidates.length,
     tookMs: 0,
   };
-  let budget = MAX_SESSION_CHARS;
 
-  for (const session of scoped) {
-    if (signal.aborted || Date.now() >= deadline || budget <= 0) {
-      result.truncated = true;
-      break;
-    }
+  for (const session of candidates) {
+    if (signal?.aborted) break;
     const side = session.relation?.kind === "side";
     let parsed: ParsedChatSession;
     let capped = false;
     let incomplete = false;
     const cached = await cachedSession(session.path, side);
-    if (cached) {
+    if (cached && !cached.capped && !cached.incomplete) {
       parsed = cached;
-      capped = cached.capped;
     } else {
       const before = await fileStamp(session.path);
       if (!before) {
         result.truncated = true;
         continue;
       }
-      const read = await parseSessionFile(session.path, side, signal, deadline);
+      const read = await parseSessionFile(session.path, side, signal, Number.POSITIVE_INFINITY, { complete: true, usageOnly: true });
       incomplete = Boolean(read.incomplete);
       capped = read.capped;
       parsed = read;
-      if (!incomplete && !signal.aborted) rememberSession(session.path, before, session.modified, read);
+      if (!incomplete && !signal?.aborted) rememberSession(session.path, before, session.modified, read);
     }
-    budget -= parsed.chars;
     if (capped || incomplete) result.truncated = true;
     if (side && !parsed.pastBoundary) continue;
 

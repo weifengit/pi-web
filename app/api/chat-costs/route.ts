@@ -23,6 +23,8 @@ export async function GET(request: Request) {
   const turns = rawTurns === null || rawTurns.trim() === "" ? 30 : Number(rawTurns);
   const headers = { "Cache-Control": "no-store" };
   try {
+    // Every session file on disk, archived ones included: archive is sidebar UI
+    // state only, never a filter for cost statistics.
     const sessions = await listAllSessions({ allowStale: true });
     const response = await collectChatCosts(sessions, {
       filters: {
