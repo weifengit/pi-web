@@ -3030,9 +3030,22 @@ select.mcp-add-input {
   cursor: default;
 }
 
-.skill-category-button[aria-pressed="true"],
-.skill-category-button[data-partial="true"] {
+.skill-master-button[aria-pressed="true"],
+.skill-master-button[aria-pressed="true"]:hover:not(:disabled),
+.skill-master-button[aria-pressed="true"]:focus-visible {
   border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.skill-master-button[aria-pressed="true"] .skill-master-count {
+  color: var(--accent-contrast);
+  opacity: 0.85;
+}
+
+.skill-category-button[data-partial="true"]:not([aria-pressed="true"]) {
+  border-color: var(--accent);
+  background: var(--bg-hover);
   color: var(--text);
 }
 

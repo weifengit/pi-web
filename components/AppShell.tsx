@@ -68,6 +68,7 @@ import {
 } from "@/lib/browser-notifications";
 import { setupPushSubscription } from "@/lib/push-client";
 import { startPageVisibilityTracking } from "@/lib/page-debug";
+import { replayOutsidePress, shouldDismissForPreviewPress } from "@/lib/preview-popup-dismiss";
 import type { DebugClientSession } from "@/lib/debug-types";
 import { getInitialNavigation, linkedSessionId, withTabOpen } from "@/lib/initial-navigation";
 import { SIDEBAR_SETTLE_MS, sidebarOpenAtBreakpoint, sidebarSearchQuery, toggleSidebarOpen } from "@/lib/sidebar-open";
@@ -503,6 +504,25 @@ export function AppShell() {
   // The panel reports the page's visibility history from the first mount on, opened or not.
   useEffect(() => {
     startPageVisibilityTracking();
+  }, []);
+
+  // A press inside an embedded iframe (the project preview, an HTML preview) is
+  // invisible to this document's pointer listeners. When focus moves into that
+  // frame the window blurs and document.activeElement becomes the iframe; replay
+  // the press on the body so every open popover/menu closes as on an outside click.
+  useEffect(() => {
+    let timer: number | undefined;
+    const onBlur = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (shouldDismissForPreviewPress(document)) replayOutsidePress(document);
+      }, 0);
+    };
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener("blur", onBlur);
+    };
   }, []);
 
   const activeSessionIdRef = useRef<string | null>(selectedSession?.id ?? null);

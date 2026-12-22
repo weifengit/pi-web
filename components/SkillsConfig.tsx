@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, useLayoutEffect, useRef } from "react";
+import { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type {
   SkillContentResponse,
@@ -150,6 +150,19 @@ export function presetTargets<T extends PlanSkill>(
   presetId: SkillPresetId,
 ): SkillPlanTarget[] {
   return planSkillTargets(skills, (skill) => presetEnablesSkill(skill, presetId));
+}
+
+/** The preset whose state matches the current skills (all on/off, minimal or a scene), if any. */
+export function matchingPreset(
+  skills: ReadonlyArray<Pick<Skill, "name" | "description" | "disableModelInvocation">>,
+): SkillPresetId | null {
+  if (skills.length === 0) return null;
+  for (const preset of SKILL_PRESETS) {
+    if (skills.every((skill) => presetEnablesSkill(skill, preset.id) === !skill.disableModelInvocation)) {
+      return preset.id;
+    }
+  }
+  return null;
 }
 
 /** The switches one category's master switch needs (only skills not already in that state). */
@@ -1175,6 +1188,7 @@ export function SkillsConfig({
   }, [applySkillPlan, skills]);
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
+  const activePreset = useMemo(() => matchingPreset(skills), [skills]);
   const bulkBusy = loading || toggling.size > 0 || updatingSkill !== null;
 
   return (
@@ -1198,8 +1212,9 @@ export function SkillsConfig({
                     <button
                       key={preset.id}
                       type="button"
-                      className="skill-master-button"
+                      className={`skill-master-button${activePreset === preset.id ? " is-active" : ""}`}
                       data-skill-preset={preset.id}
+                      aria-pressed={activePreset === preset.id}
                       disabled={bulkBusy}
                       onClick={() => void applyPreset(preset.id)}
                     >

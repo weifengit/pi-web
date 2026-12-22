@@ -10,6 +10,7 @@ const {
   buildSkillTree,
   categoryTargets,
   packageTargets,
+  matchingPreset,
   planSkillTargets,
   presetTargets,
 } = await jiti.import("./SkillsConfig.tsx");
@@ -111,6 +112,33 @@ test("an atomic bundle switches through one representative for presets and categ
   assert.deepEqual(categoryTargets(allOn, "image", false), [
     { filePath: "/skills/mix-ppt/SKILL.md", disableModelInvocation: true },
   ]);
+});
+
+test("the matching preset is the one shown as selected", () => {
+  const items = [
+    skill("skill-creator", "workflow"),
+    skill("planners-ppt-hell", "slides"),
+    skill("weather", "everyday"),
+  ];
+  assert.equal(matchingPreset(items.map((item) => ({ ...item, disableModelInvocation: false }))), "allOn");
+  assert.equal(matchingPreset(items.map((item) => ({ ...item, disableModelInvocation: true }))), "allOff");
+  assert.equal(matchingPreset([
+    { ...items[0], disableModelInvocation: false },
+    { ...items[1], disableModelInvocation: true },
+    { ...items[2], disableModelInvocation: true },
+  ]), "minimal");
+  assert.equal(matchingPreset([
+    { ...items[0], disableModelInvocation: false },
+    { ...items[1], disableModelInvocation: false },
+    { ...items[2], disableModelInvocation: true },
+  ]), "ppt");
+  // A hand-made mix matches no preset.
+  assert.equal(matchingPreset([
+    { ...items[0], disableModelInvocation: true },
+    { ...items[1], disableModelInvocation: false },
+    { ...items[2], disableModelInvocation: false },
+  ]), null);
+  assert.equal(matchingPreset([]), null);
 });
 
 test("a splittable package still emits one target per member that differs", () => {
