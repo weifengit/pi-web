@@ -17,12 +17,20 @@ import {
   type ChatSearchFilterState,
 } from "@/lib/chat-search-filters";
 import { GLOBAL_CHAT_SEARCH_SCOPES } from "@/lib/chat-search-scopes";
+import {
+  chatCostRange,
+  defaultChatCostFilters,
+  readChatCostFilters,
+  saveChatCostFilters,
+  type ChatCostFilterState,
+} from "@/lib/chat-cost-filters";
 import { sideChatHit } from "@/lib/session-search-hit";
 import { projectNameOf } from "@/lib/session-tree";
 import type { SessionInfo } from "@/lib/types";
 import { workspaceKeyOf } from "@/lib/workspace-memory";
 import { ChatSearchFilters } from "./ChatSearchFilters";
 import { ChatCostPanel } from "./ChatCostPanel";
+import { ChatCostTimeFilter } from "./ChatCostTimeFilter";
 import { ChatSearchText } from "./ChatSearchText";
 import { SearchIcon } from "./SidebarIcons";
 
@@ -73,6 +81,8 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
   const [debouncedUrl, setDebouncedUrl] = useState<string | null>(null);
   const [settled, setSettled] = useState<{ url: string; data?: ChatSearchResponse; failed?: boolean } | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const [costFilters, setCostFilters] = useState<ChatCostFilterState>(defaultChatCostFilters);
+  const [costFiltersRestored, setCostFiltersRestored] = useState(false);
   const [costRevision, setCostRevision] = useState(0);
   const [costSettled, setCostSettled] = useState<{ url: string; data?: ChatCostOverviewResponse; failed?: boolean } | null>(null);
   const [costLoading, setCostLoading] = useState(false);
@@ -85,24 +95,29 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
   useEffect(() => {
     setFilters(readChatSearchFilters());
     setRecent(readRecentChatSearches());
+    setCostFilters(readChatCostFilters());
     setFiltersRestored(true);
+    setCostFiltersRestored(true);
   }, []);
 
   useEffect(() => {
     if (filtersRestored) saveChatSearchFilters(filters);
   }, [filters, filtersRestored]);
 
+  useEffect(() => {
+    if (costFiltersRestored) saveChatCostFilters(costFilters);
+  }, [costFilters, costFiltersRestored]);
+
   const costRequestUrl = useMemo(() => {
-    if (!filtersRestored) return null;
-    const range = chatSearchRange(filters);
+    if (!costFiltersRestored) return null;
+    const range = chatCostRange(costFilters);
     const params = new URLSearchParams({
       since: range.since,
       until: range.until,
-      turns: String(range.turns),
     });
     if (costRevision > 0) params.set("refresh", "1");
     return `/api/chat-costs?${params}`;
-  }, [costRevision, filters, filtersRestored]);
+  }, [costFilters, costFiltersRestored, costRevision]);
 
   useEffect(() => {
     if (!costRequestUrl) return;
@@ -177,13 +192,10 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
     () => new Map((costData?.sessions ?? []).map((session) => [session.sessionId, session])),
     [costData],
   );
-  const costSessions = useMemo<ChatCostSessionResult[]>(() => {
-    if (!trimmed) return costData?.sessions ?? [];
-    if (!response) return [];
-    return response.sessions
-      .map((result) => costBySession.get(result.session.id))
-      .filter((result): result is ChatCostSessionResult => result !== undefined);
-  }, [costBySession, costData, response, trimmed]);
+  const costSessions = useMemo<ChatCostSessionResult[]>(
+    () => costData?.sessions ?? [],
+    [costData],
+  );
   const costSummary = useMemo(() => summarizeChatCosts(costSessions), [costSessions]);
   const sessionCostText = (sessionId: string): string | null => {
     const result = costBySession.get(sessionId);
@@ -455,14 +467,15 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
           <ChatCostPanel
             summary={costSummary}
             sessions={costSessions}
-            scope={trimmed ? "matched" : "all"}
-            loading={costLoading || (Boolean(trimmed) && searching)}
+            scope="all"
+            loading={costLoading}
             failed={costFailed}
             refreshing={costLoading}
             stale={costData?.stale}
             truncated={costData?.truncated}
             fetchedAt={costData?.fetchedAt}
-            showSessionList={!trimmed}
+            showSessionList
+            timeFilter={<ChatCostTimeFilter filters={costFilters} onChange={setCostFilters} />}
             onRefresh={() => setCostRevision((value) => value + 1)}
             onRetry={() => setCostRevision((value) => value + 1)}
             onOpenSession={(sessionId) => {

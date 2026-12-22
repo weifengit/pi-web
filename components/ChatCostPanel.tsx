@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import type { ChatCostSessionResult, ChatCostSummary } from "@/lib/chat-cost";
 import { formatUpdatedTime } from "@/lib/i18n/format";
@@ -33,6 +33,8 @@ interface Props {
   onRefresh?: () => void;
   onRetry?: () => void;
   onOpenSession?: (sessionId: string) => void;
+  /** The cost panel's own time-dimension filter control. */
+  timeFilter?: ReactNode;
 }
 
 function currencySymbol(currency: SessionCostCurrency): string {
@@ -64,6 +66,7 @@ export function ChatCostPanel({
   onRefresh,
   onRetry,
   onOpenSession,
+  timeFilter,
 }: Props) {
   const { t, locale } = useI18n();
   const [showAll, setShowAll] = useState(false);
@@ -162,19 +165,24 @@ export function ChatCostPanel({
             {stale && <span> · {t("session.priceStale")}</span>}
           </div>
         </div>
-        {onRefresh && (
-          <button
-            type="button"
-            className={`session-usage-refresh${refreshing ? " is-spinning" : ""}`}
-            onClick={onRefresh}
-            disabled={refreshing}
-            title={refreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
-            aria-label={refreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
-            </svg>
-          </button>
+        {(timeFilter || onRefresh) && (
+          <div className="chat-cost-head-actions">
+            {timeFilter}
+            {onRefresh && (
+              <button
+                type="button"
+                className={`session-usage-refresh${refreshing ? " is-spinning" : ""}`}
+                onClick={onRefresh}
+                disabled={refreshing}
+                title={refreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
+                aria-label={refreshing ? t("session.refreshingPrices") : t("session.refreshPrices")}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M21 12a9 9 0 1 1-2.64-6.36" /><polyline points="21 3 21 9 15 9" />
+                </svg>
+              </button>
+            )}
+          </div>
         )}
       </div>
 

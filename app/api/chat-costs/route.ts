@@ -12,15 +12,13 @@ function localDate(date: Date): string {
 }
 
 function defaultSince(now = new Date()): string {
-  return localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 13));
+  return localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 29));
 }
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const since = params.get("since");
   const until = params.get("until");
-  const rawTurns = params.get("turns");
-  const turns = rawTurns === null || rawTurns.trim() === "" ? 30 : Number(rawTurns);
   const headers = { "Cache-Control": "no-store" };
   try {
     // Every session file on disk, archived ones included: archive is sidebar UI
@@ -30,7 +28,6 @@ export async function GET(request: Request) {
       filters: {
         since: since === null ? defaultSince() : since,
         until: until ?? "",
-        turns: Number.isFinite(turns) && turns >= 0 ? Math.floor(turns) : 30,
       },
       refreshPrices: params.get("refresh") === "1",
       requestSignal: request.signal,
