@@ -125,6 +125,7 @@ export const enMessages = {
   "skills.categoryToggle": "{category}: {on}/{total} in the model prompt — click to switch the whole category",
   "skills.essential": "Core",
   "skills.parkedNote": "Switched off in the skills folder: not loaded for the model.",
+  "skills.presetApplyFailed": "Could not change skills: {error}",
   "skills.packageKind.bundle": "bundle",
   "skills.packageKind.collection": "suite",
   "skills.packageKind.install": "installed package",

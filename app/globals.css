@@ -4867,3 +4867,66 @@ button.chat-cost-session-row:focus-visible {
     display: none;
   }
 }
+
+/* Scene preset switches above the composer (SkillPresetBar): always visible,
+   one horizontal row that scrolls on narrow docks instead of wrapping. */
+.chat-skill-presets {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 6px;
+  min-width: 0;
+  margin-bottom: 6px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.chat-skill-presets::-webkit-scrollbar {
+  display: none;
+}
+
+.chat-skill-preset {
+  flex: 0 0 auto;
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-panel);
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.chat-skill-preset:hover:not(:disabled),
+.chat-skill-preset:focus-visible {
+  background: var(--bg-hover);
+  color: var(--text);
+  outline: none;
+}
+
+.chat-skill-preset:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.chat-skill-preset[aria-pressed="true"],
+.chat-skill-preset[aria-pressed="true"]:hover:not(:disabled),
+.chat-skill-preset[aria-pressed="true"]:focus-visible {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.chat-skill-presets.is-compact {
+  margin-bottom: 4px;
+}
+
+.chat-skill-presets-error {
+  margin-bottom: 4px;
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}

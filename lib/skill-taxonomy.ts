@@ -145,17 +145,14 @@ export function classifySkill(name: string, description = ""): SkillCategoryKey 
 }
 
 /**
- * The skills kept on by the minimal and activity presets: workflow and repo
- * essentials, not task tools. Edit this list to change what "Minimal" keeps.
+ * The skills kept on by the minimal and activity presets: git workflow, user
+ * collaboration and requirement scouting. Edit this list to change what
+ * "Minimal" keeps.
  */
 export const ESSENTIAL_SKILLS: readonly string[] = [
-  "find-skills",
-  "skill-creator",
-  "planning-before-create-skill",
-  "requirement-scout",
-  "requirement-negotiation",
   "repo-git",
   "work-with-user",
+  "requirement-scout",
 ];
 
 export function isEssentialSkill(name: string): boolean {

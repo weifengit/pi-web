@@ -14,7 +14,7 @@ const {
 } = await jiti.import("./SkillsConfig.tsx");
 
 const skills = [
-  { name: "skill-creator", description: "workflow", filePath: "/a/skill-creator/SKILL.md", baseDir: "/a/skill-creator", disableModelInvocation: false },
+  { name: "repo-git", description: "workflow", filePath: "/a/repo-git/SKILL.md", baseDir: "/a/repo-git", disableModelInvocation: false },
   { name: "planners-ppt-hell", description: "slides", filePath: "/d/planners-ppt-hell/SKILL.md", baseDir: "/d/planners-ppt-hell", disableModelInvocation: false },
   { name: "planners-report-kit", description: "report", filePath: "/d/planners-report-kit/SKILL.md", baseDir: "/d/planners-report-kit", disableModelInvocation: false },
   { name: "video-craft", description: "video", filePath: "/a/video-craft/SKILL.md", baseDir: "/a/video-craft", disableModelInvocation: false },
@@ -47,7 +47,7 @@ test("a preset only emits targets for skills not already in the preset state", (
 
   const allOff = presetTargets(skills, "allOff");
   assert.deepEqual(allOff.map((target) => target.filePath), [
-    "/a/skill-creator/SKILL.md",
+    "/a/repo-git/SKILL.md",
     "/d/planners-ppt-hell/SKILL.md",
     "/d/planners-report-kit/SKILL.md",
     "/a/video-craft/SKILL.md",

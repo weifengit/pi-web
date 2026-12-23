@@ -125,6 +125,7 @@ export const ruLocale: LocalePlugin = {
     "skills.categoryToggle": "{category}: {on}/{total} в промпте модели — нажмите, чтобы переключить категорию",
     "skills.essential": "Базовые",
     "skills.parkedNote": "Отключён в папке навыков: не загружается моделью.",
+    "skills.presetApplyFailed": "Не удалось изменить навыки: {error}",
     "skills.packageKind.bundle": "пакет",
     "skills.packageKind.collection": "серия",
     "skills.packageKind.install": "установленный пакет",

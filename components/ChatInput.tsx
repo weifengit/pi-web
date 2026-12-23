@@ -62,6 +62,7 @@ import { SoundSettingsPanel } from "./SoundSettingsPanel";
 import type { SoundRole, SoundSettings } from "@/lib/sound-settings";
 import { ModelSelector, type ModelSelectorOption } from "./ModelSelector";
 import { ComposerStats } from "./ComposerStats";
+import { SkillPresetBar } from "./SkillPresetBar";
 import { showCompletionMenu, subscribeUpwardMenuMaxHeight } from "@/lib/composer-menus";
 import { composerKeyAction } from "@/lib/composer-keys";
 import { pasteIntoComposer } from "@/lib/composer-paste";
@@ -2093,6 +2094,9 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             ))}
           </div>
         )}
+
+        {/* Scene presets above the input: always visible, before or during a chat. */}
+        {!compact && cwd && <SkillPresetBar cwd={cwd} compact={dockCompact} />}
 
         {/* Main input */}
         <div style={{ position: "relative", minWidth: 0 }}>

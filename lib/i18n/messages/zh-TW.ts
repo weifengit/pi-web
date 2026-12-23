@@ -125,6 +125,7 @@ export const zhTWLocale: LocalePlugin = {
     "skills.categoryToggle": "{category}：{on}/{total} 已注入模型，點擊切換整類",
     "skills.essential": "系統必須",
     "skills.parkedNote": "已移出技能目錄（停用）：不載入、不佔 token",
+    "skills.presetApplyFailed": "切換技能失敗：{error}",
     "skills.packageKind.bundle": "技能包",
     "skills.packageKind.collection": "系列",
     "skills.packageKind.install": "安裝包",

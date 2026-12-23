@@ -116,7 +116,7 @@ test("an atomic bundle switches through one representative for presets and categ
 
 test("the matching preset is the one shown as selected", () => {
   const items = [
-    skill("skill-creator", "workflow"),
+    skill("repo-git", "workflow"),
     skill("planners-ppt-hell", "slides"),
     skill("weather", "everyday"),
   ];

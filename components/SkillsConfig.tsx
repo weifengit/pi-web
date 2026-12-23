@@ -9,7 +9,6 @@ import type {
   SkillSearchResult,
   SkillsResponse,
   SkillToggleResult,
-  SkillToggleTarget,
   SkillUpdateResult,
   ProjectTrustStatus,
 } from "@/lib/api-types";
@@ -50,12 +49,37 @@ import {
 import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
 import { MarkdownBody } from "./MarkdownBody";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
+import {
+  applySkillTargetResults,
+  applySkillToggleResults,
+  categoryTargets,
+  matchingPreset,
+  packageTargets,
+  planSkillTargets,
+  PRESET_LABEL_KEYS,
+  presetTargets,
+  skillCategoryOf,
+  skillToggleError,
+  type SkillPlanTarget,
+} from "@/lib/skill-plans";
+import { notifySkillsChanged } from "@/lib/skills-events";
+
+export {
+  applySkillTargetResults,
+  applySkillToggleResults,
+  categoryTargets,
+  matchingPreset,
+  packageTargets,
+  planSkillTargets,
+  presetTargets,
+  skillCategoryOf,
+  skillToggleError,
+};
+export type { SkillPlanTarget };
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
 import {
-  classifySkill,
   isEssentialSkill,
-  presetEnablesSkill,
   SKILL_CATEGORIES,
   SKILL_PRESETS,
   type SkillCategoryKey,
@@ -94,94 +118,6 @@ export function skillsToSwitch<
   T extends Pick<Skill, "disableModelInvocation">,
 >(skills: T[], enabled: boolean): T[] {
   return itemsToSwitch(skills, enabled, (skill) => !skill.disableModelInvocation);
-}
-
-/** The purpose category of a skill, as the category switches count it. */
-export function skillCategoryOf(skill: Pick<Skill, "name" | "description">): SkillCategoryKey {
-  return classifySkill(skill.name, skill.description ?? "");
-}
-
-export type SkillPlanTarget = SkillToggleTarget;
-type PlanSkill = Pick<Skill, "name" | "description" | "filePath" | "disableModelInvocation">
-  & Partial<Pick<Skill, "package">>;
-
-/**
- * The switches a plan needs, as mixed-target PATCH entries. A bundle package
- * (one folder holding several skills) is atomic: if any member's plan is
- * defined, the whole bundle gets that state and only one representative is
- * sent, because moving the folder switches every member together. An unchanged
- * bundle or skill emits nothing.
- */
-export function planSkillTargets<T extends PlanSkill>(
-  skills: T[],
-  desired: (skill: T) => boolean | undefined,
-): SkillPlanTarget[] {
-  const targets: SkillPlanTarget[] = [];
-  const handledAtomic = new Set<string>();
-  for (const skill of skills) {
-    const pkg = skill.package;
-    if (pkg?.atomic) {
-      if (handledAtomic.has(pkg.id)) continue;
-      handledAtomic.add(pkg.id);
-      const members = skills.filter((entry) => entry.package?.id === pkg.id);
-      const wanted = members
-        .map((member) => desired(member))
-        .filter((value): value is boolean => value !== undefined);
-      if (wanted.length === 0) continue;
-      const enable = wanted.some(Boolean);
-      if (members.every((member) => (!member.disableModelInvocation) === enable)) continue;
-      targets.push({ filePath: members[0].filePath, disableModelInvocation: !enable });
-      continue;
-    }
-    const enable = desired(skill);
-    if (enable === undefined) continue;
-    if (enable === !skill.disableModelInvocation) continue;
-    targets.push({ filePath: skill.filePath, disableModelInvocation: !enable });
-  }
-  return targets;
-}
-
-/**
- * The switches a preset needs: all on, all off, minimal (essential skills) or
- * an activity category (essential skills plus that category).
- */
-export function presetTargets<T extends PlanSkill>(
-  skills: T[],
-  presetId: SkillPresetId,
-): SkillPlanTarget[] {
-  return planSkillTargets(skills, (skill) => presetEnablesSkill(skill, presetId));
-}
-
-/** The preset whose state matches the current skills (all on/off, minimal or a scene), if any. */
-export function matchingPreset(
-  skills: ReadonlyArray<Pick<Skill, "name" | "description" | "disableModelInvocation">>,
-): SkillPresetId | null {
-  if (skills.length === 0) return null;
-  for (const preset of SKILL_PRESETS) {
-    if (skills.every((skill) => presetEnablesSkill(skill, preset.id) === !skill.disableModelInvocation)) {
-      return preset.id;
-    }
-  }
-  return null;
-}
-
-/** The switches one category's master switch needs (only skills not already in that state). */
-export function categoryTargets<T extends PlanSkill>(
-  skills: T[],
-  category: SkillCategoryKey,
-  enabled: boolean,
-): SkillPlanTarget[] {
-  return planSkillTargets(skills, (skill) => skillCategoryOf(skill) === category ? enabled : undefined);
-}
-
-/** The switches a package's switch needs (all members on or off). */
-export function packageTargets<T extends PlanSkill>(
-  skills: T[],
-  packageId: string,
-  enabled: boolean,
-): SkillPlanTarget[] {
-  const members = skills.filter((skill) => skill.package?.id === packageId);
-  return planSkillTargets(members, () => enabled);
 }
 
 export interface SkillTreePackage {
@@ -251,51 +187,6 @@ export function buildSkillTree(
   }
   return tree;
 }
-
-/** Applies a mixed-target PATCH's results; a refused skill keeps its state and path. */
-export function applySkillTargetResults<
-  T extends Pick<Skill, "filePath" | "disableModelInvocation"> & Partial<Pick<Skill, "baseDir" | "parked">>,
->(skills: T[], targets: readonly SkillPlanTarget[], results: readonly SkillToggleResult[]): T[] {
-  const desired = new Map(targets.map((target) => [target.filePath, target.disableModelInvocation]));
-  const byPath = new Map(results.map((result) => [result.filePath, result]));
-  return skills.map((skill) => {
-    const result = byPath.get(skill.filePath);
-    const disable = desired.get(skill.filePath);
-    if (!result || result.error || disable === undefined) return skill;
-    return {
-      ...skill,
-      disableModelInvocation: disable,
-      ...(result.newFilePath ? { filePath: result.newFilePath, baseDir: result.baseDir ?? skill.baseDir } : {}),
-      ...(result.parked !== undefined ? { parked: result.parked } : {}),
-    };
-  });
-}
-
-/** Applies a bulk toggle's results; a skill whose file reported an error keeps its state. */
-export function applySkillToggleResults<
-  T extends Pick<Skill, "filePath" | "disableModelInvocation"> & Partial<Pick<Skill, "baseDir" | "parked">>,
->(skills: T[], results: SkillToggleResult[], disableModelInvocation: boolean): T[] {
-  return applySkillTargetResults(
-    skills,
-    results.map((result) => ({ filePath: result.filePath, disableModelInvocation })),
-    results,
-  );
-}
-
-/** What a refused toggle shows: a read-only file in the page's language, any other refusal as the route words it. */
-export function skillToggleError(result: Pick<SkillToggleResult, "error" | "code">, t: Translate): string | undefined {
-  return result.code === "read_only" ? t("skills.readOnly") : result.error;
-}
-
-const PRESET_LABELS: Record<SkillPresetId, MessageKey> = {
-  allOn: "skills.preset.allOn",
-  allOff: "skills.preset.allOff",
-  minimal: "skills.preset.minimal",
-  ppt: "skills.preset.ppt",
-  report: "skills.preset.report",
-  video: "skills.preset.video",
-  research: "skills.preset.research",
-};
 
 const CATEGORY_LABELS: Record<SkillCategoryKey, MessageKey> = {
   ocr_doc: "skills.category.ocr_doc",
@@ -1021,6 +912,7 @@ export function SkillsConfig({
         throw new Error(data.error ?? `HTTP ${res.status}`);
       }
       await loadSkills();
+      notifySkillsChanged();
       const versionHash = data.skill?.install?.versionHash;
       setUpdateStatuses((current) => ({
         ...current,
@@ -1064,6 +956,7 @@ export function SkillsConfig({
           }
         }
         await loadSkills(true);
+        notifySkillsChanged();
         return;
       }
       const res = await fetch("/api/skills", {
@@ -1096,6 +989,7 @@ export function SkillsConfig({
       if (d.newFilePath) {
         setSelected((current) => (current === skill.filePath ? d.newFilePath! : current));
       }
+      notifySkillsChanged();
     } catch (e) {
       setSaveError(String(e));
     } finally {
@@ -1156,6 +1050,7 @@ export function SkillsConfig({
           ].join("\n"),
         });
       }
+      if (results.some((result) => !result.error)) notifySkillsChanged();
     } catch (e) {
       setStatus({ group: statusKey, error: errorMessage(e) });
     } finally {
@@ -1218,7 +1113,7 @@ export function SkillsConfig({
                       disabled={bulkBusy}
                       onClick={() => void applyPreset(preset.id)}
                     >
-                      {t(PRESET_LABELS[preset.id])}
+                      {t(PRESET_LABEL_KEYS[preset.id])}
                     </button>
                   ))}
                 </div>
@@ -1460,6 +1355,7 @@ export function SkillsConfig({
                 }}
                 onInstalled={() => {
                   void loadSkills();
+                  notifySkillsChanged();
                 }}
               />
             ) : loading ? null : selectedSkill ? (

@@ -125,6 +125,7 @@ export const koLocale: LocalePlugin = {
     "skills.categoryToggle": "{category}: {on}/{total} 모델 프롬프트 포함 — 클릭하면 분류 전체 전환",
     "skills.essential": "필수",
     "skills.parkedNote": "스킬 폴더에서 꺼짐: 모델에 로드되지 않습니다.",
+    "skills.presetApplyFailed": "스킬을 변경하지 못했습니다: {error}",
     "skills.packageKind.bundle": "번들",
     "skills.packageKind.collection": "컬렉션",
     "skills.packageKind.install": "설치 패키지",
