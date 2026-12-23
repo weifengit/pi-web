@@ -39,6 +39,27 @@ export interface SessionContentCounts {
   other: number;
 }
 
+export interface SessionOutputTypes {
+  thinking: number;
+  text: number;
+  toolCall: number;
+  other: number;
+}
+
+/** One model request's billed totals and the estimated context/output composition around it. */
+export interface SessionRequestProfile {
+  input: number;
+  cacheRead: number;
+  output: number;
+  /** Estimated role tokens in the prompt context (excluding static prompt/tools). */
+  activeRoles: SessionContentTokens;
+  /** Estimated role tokens newly added since the previous request. */
+  newRoles: SessionContentTokens;
+  hasSystem: boolean;
+  /** Estimated assistant output tokens by content-block type. */
+  outputTypes: SessionOutputTypes;
+}
+
 export interface SessionFileStats {
   userMessages: number;
   assistantMessages: number;
@@ -68,6 +89,8 @@ export interface SessionFileStats {
   conversationRequests: number;
   /** Number of assistant requests whose usage reported cache reads. */
   cacheReadRequests: number;
+  /** Per-request totals and composition weights, for the unified usage table. */
+  requestProfile: SessionRequestProfile[];
 }
 
 /** Most session ids one POST /api/sessions/stats takes; the agent switcher sends a larger family in batches. */
@@ -94,6 +117,7 @@ export interface SessionUsageSummary {
   systemRequests?: number;
   conversationRequests?: number;
   cacheReadRequests?: number;
+  requestProfile?: SessionRequestProfile[];
   toolCalls: number;
   /** Estimated active time across all entries, as the stats popover shows it. */
   totalActiveMs: number;
@@ -129,6 +153,7 @@ function emptyStats(): SessionFileStats {
     systemRequests: 0,
     conversationRequests: 0,
     cacheReadRequests: 0,
+    requestProfile: [],
   };
 }
 
@@ -317,6 +342,7 @@ export function mergeSessionStats(
     rolePrompt,
     systemRequests: fileStats.systemRequests ?? 0,
     conversationRequests: fileStats.conversationRequests ?? 0,
+    requestProfile: fileStats.requestProfile ?? [],
     cacheReadRequests: (fileStats.cacheReadRequests ?? loaded.cacheReadRequests) + delta(current.cacheReadRequests, loaded.cacheReadRequests),
   };
 }
@@ -334,9 +360,29 @@ export function mergeSessionStats(
  * summarized away, which is what made the UI token/cost counters appear to be
  * reset after compaction.
  */
+function estimateOutputTypes(content: unknown): SessionOutputTypes {
+  const types: SessionOutputTypes = { thinking: 0, text: 0, toolCall: 0, other: 0 };
+  if (typeof content === "string") {
+    types.text += estimateContentTokens(content);
+    return types;
+  }
+  if (!Array.isArray(content)) return types;
+  for (const value of content) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+    const block = value as Record<string, unknown>;
+    const tokens = estimateContentTokens([block]);
+    if (block.type === "thinking") types.thinking += tokens;
+    else if (block.type === "text") types.text += tokens;
+    else if (block.type === "toolCall") types.toolCall += tokens;
+    else types.other += tokens;
+  }
+  return types;
+}
+
 export function computeSessionStats(entries: readonly SessionEntry[]): SessionFileStats {
   const stats = emptyStats();
   const active = { tokens: emptyContentTokens(), counts: emptyContentTokens() };
+  const pending = emptyContentTokens();
   let systemSeen = false;
 
   for (const entry of entries) {
@@ -347,6 +393,7 @@ export function computeSessionStats(entries: readonly SessionEntry[]): SessionFi
         stats.contentCounts.compaction += 1;
         active.tokens.compaction += summaryTokens;
         active.counts.compaction += 1;
+        pending.compaction += summaryTokens;
       }
       addUsage(stats, entry.usage, entryTime(entry));
       continue;
@@ -371,22 +418,40 @@ export function computeSessionStats(entries: readonly SessionEntry[]): SessionFi
           stats.rolePrompt.tokens[role] += active.tokens[role];
         }
       }
-      if ((message.usage?.cacheRead ?? 0) > 0) stats.cacheReadRequests += 1;
+      const usage = message.usage;
+      if ((usage?.cacheRead ?? 0) > 0) stats.cacheReadRequests += 1;
+      stats.requestProfile.push({
+        input: usage?.input ?? 0,
+        cacheRead: usage?.cacheRead ?? 0,
+        output: usage?.output ?? 0,
+        activeRoles: { ...active.tokens },
+        newRoles: { ...pending },
+        hasSystem: systemSeen,
+        outputTypes: estimateOutputTypes((message as { content?: unknown }).content),
+      });
+      // This reply's own output becomes new context for the next request.
+      for (const key of ["user", "assistant", "toolResult", "compaction", "other"] as const) {
+        pending[key] = 0;
+      }
     }
     addMessage(stats, message, entryTime(entry));
     const tokens = estimateContentTokens((message as { content?: unknown }).content);
     if (message.role === "user") {
       active.counts.user += 1;
       active.tokens.user += tokens;
+      pending.user += tokens;
     } else if (message.role === "assistant") {
       active.counts.assistant += 1;
       active.tokens.assistant += tokens;
+      pending.assistant += tokens;
     } else if (message.role === "toolResult") {
       active.counts.toolResult += 1;
       active.tokens.toolResult += tokens;
+      pending.toolResult += tokens;
     } else {
       active.counts.other += 1;
       active.tokens.other += tokens;
+      pending.other += tokens;
     }
   }
 

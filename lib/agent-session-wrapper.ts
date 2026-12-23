@@ -1737,6 +1737,7 @@ export class AgentSessionWrapper {
           ...(computed.systemRequests !== undefined ? { systemRequests: computed.systemRequests } : {}),
           ...(computed.conversationRequests !== undefined ? { conversationRequests: computed.conversationRequests } : {}),
           ...(computed.cacheReadRequests !== undefined ? { cacheReadRequests: computed.cacheReadRequests } : {}),
+          ...(computed.requestProfile ? { requestProfile: computed.requestProfile } : {}),
           sessionName: this.inner.sessionManager.getSessionName(),
         };
       }

@@ -106,6 +106,15 @@ export interface SessionStatsInfo {
   systemRequests?: number;
   conversationRequests?: number;
   cacheReadRequests?: number;
+  requestProfile?: Array<{
+    input: number;
+    cacheRead: number;
+    output: number;
+    activeRoles: { user: number; assistant: number; toolResult: number; compaction: number; other: number };
+    newRoles: { user: number; assistant: number; toolResult: number; compaction: number; other: number };
+    hasSystem: boolean;
+    outputTypes: { thinking: number; text: number; toolCall: number; other: number };
+  }>;
   /** The session's model, for models whose official prices pi-web knows in addition to pi's cost. */
   model?: { provider: string; modelId: string } | null;
   contextUsage?: ContextUsage;

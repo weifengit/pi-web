@@ -77,6 +77,7 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
     systemRequests: stats.systemRequests,
     conversationRequests: stats.conversationRequests,
     cacheReadRequests: stats.cacheReadRequests,
+    requestProfile: stats.requestProfile,
     toolCalls: stats.toolCalls,
     totalActiveMs: computeSessionTotalActiveMs(ownEntries as typeof entries),
     ...settings,

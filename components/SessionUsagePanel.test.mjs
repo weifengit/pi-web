@@ -37,13 +37,12 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   })));
   assert.match(html, /Tokens &amp; cost/);
   assert.match(html, /DeepSeek official peak price; off-peak is half price/);
-  for (const header of ["Item", "Tokens", "Token share", "Unit price", "Cost", "Cost share"]) {
+  for (const header of ["Item", "Context composition", "Uncached input", "Cache Read", "Output"]) {
     assert.ok(html.includes(`>${header}<`), header);
   }
   assert.match(html, /891,370/);
   assert.match(html, /50,618,624/);
   assert.match(html, /200,171/);
-  assert.match(html, /51,710,165/);
   assert.match(html, /¥2\/M/);
   assert.match(html, /¥0\.04\/M/);
   assert.match(html, /¥8\/M/);
@@ -54,7 +53,6 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /33\.0%/);
   assert.match(html, /37\.4%/);
   assert.match(html, /29\.6%/);
-  assert.match(html, /100%/);
   assert.match(html, /Session health/);
   assert.match(html, /Healthy/);
   assert.doesNotMatch(html, /Switch recommended/);
@@ -63,12 +61,9 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /<div class="session-usage-metric"><span>Avg cache hit rate<\/span><b>98\.3%<\/b><\/div>/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Uncached input share/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Output share/);
-  // Token shares per row stay in the table; cache hit rate is a card again.
-  assert.match(html, /1\.72%/);
-  assert.match(html, /97\.89%/);
-  assert.match(html, /0\.39%/);
   assert.doesNotMatch(html, /session-usage-rate-row/);
   assert.match(html, /51\.1% \/ 1\.0M/);
+  assert.match(html, /session-usage-matrix/);
 });
 
 test("the 79.13M / 94% example gets a switch-recommended flag and clear reasons", () => {
@@ -124,9 +119,12 @@ test("hideHeader drops the title, price source, health pill and refresh for the 
   })));
   assert.doesNotMatch(html, /session-usage-head|session-usage-title|session-usage-source|session-health-pill|session-usage-refresh/);
   assert.doesNotMatch(html, /DeepSeek official peak price/);
-  // The remaining content stays: health card, bill table and metrics.
+  // The remaining content stays: health card, unified matrix and metrics.
   assert.match(html, /Session health/);
-  assert.match(html, /Cost share/);
+  assert.match(html, /session-usage-matrix/);
+  assert.match(html, /Uncached input/);
+  assert.match(html, /Cache Read/);
+  assert.match(html, /Output/);
   assert.match(html, /Avg cache hit rate/);
 });
 
@@ -165,36 +163,40 @@ test("the usage panel shows session overview metrics and the context composition
   assert.match(html, /21\.5 tok\/s/);
   assert.match(html, /12\.4 tok\/s/);
   assert.match(html, /Context composition/);
-  assert.match(html, /session-context-times/);
-  assert.match(html, /<span role="columnheader" class="is-number">Times<\/span>/);
+  assert.match(html, /session-usage-matrix/);
+  assert.match(html, /3 times/);
+  assert.match(html, /session-usage-matrix-label/);
   assert.match(html, /Pi system prompt/);
   assert.match(html, /Pi system tool definitions/);
   assert.match(html, /pi\/agents\.md/);
   assert.match(html, /Pi system skills/);
   assert.match(html, /Project AGENTS\.md\/CLAUDE\.md/);
   assert.match(html, /Project skills/);
-  assert.match(html, /Conversation messages/);
-  assert.match(html, /Other/);
-  assert.match(html, /Context total/);
-  assert.match(html, /1,000/);
-  assert.match(html, /session-context-track/);
-  assert.match(html, /100%/);
+  assert.match(html, /User messages/);
+  assert.match(html, /Assistant replies/);
+  assert.match(html, /Tool results/);
+  assert.match(html, /Thinking/);
+  assert.match(html, /Reply text/);
+  assert.match(html, /Tool call arguments/);
+  assert.match(html, /Other output/);
+  assert.match(html, /100,000/);
 });
 
-test("uncached input and cache read rows open a classified composition breakdown", async () => {
+test("the unified matrix always shows the full categories for context, input, cache and output", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./SessionUsagePanel.tsx", import.meta.url), "utf8");
-  assert.match(source, /buildUsageDetailRows/);
-  assert.match(source, /session-usage-item-toggle/);
-  assert.match(source, /aria-expanded=\{expanded\}/);
-  assert.match(source, /session-usage-detail/);
-  assert.match(source, /USAGE_DETAIL_LABEL_KEYS/);
-  assert.match(source, /stats\.contentTokens/);
+  assert.match(source, /buildUsageMatrix/);
+  assert.doesNotMatch(source, /buildUsageDetailRows|session-usage-item-toggle|expandedLine|aria-expanded=\{expanded\}/);
+  assert.match(source, /stats\.requestProfile/);
+  assert.match(source, /matrix\.rows\.map/);
   const usage = {
     ...stats({ input: 1_000, output: 100, cacheRead: 10_000, cacheWrite: 0, total: 11_100 }),
     userMessages: 3,
     assistantMessages: 3,
     contentTokens: { user: 100, assistant: 200, toolResult: 300, compaction: 0, other: 0 },
+    requestProfile: [
+      { input: 1_000, cacheRead: 10_000, output: 100, activeRoles: { user: 100, assistant: 200, toolResult: 300, compaction: 0, other: 0 }, newRoles: { user: 100, assistant: 0, toolResult: 0, compaction: 0, other: 0 }, hasSystem: true, outputTypes: { thinking: 20, text: 50, toolCall: 30, other: 0 } },
+    ],
   };
   const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
     stats: usage,
@@ -206,10 +208,14 @@ test("uncached input and cache read rows open a classified composition breakdown
       tools: [{ name: "read", description: "y".repeat(40), active: true, parameters: { type: "object" } }],
     }),
   })));
-  assert.match(html, /aria-expanded="false"/);
-  assert.match(html, /role="cell" class="session-usage-item"><button type="button" class="session-usage-item-toggle"/);
+  assert.match(html, /User messages/);
+  assert.match(html, /Assistant replies/);
+  assert.match(html, /Tool results/);
+  assert.match(html, /Thinking/);
+  assert.match(html, /Reply text/);
+  assert.match(html, /Tool call arguments/);
+  assert.match(html, /session-usage-matrix-cost/);
 });
-
 
 test("real peak / off-peak split comes from each usage's timestamp and total is their sum", () => {
   const usage = {
