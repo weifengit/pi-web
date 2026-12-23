@@ -37,7 +37,8 @@ import type { WebCardTool } from "@/lib/web-card-shell";
 import { toolFieldsOfInput, toolInputPreview, type ToolField } from "@/lib/tool-fields";
 import { parseStreamingJson } from "@earendil-works/pi-ai/utils/json-parse";
 import { mcpToolLabel, prettyMcpResultText } from "@/lib/mcp-tool-display";
-import { streamRateKey, streamRateStart, streamTokensPerSecond, type StreamRateStart } from "@/lib/stream-token-rate";
+import { recordStreamReplySpeed, streamRateKey, streamRateStart, streamTokensPerSecond, type StreamRateStart } from "@/lib/stream-token-rate";
+import { estimateTokens } from "@/lib/token-estimate";
 import { formatNoticeTokens, getTranscriptNotices } from "@/lib/transcript-notices";
 import { TRANSCRIPT_NOTICE_WARNING_COLOR, transcriptNoticeText } from "@/components/TranscriptNotices";
 import type {
@@ -56,17 +57,6 @@ import type {
 import { isRecord } from "@/lib/is-record";
 import { errorMessage } from "@/lib/errors";
 
-// CJK chars ~1 token each (GLM/DeepSeek/GPT-o200k); other chars ~4 chars/token.
-const CJK_PATTERN = /[\u3000-\u30ff\u3400-\u9fff\uf900-\ufaff\u{20000}-\u{2fa1f}\uac00-\ud7af]/u;
-function estimateTokens(text: string): number {
-  let cjk = 0;
-  let rest = 0;
-  for (const ch of text) {
-    if (CJK_PATTERN.test(ch)) cjk++;
-    else rest++;
-  }
-  return cjk + rest / 4;
-}
 
 interface TokenEstimateCacheEntry {
   text: string;
@@ -705,6 +695,8 @@ function AssistantMessageView({
   const rateKey = streamRateKey(message);
   const streamRateKeyRef = useRef(rateKey);
   streamRateKeyRef.current = rateKey;
+  const sessionIdRef = useRef(sessionId);
+  sessionIdRef.current = sessionId;
   const [tps, setTps] = useState<number | null>(null);
   const blockItemsRef = useRef(blockItems);
   blockItemsRef.current = blockItems;
@@ -815,9 +807,14 @@ function AssistantMessageView({
 
       const tokens = estimatedTokensRef.current;
       if (tokens === 0) return;
-      streamStartRef.current ??= streamRateStart(streamRateKeyRef.current, tokens, now);
+      const key = streamRateKeyRef.current;
+      streamStartRef.current ??= streamRateStart(key, tokens, now);
       const rate = streamTokensPerSecond(streamStartRef.current, tokens, now);
-      if (rate !== null) setTps(rate);
+      if (rate !== null) {
+        setTps(rate);
+        // The same rate the header shows feeds the session overview's max / average.
+        recordStreamReplySpeed(sessionIdRef.current, key, rate);
+      }
     };
     const id = setInterval(tick, 300);
     return () => clearInterval(id);

@@ -67,7 +67,9 @@ test("clicking the stats opens a compact adaptive popover above the composer, wi
   assert.match(popover, /position: absolute;/);
   assert.match(popover, /bottom: calc\(100% \+ 10px\);/);
   assert.match(popover, /width: fit-content;/);
-  assert.match(popover, /max-width: min\(560px, calc\(100vw - 24px\)\);/);
+  assert.match(popover, /max-width: min\(920px, calc\(100vw - 24px\)\);/);
+  assert.doesNotMatch(popover, /max-height:|overflow: auto;/);
+  assert.match(popover, /overflow: visible;/);
   assert.match(sessionInfoCss, /@media \(max-width: 640px\) \{\s*\.composer-stats-popover \{\s*left: auto;\s*right: 0;\s*transform: none;/);
 });
 

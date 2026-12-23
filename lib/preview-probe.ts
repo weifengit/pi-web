@@ -44,14 +44,33 @@ export function previewUrlFromPackageText(text: string): string | null {
   return `http://localhost:${port}/`;
 }
 
-/** The URL a project folder declares in its package.json, if any. */
-export async function readDeclaredPreviewUrl(cwd: string): Promise<string | null> {
+/** True when the package.json carries a UI server script (dev/start/serve/preview). */
+export function packageHasUiScript(text: string): boolean {
+  let pkg: unknown;
   try {
-    const text = await readFile(path.join(cwd, "package.json"), "utf8");
-    return previewUrlFromPackageText(text);
+    pkg = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  if (!pkg || typeof pkg !== "object" || Array.isArray(pkg)) return false;
+  const scripts = (pkg as { scripts?: unknown }).scripts;
+  if (!scripts || typeof scripts !== "object" || Array.isArray(scripts)) return false;
+  const record = scripts as Record<string, unknown>;
+  return SCRIPT_NAMES.some((name) => typeof record[name] === "string" && (record[name] as string).trim() !== "");
+}
+
+async function readPackageText(cwd: string): Promise<string | null> {
+  try {
+    return await readFile(path.join(cwd, "package.json"), "utf8");
   } catch {
     return null;
   }
+}
+
+/** The URL a project folder declares in its package.json, if any. */
+export async function readDeclaredPreviewUrl(cwd: string): Promise<string | null> {
+  const text = await readPackageText(cwd);
+  return text === null ? null : previewUrlFromPackageText(text);
 }
 
 /** True when something listens at that URL's host and port (a TCP connect, not a request). */
@@ -105,6 +124,12 @@ export async function detectPreview(cwd: string): Promise<{ url: string | null; 
   try {
     if (!(await stat(cwd)).isDirectory()) return { url: null, candidates: [] };
   } catch {
+    return { url: null, candidates: [] };
+  }
+  // A folder without a UI/dev script is not a project with a preview UI: do not
+  // pick up some unrelated dev server that happens to listen on a common port.
+  const packageText = await readPackageText(cwd);
+  if (packageText === null || !packageHasUiScript(packageText)) {
     return { url: null, candidates: [] };
   }
   const urls = PREVIEW_DEFAULT_PORTS.map((port) => `http://localhost:${port}/`);

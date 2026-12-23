@@ -12,6 +12,11 @@ export interface ChatCostModelUsage {
   provider: string;
   modelId: string;
   tokens: ChatCostTokens;
+  /** Token totals split by the hour each usage was recorded (DeepSeek peak / off-peak). */
+  timeTokens?: {
+    peak: ChatCostTokens;
+    offPeak: ChatCostTokens;
+  };
   /** Cost pi reported from each message's usage, in USD. */
   cost: number;
   costBreakdown: {
@@ -30,9 +35,11 @@ export interface ChatCostItem {
 
 export interface ChatCostCurrencyGroup {
   currency: SessionCostCurrency;
-  /** Peak (or usage-reported) total for this currency. */
-  peak: number;
-  /** Off-peak total when every contributing model has an off-peak price. */
+  /** Actual total cost after applying each usage's peak or off-peak rate. */
+  total: number;
+  /** Actual peak-hour cost when every contributing model has time-of-day pricing. */
+  peak?: number;
+  /** Actual off-peak-hour cost when every contributing model has time-of-day pricing. */
   offPeak?: number;
   items: ChatCostItem[];
 }
@@ -61,7 +68,8 @@ export interface ChatCostOverviewResponse {
 
 export interface ChatCostCurrencySummary {
   currency: SessionCostCurrency;
-  peak: number;
+  total: number;
+  peak?: number;
   offPeak?: number;
   costPerMillion: number | null;
   items: { key: SessionCostLineKey; tokens: number; cost: number; share: number | null }[];
@@ -88,8 +96,10 @@ export function summarizeChatCosts(sessions: readonly ChatCostSessionResult[]): 
   const tokens = emptyTokens();
   let turns = 0;
   const currencies = new Map<SessionCostCurrency, {
+    total: number;
     peak: number;
-    offPeak: number | null;
+    offPeak: number;
+    timePricing: boolean;
     items: Map<SessionCostLineKey, { tokens: number; cost: number }>;
   }>();
 
@@ -102,13 +112,16 @@ export function summarizeChatCosts(sessions: readonly ChatCostSessionResult[]): 
     for (const group of session.cost) {
       let bucket = currencies.get(group.currency);
       if (!bucket) {
-        bucket = { peak: 0, offPeak: 0, items: new Map() };
+        bucket = { total: 0, peak: 0, offPeak: 0, timePricing: true, items: new Map() };
         currencies.set(group.currency, bucket);
       }
-      bucket.peak += group.peak;
-      bucket.offPeak = bucket.offPeak === null || group.offPeak === undefined
-        ? (bucket.peak === group.peak && group.offPeak !== undefined ? group.offPeak : null)
-        : bucket.offPeak + group.offPeak;
+      bucket.total += group.total;
+      if (group.peak !== undefined && group.offPeak !== undefined && bucket.timePricing) {
+        bucket.peak += group.peak;
+        bucket.offPeak += group.offPeak;
+      } else {
+        bucket.timePricing = false;
+      }
       for (const item of group.items) {
         const current = bucket.items.get(item.key) ?? { tokens: 0, cost: 0 };
         current.tokens += item.tokens;
@@ -129,9 +142,9 @@ export function summarizeChatCosts(sessions: readonly ChatCostSessionResult[]): 
     .sort(([left], [right]) => order.indexOf(left) - order.indexOf(right))
     .map(([currency, bucket]): ChatCostCurrencySummary => ({
       currency,
-      peak: bucket.peak,
-      ...(bucket.offPeak !== null ? { offPeak: bucket.offPeak } : {}),
-      costPerMillion: tokens.total > 0 ? (bucket.peak / tokens.total) * 1_000_000 : null,
+      total: bucket.total,
+      ...(bucket.timePricing ? { peak: bucket.peak, offPeak: bucket.offPeak } : {}),
+      costPerMillion: tokens.total > 0 ? (bucket.total / tokens.total) * 1_000_000 : null,
       items: ITEM_KEYS
         .filter((key) => bucket.items.has(key))
         .map((key) => {
@@ -140,7 +153,7 @@ export function summarizeChatCosts(sessions: readonly ChatCostSessionResult[]): 
             key,
             tokens: item.tokens,
             cost: item.cost,
-            share: bucket.peak > 0 ? (item.cost / bucket.peak) * 100 : null,
+            share: bucket.total > 0 ? (item.cost / bucket.total) * 100 : null,
           };
         }),
     }));

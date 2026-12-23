@@ -58,8 +58,7 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /Session health/);
   assert.match(html, /Healthy/);
   assert.doesNotMatch(html, /Switch recommended/);
-  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥5\.41 \/ ¥2\.70<\/b>/);
-  assert.doesNotMatch(html, /<span>Peak cost<\/span>|<span>Off-peak cost<\/span>/);
+  assert.match(html, /<span>Peak cost<\/span><b>¥5\.41<\/b>/);
   assert.equal(html.match(/class="session-usage-metric"/g)?.length, 3);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Avg cache hit rate/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Uncached input share/);
@@ -83,7 +82,6 @@ test("the 79.13M / 94% example gets a switch-recommended flag and clear reasons"
   assert.match(html, /Cache hit rate below 95% with uncached input over 5%/);
   assert.match(html, /Unit token cost is high/);
   assert.match(html, /¥14\.57/);
-  assert.match(html, /¥7\.29/);
   assert.match(html, /¥0\.184\/M/);
 });
 
@@ -167,6 +165,8 @@ test("the usage panel shows session overview metrics and the context composition
   assert.match(html, /21\.5 tok\/s/);
   assert.match(html, /12\.4 tok\/s/);
   assert.match(html, /Context composition/);
+  assert.match(html, /session-context-times/);
+  assert.match(html, /<span role="columnheader" class="is-number">Times<\/span>/);
   assert.match(html, /Pi system prompt/);
   assert.match(html, /Pi system tool definitions/);
   assert.match(html, /pi\/agents\.md/);
@@ -179,4 +179,70 @@ test("the usage panel shows session overview metrics and the context composition
   assert.match(html, /1,000/);
   assert.match(html, /session-context-track/);
   assert.match(html, /100%/);
+});
+
+test("uncached input and cache read rows open a classified composition breakdown", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const source = await readFile(new URL("./SessionUsagePanel.tsx", import.meta.url), "utf8");
+  assert.match(source, /buildUsageDetailRows/);
+  assert.match(source, /session-usage-item-toggle/);
+  assert.match(source, /aria-expanded=\{expanded\}/);
+  assert.match(source, /session-usage-detail/);
+  assert.match(source, /USAGE_DETAIL_LABEL_KEYS/);
+  assert.match(source, /stats\.contentTokens/);
+  const usage = {
+    ...stats({ input: 1_000, output: 100, cacheRead: 10_000, cacheWrite: 0, total: 11_100 }),
+    userMessages: 3,
+    assistantMessages: 3,
+    contentTokens: { user: 100, assistant: 200, toolResult: 300, compaction: 0, other: 0 },
+  };
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(30),
+    contextBreakdown: buildContextBreakdown({
+      contextTokens: 1_000,
+      contextWindow: 1_000_000,
+      systemPrompt: "x".repeat(400),
+      tools: [{ name: "read", description: "y".repeat(40), active: true, parameters: { type: "object" } }],
+    }),
+  })));
+  assert.match(html, /aria-expanded="false"/);
+  assert.match(html, /role="cell" class="session-usage-item"><button type="button" class="session-usage-item-toggle"/);
+});
+
+
+test("real peak / off-peak split comes from each usage's timestamp and total is their sum", () => {
+  const usage = {
+    ...stats({ input: 2_000_000, output: 200_000, cacheRead: 20_000_000, cacheWrite: 0, total: 22_200_000 }),
+    timeTokens: {
+      peak: { input: 1_000_000, output: 100_000, cacheRead: 10_000_000, cacheWrite: 0, total: 11_100_000 },
+      offPeak: { input: 1_000_000, output: 100_000, cacheRead: 10_000_000, cacheWrite: 0, total: 11_100_000 },
+    },
+  };
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(30),
+  })));
+  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥3\.20 \/ ¥1\.60<\/b>/);
+  assert.match(html, /¥4\.80/);
+  assert.match(html, /¥1\.5\/M/);
+  assert.match(html, /¥0\.03\/M/);
+  assert.match(html, /¥6\/M/);
+});
+
+test("a fresh session is warming up: cache and unit cost do not flag a switch yet", () => {
+  const usage = {
+    ...stats({ input: 4_396_291, output: 350_592, cacheRead: 74_383_360, cacheWrite: 0, total: 79_130_243 }),
+    userMessages: 1,
+  };
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(20),
+  })));
+  assert.match(html, /Session health/);
+  assert.match(html, /The session just started; cache and unit-cost checks wait for a few turns\./);
+  assert.doesNotMatch(html, /Switch recommended/);
+  assert.doesNotMatch(html, /session-health-component"><span>(?:Cache efficiency|Unit cost|Uncached input)<\/span>/);
+  assert.match(html, /Context pressure/);
+  assert.match(html, /Healthy/);
 });

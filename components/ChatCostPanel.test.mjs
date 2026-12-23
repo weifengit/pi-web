@@ -21,8 +21,9 @@ function session(overrides = {}) {
     reportedCost: 0,
     cost: [{
       currency: "CNY",
-      peak: 14.5726524,
-      offPeak: 7.2863262,
+      total: 14.5726524,
+      peak: 10,
+      offPeak: 4.5726524,
       items: [
         { key: "input", tokens: 4_396_291, cost: 8.792582 },
         { key: "cacheRead", tokens: 74_383_360, cost: 2.9753344 },
@@ -54,8 +55,8 @@ test("the cost panel shows totals, cost shares, metrics and conversations by cos
   assert.match(html, /All conversations in this window/);
   assert.match(html, /Total cost/);
   assert.match(html, /¥14\.57/);
-  assert.match(html, /Off-peak total/);
-  assert.match(html, /¥7\.29/);
+  assert.match(html, /Peak \/ off-peak cost/);
+  assert.match(html, /¥10\.00 \/ ¥4\.57/);
   assert.match(html, /Cost breakdown/);
   assert.match(html, /Uncached input/);
   assert.match(html, /60\.3%/);

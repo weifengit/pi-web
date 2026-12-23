@@ -70,6 +70,8 @@ async function readSummary(id: string): Promise<SessionUsageSummary | null> {
     tokens: stats.tokens,
     cost: stats.cost,
     costBreakdown: stats.costBreakdown,
+    timeTokens: stats.timeTokens,
+    contentTokens: stats.contentTokens,
     toolCalls: stats.toolCalls,
     totalActiveMs: computeSessionTotalActiveMs(ownEntries as typeof entries),
     ...settings,

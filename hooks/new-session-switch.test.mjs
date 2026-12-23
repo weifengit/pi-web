@@ -89,3 +89,26 @@ test("a composer unmounted before its session exists opens no event stream for i
   assert.equal((await sendAndSwitch("creating")).opened, 0);
   assert.equal((await sendAndSwitch("mounted")).opened, 1);
 });
+
+
+test("a fresh composer's unsent text and images survive an unmount that is not a session switch", async () => {
+  const { clearDraft, getDraft, setDraft } = await jiti.import("@/lib/draft-store");
+  const key = "new:global-search-draft";
+  const draft = { value: "unsent text", images: [{ data: "AQID", mimeType: "image/png" }] };
+  setDraft(key, draft);
+  globalThis.fetch = async (url) => {
+    if (String(url).startsWith("/api/models")) return json({ models: {}, modelList: [] });
+    return json({});
+  };
+  const hook = renderHook(useAgentSession, {
+    session: null,
+    newSessionCwd: "/project",
+    newSessionDraftKey: key,
+  });
+  await settle();
+  hook.flush();
+  hook.unmount();
+  await settle();
+  assert.deepEqual(getDraft(key), draft);
+  clearDraft(key);
+});

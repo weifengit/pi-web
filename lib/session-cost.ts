@@ -58,8 +58,16 @@ export interface SessionCostModel {
   modelId: string;
 }
 
+/** Token totals split by DeepSeek's peak / off-peak clock. */
+export interface SessionCostTimeTokens {
+  peak: SessionCostTokens;
+  offPeak: SessionCostTokens;
+}
+
 export interface SessionCostInput {
   tokens: SessionCostTokens;
+  /** When known, each timestamp's tokens are priced at that hour's rate. */
+  timeTokens?: SessionCostTimeTokens | null;
   cost?: number;
   costBreakdown?: {
     input: number;
@@ -90,8 +98,12 @@ export interface SessionCostEstimate {
   fetchedAt?: number;
   offPeakFactor?: number;
   lines: SessionCostLine[];
-  peakTotal: number;
-  offPeakTotal?: number;
+  /** Actual total cost after applying each usage's peak or off-peak rate. */
+  total: number;
+  /** Actual cost of usage that happened during peak hours (official time-of-day pricing only). */
+  peakCost?: number;
+  /** Actual cost of usage that happened during off-peak hours (official time-of-day pricing only). */
+  offPeakCost?: number;
   /** Cache reads over input-class tokens, as a percentage (0–100). */
   cacheHitRate: number | null;
   /** Uncached input over all tokens, as a percentage (0–100). */
@@ -103,6 +115,19 @@ export interface SessionCostEstimate {
 }
 
 const LINE_KEYS: readonly SessionCostLineKey[] = ["input", "cacheRead", "output", "cacheWrite"];
+
+/**
+ * DeepSeek's off-peak discount window is Beijing time 00:30–08:30 (UTC 16:30–00:30).
+ * Usage is priced by the hour it happened, so a conversation spanning both
+ * sides of the window pays each request's own rate.
+ */
+export function isOffPeakUsageTime(timeMs: number | null | undefined): boolean {
+  if (typeof timeMs !== "number" || !Number.isFinite(timeMs)) return false;
+  const dayMs = 86_400_000;
+  const beijingOffsetMs = 8 * 3_600_000;
+  const minuteOfDay = Math.floor((((timeMs + beijingOffsetMs) % dayMs) + dayMs) % dayMs / 60_000);
+  return minuteOfDay >= 30 && minuteOfDay < 510; // 00:30 inclusive, 08:30 exclusive
+}
 
 /** The official price list for a model pi-web knows, or null for another model. */
 export function officialPricingForModel(model?: SessionCostModel | null): OfficialPriceTable | null {
@@ -117,7 +142,7 @@ function tokenTotal(tokens: SessionCostTokens): number {
   return typeof tokens.total === "number" && tokens.total > 0 ? tokens.total : summed;
 }
 
-function sharesAndRate(tokens: SessionCostTokens, total: number, peakTotal: number) {
+function sharesAndRate(tokens: SessionCostTokens, total: number, cost: number) {
   const inputClass = tokens.input + tokens.cacheRead + tokens.cacheWrite;
   return {
     cacheHitRate: tokens.cacheRead + tokens.cacheWrite > 0 && inputClass > 0
@@ -125,7 +150,7 @@ function sharesAndRate(tokens: SessionCostTokens, total: number, peakTotal: numb
       : null,
     uncachedShare: total > 0 ? (tokens.input / total) * 100 : null,
     outputShare: total > 0 ? (tokens.output / total) * 100 : null,
-    costPerMillion: total > 0 ? (peakTotal / total) * 1_000_000 : null,
+    costPerMillion: total > 0 ? (cost / total) * 1_000_000 : null,
   };
 }
 
@@ -162,21 +187,40 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
         }
       : null;
   if (list && total > 0) {
+    const offPeakFactor = list.offPeakFactor;
+    const timePricing = offPeakFactor !== undefined;
+    const buckets = timePricing && input.timeTokens ? input.timeTokens : null;
+    let peakCost = 0;
+    let offPeakCost = 0;
     const rawLines: SessionCostLine[] = LINE_KEYS.map((key) => {
       const count = tokens[key];
       const rate = list[key];
+      if (!timePricing) {
+        const cost = (count * rate) / 1_000_000;
+        return { key, tokens: count, cost, ratePerMillion: rate, costShare: null };
+      }
+      const bucketCount = buckets ? buckets.peak[key] + buckets.offPeak[key] : 0;
+      const peakCount = buckets && bucketCount > 0 ? buckets.peak[key] : count;
+      const offPeakCount = buckets && bucketCount > 0 ? buckets.offPeak[key] : 0;
+      const peakPart = (peakCount * rate) / 1_000_000;
+      const offPeakPart = (offPeakCount * rate * offPeakFactor) / 1_000_000;
+      peakCost += peakPart;
+      offPeakCost += offPeakPart;
+      const billedTokens = peakCount + offPeakCount;
+      const cost = peakPart + offPeakPart;
       return {
         key,
         tokens: count,
-        cost: (count * rate) / 1_000_000,
-        ratePerMillion: rate,
+        cost,
+        // Effective rate when usage spans both windows; the list rate otherwise.
+        ratePerMillion: billedTokens > 0 ? (cost / billedTokens) * 1_000_000 : rate,
         costShare: null,
       };
     });
-    const peakTotal = rawLines.reduce((sum, line) => sum + (line.cost ?? 0), 0);
+    const totalCost = rawLines.reduce((sum, line) => sum + (line.cost ?? 0), 0);
     const lines = rawLines.map((line) => ({
       ...line,
-      costShare: peakTotal > 0 && line.cost !== null ? (line.cost / peakTotal) * 100 : null,
+      costShare: totalCost > 0 && line.cost !== null ? (line.cost / totalCost) * 100 : null,
     }));
     const officialSource = list.source === "official";
     return {
@@ -185,11 +229,11 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
       ...(list.providerName ? { providerName: list.providerName } : {}),
       ...(list.modelName ? { modelName: list.modelName } : {}),
       ...(list.fetchedAt !== undefined ? { fetchedAt: list.fetchedAt } : {}),
-      ...(list.offPeakFactor !== undefined ? { offPeakFactor: list.offPeakFactor } : {}),
+      ...(offPeakFactor !== undefined ? { offPeakFactor } : {}),
       lines,
-      peakTotal,
-      ...(list.offPeakFactor !== undefined ? { offPeakTotal: peakTotal * list.offPeakFactor } : {}),
-      ...sharesAndRate(tokens, total, peakTotal),
+      total: totalCost,
+      ...(buckets && offPeakFactor !== undefined ? { peakCost, offPeakCost } : {}),
+      ...sharesAndRate(tokens, total, totalCost),
     };
   }
 
@@ -198,7 +242,7 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
     ? breakdown.input + breakdown.output + breakdown.cacheRead + breakdown.cacheWrite
     : 0;
   if (breakdown && breakdownSum > 0) {
-    const peakTotal = reportedCost > 0 ? reportedCost : breakdownSum;
+    const reportedTotal = reportedCost > 0 ? reportedCost : breakdownSum;
     const lines: SessionCostLine[] = LINE_KEYS.map((key) => {
       const count = tokens[key];
       const cost = breakdown[key];
@@ -208,15 +252,15 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
         cost,
         // Effective price the provider charged for this line, per million tokens.
         ratePerMillion: count > 0 ? (cost / count) * 1_000_000 : null,
-        costShare: peakTotal > 0 ? (cost / peakTotal) * 100 : null,
+        costShare: reportedTotal > 0 ? (cost / reportedTotal) * 100 : null,
       };
     });
     return {
       currency: "USD",
       source: "usage",
       lines,
-      peakTotal,
-      ...sharesAndRate(tokens, total, peakTotal),
+      total: reportedTotal,
+      ...sharesAndRate(tokens, total, reportedTotal),
     };
   }
   if (reportedCost > 0) {
@@ -224,7 +268,7 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
       currency: "USD",
       source: "usage",
       lines: [],
-      peakTotal: reportedCost,
+      total: reportedCost,
       ...sharesAndRate(tokens, total, reportedCost),
     };
   }

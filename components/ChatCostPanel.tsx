@@ -41,14 +41,14 @@ function currencySymbol(currency: SessionCostCurrency): string {
   return currency === "CNY" ? "¥" : "$";
 }
 
-function costGroupsText(groups: readonly { currency: SessionCostCurrency; peak: number }[]): string {
+function costGroupsText(groups: readonly { currency: SessionCostCurrency; total: number }[]): string {
   return groups
-    .map((group) => formatSessionCost(group.peak, group.currency) ?? `${currencySymbol(group.currency)}0.00`)
+    .map((group) => formatSessionCost(group.total, group.currency) ?? `${currencySymbol(group.currency)}0.00`)
     .join(" · ");
 }
 
-function sumSessionPeak(session: ChatCostSessionResult): number {
-  return session.cost.reduce((sum, group) => sum + group.peak, 0);
+function sumSessionCost(session: ChatCostSessionResult): number {
+  return session.cost.reduce((sum, group) => sum + group.total, 0);
 }
 
 /** Cost overview shown on the all-conversations search page. */
@@ -72,29 +72,34 @@ export function ChatCostPanel({
   const [showAll, setShowAll] = useState(false);
 
   const sortedSessions = useMemo(
-    () => [...sessions].sort((left, right) => sumSessionPeak(right) - sumSessionPeak(left) || right.tokens.total - left.tokens.total),
+    () => [...sessions].sort((left, right) => sumSessionCost(right) - sumSessionCost(left) || right.tokens.total - left.tokens.total),
     [sessions],
   );
   const visibleSessions = showAll ? sortedSessions : sortedSessions.slice(0, VISIBLE_SESSIONS);
 
   const totalCostText = summary.currencies
-    .map((currency) => formatSessionCost(currency.peak, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`)
+    .map((currency) => formatSessionCost(currency.total, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`)
     .join(" · ") || "—";
-  const offPeakText = summary.currencies
-    .filter((currency) => currency.offPeak !== undefined)
-    .map((currency) => formatSessionCost(currency.offPeak ?? 0, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`)
+  const peakOffPeakText = summary.currencies
+    .filter((currency) => currency.peak !== undefined && currency.offPeak !== undefined)
+    .map((currency) => {
+      const symbol = currencySymbol(currency.currency);
+      const peak = formatSessionCost(currency.peak ?? 0, currency.currency) ?? `${symbol}0.00`;
+      const offPeak = formatSessionCost(currency.offPeak ?? 0, currency.currency) ?? `${symbol}0.00`;
+      return `${peak} / ${offPeak}`;
+    })
     .join(" · ");
   const perMillionText = summary.currencies
     .map((currency) => formatCostPerMillion(currency.costPerMillion ?? 0, currency.currency))
     .filter(Boolean)
     .join(" · ") || "—";
-  const currencyTotals = new Map(summary.currencies.map((currency) => [currency.currency, currency.peak]));
+  const currencyTotals = new Map(summary.currencies.map((currency) => [currency.currency, currency.total]));
   const singleCurrency = summary.currencies.length === 1 ? summary.currencies[0] : null;
   const hasBreakdown = summary.currencies.some((currency) => currency.items.length > 0);
 
   const metrics: [string, string][] = [
     [t("chatCost.totalCost"), totalCostText],
-    ...(offPeakText ? [[t("chatCost.offPeakTotal"), offPeakText] as [string, string]] : []),
+    ...(peakOffPeakText ? [[t("session.costPeakOffPeak"), peakOffPeakText] as [string, string]] : []),
     [t("chatCost.conversations"), summary.sessionCount.toLocaleString(locale)],
     [t("chatCost.turns"), summary.turns.toLocaleString(locale)],
     [t("chatCost.tokens"), summary.tokens.total.toLocaleString(locale)],
@@ -109,7 +114,7 @@ export function ChatCostPanel({
     const group = session.cost.find((item) => item.currency === singleCurrency.currency);
     const total = currencyTotals.get(singleCurrency.currency) ?? 0;
     if (!group || total <= 0) return "—";
-    return formatSharePercent((group.peak / total) * 100, 1) ?? "—";
+    return formatSharePercent((group.total / total) * 100, 1) ?? "—";
   };
 
   const sessionRow = (session: ChatCostSessionResult) => {
@@ -246,7 +251,7 @@ export function ChatCostPanel({
                     <div className="chat-cost-breakdown-row chat-cost-breakdown-total" role="row">
                       <span role="cell">{t("session.total")}</span>
                       <span role="cell" className="is-number">{summary.tokens.total.toLocaleString(locale)}</span>
-                      <span role="cell" className="is-number">{formatSessionCost(currency.peak, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`}</span>
+                      <span role="cell" className="is-number">{formatSessionCost(currency.total, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`}</span>
                       <span role="cell" className="is-number">100%</span>
                     </div>
                   </div>

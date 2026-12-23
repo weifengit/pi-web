@@ -102,6 +102,7 @@ function usageTooltip(usage: SessionUsageSummary, t: Translate, locale: string, 
   const { tokens } = usage;
   const estimate = estimateSessionCost({
     tokens,
+    timeTokens: usage.timeTokens,
     cost: usage.cost,
     costBreakdown: usage.costBreakdown,
     model: usage.model ?? null,
@@ -131,13 +132,14 @@ function UsageLine({ usage, style }: { usage: SessionUsageSummary; style?: React
   const { price } = useModelPrice(usage.model ?? null);
   const estimate = estimateSessionCost({
     tokens: usage.tokens,
+    timeTokens: usage.timeTokens,
     cost: usage.cost,
     costBreakdown: usage.costBreakdown,
     model: usage.model ?? null,
     price,
   });
   const cost = estimate
-    ? formatSessionCost(estimate.peakTotal, estimate.currency)
+    ? formatSessionCost(estimate.total, estimate.currency)
     : formatCostShort(usage.cost);
   return (
     <span
@@ -522,6 +524,11 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
       toolCalls: 0,
       totalActiveMs: 0,
     };
+    const timeTokens = {
+      peak: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      offPeak: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    };
+    let hasTimeTokens = true;
     for (const item of listed) {
       total.tokens.input += item.tokens.input;
       total.tokens.output += item.tokens.output;
@@ -531,7 +538,21 @@ export function AgentSessionPanel({ rootSession, subagents, selectedSessionId, r
       total.cost += item.cost;
       total.toolCalls += item.toolCalls;
       total.totalActiveMs += item.totalActiveMs;
+      if (!item.timeTokens) {
+        hasTimeTokens = false;
+        continue;
+      }
+      for (const key of ["peak", "offPeak"] as const) {
+        const source = item.timeTokens[key];
+        const target = timeTokens[key];
+        target.input += source.input;
+        target.output += source.output;
+        target.cacheRead += source.cacheRead;
+        target.cacheWrite += source.cacheWrite;
+        target.total += source.total;
+      }
     }
+    if (hasTimeTokens) total.timeTokens = timeTokens;
     return total;
   }, [familyIds, usage]);
 

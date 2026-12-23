@@ -201,7 +201,7 @@ export function ChatSearchPage({ onClose, onOpenSession, sessions, projectNames,
     const result = costBySession.get(sessionId);
     if (!result || result.cost.length === 0) return null;
     return result.cost
-      .map((group) => formatSessionCost(group.peak, group.currency as SessionCostCurrency))
+      .map((group) => formatSessionCost(group.total, group.currency as SessionCostCurrency))
       .filter(Boolean)
       .join(" · ");
   };

@@ -1319,6 +1319,9 @@ export function AppShell() {
       setCarriedNewSessionChoices(newSessionChoicesRef.current);
     } else if (activeDraftKey && activeDraftCwd && activeDraftCwd !== cwd) {
       rekeyDraft(activeDraftKey, parkedNewSessionDraftKey(activeDraftCwd));
+    } else if (activeDraftKey) {
+      // New in the same folder starts empty; the old fresh composer was abandoned.
+      clearDraft(activeDraftKey);
     }
     // Adopt the target project before the sidebar reports its cwd, as an
     // explicit session pick does. Without a key (Ctrl+Alt+N) the current cwd

@@ -418,7 +418,7 @@
 
 .session-usage-table-wrap {
   min-width: 0;
-  overflow-x: auto;
+  overflow: visible;
 }
 
 .session-usage-table {
@@ -476,6 +476,95 @@
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.session-usage-item-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.session-usage-item-toggle svg {
+  flex-shrink: 0;
+  color: var(--text-dim);
+  transition: transform 0.12s ease;
+}
+
+.session-usage-item-toggle.is-open svg {
+  transform: rotate(90deg);
+}
+
+.session-usage-item-toggle:hover,
+.session-usage-item-toggle:focus-visible {
+  color: var(--accent);
+}
+
+.session-usage-item-toggle > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.session-usage-row.is-expandable:hover {
+  background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
+}
+
+.session-usage-detail {
+  padding: 7px 10px 8px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  background: var(--bg-subtle);
+}
+
+.session-usage-detail-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.session-usage-detail-title {
+  color: var(--text-dim);
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.session-usage-detail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.session-usage-detail-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(60px, auto) minmax(44px, auto);
+  gap: 10px;
+  align-items: baseline;
+  color: var(--text);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-usage-detail-row.is-header {
+  color: var(--text-dim);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.session-usage-detail-row .is-number {
+  text-align: right;
+}
+
+.session-usage-detail-empty {
+  color: var(--text-dim);
+  font-size: 10.5px;
 }
 
 .session-usage-row.is-header .is-number,
@@ -541,9 +630,20 @@
 
 @media (max-width: 640px) {
   .session-usage-row {
-    grid-template-columns: minmax(82px, 1.4fr) minmax(72px, 1fr) minmax(54px, 0.75fr) minmax(50px, 0.7fr) minmax(50px, 0.7fr) minmax(46px, 0.65fr);
+    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.75fr) minmax(0, 0.7fr) minmax(0, 0.7fr) minmax(0, 0.65fr);
     gap: 4px;
     padding: 5px 6px;
+    font-size: 10px;
+  }
+  .session-usage-row .session-usage-item,
+  .session-usage-row .is-number {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .session-usage-detail-row {
+    grid-template-columns: minmax(0, 1fr) minmax(48px, auto) minmax(36px, auto);
+    gap: 5px;
     font-size: 10px;
   }
   .session-usage-row.is-header {
@@ -599,9 +699,9 @@
   z-index: 240;
   width: fit-content;
   min-width: 0;
-  max-width: min(560px, calc(100vw - 24px));
-  max-height: min(70vh, calc(100dvh - 96px));
-  overflow: auto;
+  max-width: min(920px, calc(100vw - 24px));
+  /* Every section is shown whole: no inner scrollbars, neither vertical nor horizontal. */
+  overflow: visible;
   padding: 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
@@ -614,6 +714,22 @@
 }
 .composer-stats-popover .session-usage-table-wrap {
   max-width: 100%;
+}
+@media (min-width: 860px) {
+  .composer-stats-popover {
+    width: min(920px, calc(100vw - 24px));
+  }
+  .composer-stats-popover .session-usage {
+    width: 100%;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  .composer-stats-popover .session-health-card { grid-column: 1 / -1; }
+  .composer-stats-popover .session-overview-wrap { grid-column: 1; grid-row: 2; }
+  .composer-stats-popover .session-context-wrap { grid-column: 2; grid-row: 2 / span 2; }
+  .composer-stats-popover .session-usage-metrics { grid-column: 1; grid-row: 3; }
+  .composer-stats-popover .session-usage-table-wrap { grid-column: 1 / -1; grid-row: 4; }
 }
 @media (max-width: 640px) {
   .composer-stats-popover {
@@ -676,7 +792,7 @@
 
 .session-context-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1.2fr) minmax(90px, 0.9fr) minmax(120px, 1.1fr);
+  grid-template-columns: minmax(120px, 1.2fr) minmax(76px, 0.8fr) minmax(38px, 0.35fr) minmax(110px, 1fr);
   align-items: center;
   gap: 8px;
   padding: 6px 10px;
@@ -750,7 +866,7 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .session-context-row {
-    grid-template-columns: minmax(96px, 1.2fr) minmax(72px, 0.8fr) minmax(96px, 1.1fr);
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 0.8fr) minmax(0, 0.35fr) minmax(0, 1fr);
     gap: 5px;
     padding: 5px 7px;
     font-size: 10.5px;

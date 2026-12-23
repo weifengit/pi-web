@@ -7,6 +7,8 @@ import {
   type SessionCostEstimate,
   type SessionCostLineKey,
 } from "./session-cost";
+import type { SessionContentTokens } from "./session-stats";
+import type { ContextBreakdown } from "./context-breakdown";
 
 const TOKEN_LABEL_KEYS: Record<SessionCostLineKey, MessageKey> = {
   input: "session.uncachedInput",
@@ -50,11 +52,14 @@ export function sessionCostItemDetailLines(estimate: SessionCostEstimate, t: Tra
  */
 export function sessionCostMetricRows(estimate: SessionCostEstimate, t: Translate): [string, string][] {
   const rows: [string, string][] = [];
-  const total = formatSessionCost(estimate.peakTotal, estimate.currency);
-  if (total) rows.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), total]);
-  if (estimate.offPeakTotal !== undefined) {
-    const offPeak = formatSessionCost(estimate.offPeakTotal, estimate.currency);
+  if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
+    const peak = formatSessionCost(estimate.peakCost, estimate.currency);
+    const offPeak = formatSessionCost(estimate.offPeakCost, estimate.currency);
+    if (peak) rows.push([t("session.costPeak"), peak]);
     if (offPeak) rows.push([t("session.costOffPeak"), offPeak]);
+  } else {
+    const total = formatSessionCost(estimate.total, estimate.currency);
+    if (total) rows.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), total]);
   }
   if (estimate.costPerMillion !== null) {
     const perM = formatCostPerMillion(estimate.costPerMillion, estimate.currency);
@@ -65,4 +70,96 @@ export function sessionCostMetricRows(estimate: SessionCostEstimate, t: Translat
   const output = formatSharePercent(estimate.outputShare);
   if (output) rows.push([t("session.outputShare"), output]);
   return rows;
+}
+
+
+export type UsageDetailKey =
+  | "piPrompt"
+  | "piTools"
+  | "piAgents"
+  | "piSkills"
+  | "projectAgents"
+  | "projectSkills"
+  | "userMessages"
+  | "assistantReplies"
+  | "toolResults"
+  | "compaction"
+  | "other";
+
+export const USAGE_DETAIL_LABEL_KEYS: Record<UsageDetailKey, MessageKey> = {
+  piPrompt: "session.context.systemPrompt",
+  piTools: "session.context.tools",
+  piAgents: "session.context.piAgents",
+  piSkills: "session.context.piSkills",
+  projectAgents: "session.context.projectAgents",
+  projectSkills: "session.context.projectSkills",
+  userMessages: "session.breakdown.userMessages",
+  assistantReplies: "session.breakdown.assistantReplies",
+  toolResults: "session.breakdown.toolResults",
+  compaction: "session.breakdown.compaction",
+  other: "session.context.other",
+};
+
+export interface UsageDetailRow {
+  key: UsageDetailKey;
+  tokens: number;
+  share: number | null;
+}
+
+/**
+ * Classify one billed input line (uncached input or cache read) into the
+ * current context parts and message roles. Input is estimated from the log's
+ * content; cache reads are that repeated context weighted by how often each
+ * part was provided, scaled to the provider's actual cache-read total. Never
+ * the raw message text.
+ */
+export function buildUsageDetailRows(
+  kind: "input" | "cacheRead",
+  totalTokens: number,
+  contentTokens: SessionContentTokens | null | undefined,
+  breakdown: ContextBreakdown | null | undefined,
+  requests: number,
+): UsageDetailRow[] {
+  if (!(totalTokens > 0)) return [];
+  const requestsCount = Number.isFinite(requests) && requests > 0 ? requests : 1;
+  const weights: [UsageDetailKey, number][] = [];
+  const add = (key: UsageDetailKey, weight: number) => {
+    if (!(weight > 0)) return;
+    const current = weights.find((entry) => entry[0] === key);
+    if (current) current[1] += weight;
+    else weights.push([key, weight]);
+  };
+  if (breakdown) {
+    const staticParts: [UsageDetailKey, number | null][] = [
+      ["piPrompt", breakdown.piPrompt],
+      ["piTools", breakdown.piTools],
+      ["piAgents", breakdown.piAgents],
+      ["piSkills", breakdown.piSkills],
+      ["projectAgents", breakdown.projectAgents],
+      ["projectSkills", breakdown.projectSkills],
+    ];
+    for (const [key, tokens] of staticParts) {
+      if (typeof tokens !== "number" || tokens <= 0) continue;
+      add(key, kind === "cacheRead" ? tokens * Math.max(0, requestsCount - 1) : tokens);
+    }
+  }
+  if (contentTokens) {
+    add("userMessages", contentTokens.user);
+    add("assistantReplies", contentTokens.assistant);
+    add("toolResults", contentTokens.toolResult);
+    add("compaction", contentTokens.compaction);
+    add("other", contentTokens.other);
+  }
+  const weightSum = weights.reduce((sum, [, weight]) => sum + weight, 0);
+  if (!(weightSum > 0)) return [];
+  if (kind === "input" && weightSum < totalTokens) {
+    add("other", totalTokens - weightSum);
+  }
+  const finalSum = weights.reduce((sum, [, weight]) => sum + weight, 0);
+  const scale = totalTokens / finalSum;
+  return weights.map(([key, weight]): UsageDetailRow => ({
+    key,
+    tokens: weight * scale,
+    share: (weight / finalSum) * 100,
+  }));
 }

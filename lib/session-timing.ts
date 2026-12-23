@@ -1,8 +1,10 @@
+import { estimateContentTokens } from "./token-estimate";
+
 interface TimingEntry {
   type: string;
   id?: string;
   timestamp: string;
-  message?: { role?: string; usage?: { output?: number } };
+  message?: { role?: string; usage?: { output?: number }; durationMs?: number; content?: unknown };
   usage?: { output?: number };
 }
 
@@ -13,9 +15,9 @@ interface TimingEntriesSource {
 export interface SessionTimingStats {
   /** Sum of every turn's own active duration (from its user message to the turn's last entry). */
   totalActiveMs: number;
-  /** Highest output tokens/second of any single turn with output. */
+  /** Highest reply output speed, as the streaming header measures it (estimated tokens per second). */
   maxOutputSpeed: number | null;
-  /** All turn output tokens over all turn active time. */
+  /** Average reply output speed over reply generation time, as the streaming header measures it. */
   averageOutputSpeed: number | null;
 }
 
@@ -36,6 +38,12 @@ export function computeSessionTimingStats(entries: readonly TimingEntry[]): Sess
   let turnStart: number | undefined;
   let turnLast: number | undefined;
   let turnOutput = 0;
+  // Per-reply native speed (pi-web's streaming header): estimated output tokens
+  // over the response's own generation time, not over the turn's wall clock.
+  let replyMaxSpeed: number | null = null;
+  let replyTokens = 0;
+  let replyDurationMs = 0;
+  let hasReplyTiming = false;
 
   const finishTurn = () => {
     if (turnStart === undefined) return;
@@ -68,15 +76,29 @@ export function computeSessionTimingStats(entries: readonly TimingEntry[]): Sess
     if (timestamp > (turnLast ?? turnStart)) turnLast = timestamp;
     const output = entry.message?.usage?.output ?? entry.usage?.output ?? 0;
     if (Number.isFinite(output) && output > 0) turnOutput += output;
+    if (role === "assistant" && typeof entry.message?.durationMs === "number"
+      && Number.isFinite(entry.message.durationMs) && entry.message.durationMs > 0) {
+      const estimated = estimateContentTokens(entry.message.content);
+      const tokens = estimated > 0 ? estimated : (Number.isFinite(output) && output > 0 ? output : 0);
+      if (tokens > 0) {
+        hasReplyTiming = true;
+        replyTokens += tokens;
+        replyDurationMs += entry.message.durationMs;
+        const speed = tokens / (entry.message.durationMs / 1000);
+        if (replyMaxSpeed === null || speed > replyMaxSpeed) replyMaxSpeed = speed;
+      }
+    }
   }
   finishTurn();
 
   return {
     totalActiveMs,
-    maxOutputSpeed,
-    averageOutputSpeed: totalActiveMs > 0 && totalOutputTokens > 0
-      ? totalOutputTokens / (totalActiveMs / 1000)
-      : null,
+    maxOutputSpeed: hasReplyTiming ? replyMaxSpeed : maxOutputSpeed,
+    averageOutputSpeed: hasReplyTiming && replyDurationMs > 0 && replyTokens > 0
+      ? replyTokens / (replyDurationMs / 1000)
+      : totalActiveMs > 0 && totalOutputTokens > 0
+        ? totalOutputTokens / (totalActiveMs / 1000)
+        : null,
   };
 }
 

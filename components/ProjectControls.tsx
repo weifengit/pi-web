@@ -48,8 +48,6 @@ interface Props {
 
 const PANEL_MARGIN = 8;
 const PANEL_GAP = 6;
-/** Where the add-project folder picker starts, whatever project is open. */
-const ADD_PROJECT_START_PATH = "/Users/sonoma/code";
 /** Session rows shown per project before "Show more · N"; more expand on demand. */
 const VISIBLE_PROJECT_SESSIONS = 3;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
@@ -844,7 +842,6 @@ export function ProjectControls({
       {projectPanel && typeof document !== "undefined" ? createPortal(projectPanel, document.body) : null}
       {pickerOpen ? (
         <DirectoryPicker
-          initialPath={ADD_PROJECT_START_PATH}
           busy={pickerBusy}
           error={pickerError}
           githubClone

@@ -79,6 +79,19 @@ export interface SessionStatsInfo {
     cacheRead: number;
     cacheWrite: number;
   };
+  /** Token totals split by the hour each usage was recorded (DeepSeek peak / off-peak). */
+  timeTokens?: {
+    peak: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+    offPeak: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number };
+  };
+  /** Estimated content tokens by role across the recorded entries. */
+  contentTokens?: {
+    user: number;
+    assistant: number;
+    toolResult: number;
+    compaction: number;
+    other: number;
+  };
   /** The session's model, for models whose official prices pi-web knows in addition to pi's cost. */
   model?: { provider: string; modelId: string } | null;
   contextUsage?: ContextUsage;

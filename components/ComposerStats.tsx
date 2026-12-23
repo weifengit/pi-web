@@ -35,6 +35,7 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
   const costEstimate = useMemo(() => stats
     ? estimateSessionCost({
         tokens: stats.tokens,
+        timeTokens: stats.timeTokens,
         cost: stats.cost,
         costBreakdown: stats.costBreakdown,
         model: stats.model ?? null,
@@ -68,7 +69,7 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
   const tokens = stats?.tokens;
   const cost = stats?.cost ?? 0;
   const costText = costEstimate
-    ? formatSessionCost(costEstimate.peakTotal, costEstimate.currency)
+    ? formatSessionCost(costEstimate.total, costEstimate.currency)
     : formatCostShort(cost);
   const cacheHitRate = tokens ? cacheHitRatePercent(tokens) : null;
   const context = contextUsage ?? stats?.contextUsage ?? null;
@@ -88,6 +89,7 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
         tokens: stats.tokens,
         estimate: costEstimate,
         contextPercent: context?.percent ?? null,
+        turns: stats.userMessages,
       })
     : null;
 

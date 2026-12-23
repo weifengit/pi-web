@@ -28,6 +28,7 @@ import {
 } from "./session-reader";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference";
 import { computeLiveSessionTimingStats } from "./session-timing";
+import { computeSessionStats } from "./session-stats";
 import { getProjectTrustStatus } from "./project-trust";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
@@ -35,7 +36,7 @@ import type { AgentSessionLike, ExtensionUiContextLike, NavigateTreeOptions, Too
 import type { BlockingExtensionUiRequest, ExtensionUiRequest, ExtensionUiResponse, SessionMessageEntry } from "./types";
 import { WebPluginHost } from "./web-plugins";
 import { readSubagentSessionResources, SUBAGENT_CONTROL_TOOL_NAMES } from "./subagents";
-import { hasSideMetadata } from "./side-session";
+import { hasSideMetadata, sideOwnEntries } from "./side-session";
 import { SIDE_SESSION_NAME, sideChatNameFrom } from "./session-family";
 import { getLiveSubagentStatus, hasUnsettledSubagentRun } from "./subagent-runtime";
 import { resolveShellTools } from "./powershell-settings";
@@ -1692,8 +1693,12 @@ export class AgentSessionWrapper {
       }
 
       case "get_session_stats": {
+        const stats = this.inner.getSessionStats();
+        const computed = computeSessionStats(sideOwnEntries(this.inner.sessionManager.getEntries()));
         return {
-          ...this.inner.getSessionStats(),
+          ...stats,
+          ...(computed.timeTokens ? { timeTokens: computed.timeTokens } : {}),
+          ...(computed.contentTokens ? { contentTokens: computed.contentTokens } : {}),
           sessionName: this.inner.sessionManager.getSessionName(),
         };
       }

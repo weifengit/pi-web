@@ -24,6 +24,10 @@ export function formatSessionSummary(stats: {
   tokens: { input?: number; output?: number; cacheRead?: number; cacheWrite?: number; total: number };
   cost: number;
   costBreakdown?: { input: number; output: number; cacheRead: number; cacheWrite: number };
+  timeTokens?: {
+    peak: { input: number; output: number; cacheRead: number; cacheWrite: number; total?: number };
+    offPeak: { input: number; output: number; cacheRead: number; cacheWrite: number; total?: number };
+  };
   model?: { provider?: string; modelId: string } | null;
 } | null, t: Translate): string {
   if (!stats) return t("session.noUsage");
@@ -35,11 +39,12 @@ export function formatSessionSummary(stats: {
       cacheWrite: stats.tokens.cacheWrite ?? 0,
       total: stats.tokens.total,
     },
+    timeTokens: stats.timeTokens,
     cost: stats.cost,
     costBreakdown: stats.costBreakdown,
     model: stats.model ?? null,
   });
-  const cost = estimate ? formatSessionCost(estimate.peakTotal, estimate.currency) : formatCostShort(stats.cost);
+  const cost = estimate ? formatSessionCost(estimate.total, estimate.currency) : formatCostShort(stats.cost);
   const summary = t(stats.totalMessages === 1 ? "session.usageSummaryOne" : "session.usageSummary", { messages: stats.totalMessages, tokens: formatCompactCount(stats.tokens.total) });
   return [summary, ...(cost ? [cost] : [])].join(" · ");
 }

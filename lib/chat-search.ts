@@ -4,6 +4,7 @@ import { createInterface } from "node:readline";
 import { SIDE_BOUNDARY_MESSAGE_TYPE, SIDE_SESSION_NAME } from "./session-family";
 import { parseTerms } from "./search-terms";
 import type { ChatCostModelUsage, ChatCostTokens } from "./chat-cost";
+import { isOffPeakUsageTime } from "./session-cost";
 import type { SessionInfo } from "./types";
 
 const MAX_FILES = 500;
@@ -363,11 +364,16 @@ function outputFilesOf(content: unknown): { files: string[]; firstToolBlockIndex
   return { files, ...(firstToolBlockIndex !== undefined ? { firstToolBlockIndex } : {}) };
 }
 
+function emptyTokens(): ChatCostTokens {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+}
+
 function emptyUsage(provider: string, modelId: string): ChatCostModelUsage {
   return {
     provider,
     modelId,
-    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    tokens: emptyTokens(),
+    timeTokens: { peak: emptyTokens(), offPeak: emptyTokens() },
     cost: 0,
     costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
@@ -415,15 +421,21 @@ function modelOf(record: Record<string, unknown>, fallback: { provider: string; 
   };
 }
 
-function addTurnUsage(turn: ParsedTurn, usage: ChatCostModelUsage | null) {
+function addTokensTo(target: ChatCostTokens, tokens: ChatCostTokens): void {
+  target.input += tokens.input;
+  target.output += tokens.output;
+  target.cacheRead += tokens.cacheRead;
+  target.cacheWrite += tokens.cacheWrite;
+  target.total = target.input + target.output + target.cacheRead + target.cacheWrite;
+}
+
+function addTurnUsage(turn: ParsedTurn, usage: ChatCostModelUsage | null, timeMs: number) {
   if (!usage) return;
   const key = `${usage.provider}\u0000${usage.modelId}`;
   const current = turn.usages.get(key) ?? emptyUsage(usage.provider, usage.modelId);
-  current.tokens.input += usage.tokens.input;
-  current.tokens.output += usage.tokens.output;
-  current.tokens.cacheRead += usage.tokens.cacheRead;
-  current.tokens.cacheWrite += usage.tokens.cacheWrite;
-  current.tokens.total = current.tokens.input + current.tokens.output + current.tokens.cacheRead + current.tokens.cacheWrite;
+  addTokensTo(current.tokens, usage.tokens);
+  current.timeTokens ??= { peak: emptyTokens(), offPeak: emptyTokens() };
+  addTokensTo(isOffPeakUsageTime(timeMs) ? current.timeTokens.offPeak : current.timeTokens.peak, usage.tokens);
   current.cost += usage.cost;
   current.costBreakdown.input += usage.costBreakdown.input;
   current.costBreakdown.output += usage.costBreakdown.output;
@@ -498,7 +510,7 @@ async function parseSessionFile(
           const time = entryTime(entry);
           const turn = current ?? nextTurn(time);
           stampTurn(turn, time);
-          addTurnUsage(turn, usage);
+          addTurnUsage(turn, usage, time);
           chars += usageOnly ? line.length : 32;
         }
         continue;
@@ -528,7 +540,7 @@ async function parseSessionFile(
         if (usage) {
           const turn = current ?? nextTurn(time);
           stampTurn(turn, time);
-          addTurnUsage(turn, usage);
+          addTurnUsage(turn, usage, time);
           chars += usageOnly ? line.length : 32;
         }
         continue;
@@ -542,7 +554,7 @@ async function parseSessionFile(
           if (!usage) continue;
           const turn = current ?? nextTurn(time);
           stampTurn(turn, time);
-          addTurnUsage(turn, usage);
+          addTurnUsage(turn, usage, time);
           chars += line.length;
           continue;
         }
@@ -550,7 +562,7 @@ async function parseSessionFile(
           if (usage) {
             const turn = current ?? nextTurn(time);
             stampTurn(turn, time);
-            addTurnUsage(turn, usage);
+            addTurnUsage(turn, usage, time);
             chars += 32;
           }
           continue;
@@ -561,7 +573,7 @@ async function parseSessionFile(
         const turn = current ?? nextTurn(time);
         stampTurn(turn, time);
         if (usage) {
-          addTurnUsage(turn, usage);
+          addTurnUsage(turn, usage, time);
           chars += 32;
         }
         if (combinedText === "" && files.length === 0) continue;
@@ -910,11 +922,11 @@ export interface ChatCostUsageResponse {
 function mergeModelUsage(target: Map<string, ChatCostModelUsage>, usage: ChatCostModelUsage) {
   const key = `${usage.provider}\u0000${usage.modelId}`;
   const current = target.get(key) ?? emptyUsage(usage.provider, usage.modelId);
-  current.tokens.input += usage.tokens.input;
-  current.tokens.output += usage.tokens.output;
-  current.tokens.cacheRead += usage.tokens.cacheRead;
-  current.tokens.cacheWrite += usage.tokens.cacheWrite;
-  current.tokens.total = current.tokens.input + current.tokens.output + current.tokens.cacheRead + current.tokens.cacheWrite;
+  addTokensTo(current.tokens, usage.tokens);
+  current.timeTokens ??= { peak: emptyTokens(), offPeak: emptyTokens() };
+  const sourceTime = usage.timeTokens ?? { peak: usage.tokens, offPeak: emptyTokens() };
+  addTokensTo(current.timeTokens.peak, sourceTime.peak);
+  addTokensTo(current.timeTokens.offPeak, sourceTime.offPeak);
   current.cost += usage.cost;
   current.costBreakdown.input += usage.costBreakdown.input;
   current.costBreakdown.output += usage.costBreakdown.output;

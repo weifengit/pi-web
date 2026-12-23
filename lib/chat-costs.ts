@@ -10,9 +10,11 @@ const CURRENCY_ORDER: readonly SessionCostCurrency[] = ["CNY", "USD"];
 
 interface CurrencyBucket {
   currency: SessionCostCurrency;
+  total: number;
   peak: number;
-  /** undefined until the first model; null when any contributing model has no off-peak price. */
-  offPeak: number | null | undefined;
+  offPeak: number;
+  /** True only while every contributing model has peak / off-peak pricing. */
+  timePricing: boolean;
   items: Map<SessionCostLineKey, { tokens: number; cost: number }>;
 }
 
@@ -59,6 +61,7 @@ export async function collectChatCosts(
       const live = model?.modelId ? priceFor(model.provider, model.modelId) : null;
       const estimate = estimateSessionCost({
         tokens: modelUsage.tokens,
+        timeTokens: modelUsage.timeTokens,
         cost: modelUsage.cost,
         costBreakdown: modelUsage.costBreakdown,
         model,
@@ -67,16 +70,15 @@ export async function collectChatCosts(
       if (!estimate) continue;
       let bucket = buckets.get(estimate.currency);
       if (!bucket) {
-        bucket = { currency: estimate.currency, peak: 0, offPeak: undefined, items: new Map() };
+        bucket = { currency: estimate.currency, total: 0, peak: 0, offPeak: 0, timePricing: true, items: new Map() };
         buckets.set(estimate.currency, bucket);
       }
-      bucket.peak += estimate.peakTotal;
-      if (bucket.offPeak === undefined) {
-        bucket.offPeak = estimate.offPeakTotal ?? null;
-      } else if (bucket.offPeak !== null && estimate.offPeakTotal !== undefined) {
-        bucket.offPeak += estimate.offPeakTotal;
+      bucket.total += estimate.total;
+      if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined && bucket.timePricing) {
+        bucket.peak += estimate.peakCost;
+        bucket.offPeak += estimate.offPeakCost;
       } else {
-        bucket.offPeak = null;
+        bucket.timePricing = false;
       }
       for (const line of estimate.lines) {
         const current = bucket.items.get(line.key) ?? { tokens: 0, cost: 0 };
@@ -96,8 +98,8 @@ export async function collectChatCosts(
           });
         return {
           currency: bucket.currency,
-          peak: bucket.peak,
-          ...(bucket.offPeak !== undefined && bucket.offPeak !== null ? { offPeak: bucket.offPeak } : {}),
+          total: bucket.total,
+          ...(bucket.timePricing ? { peak: bucket.peak, offPeak: bucket.offPeak } : {}),
           items,
         };
       });

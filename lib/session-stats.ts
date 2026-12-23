@@ -1,4 +1,28 @@
 import type { AgentMessage, AgentUsage, SessionContext, SessionEntry, SessionMessageEntry } from "./types";
+import { isOffPeakUsageTime } from "./session-cost";
+import { estimateContentTokens } from "./token-estimate";
+
+export interface SessionTokenTotals {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+}
+
+export interface SessionTimeTokens {
+  peak: SessionTokenTotals;
+  offPeak: SessionTokenTotals;
+}
+
+export interface SessionContentTokens {
+  /** Estimated tokens of the recorded messages by role, for usage detail breakdowns. */
+  user: number;
+  assistant: number;
+  toolResult: number;
+  compaction: number;
+  other: number;
+}
 
 export interface SessionFileStats {
   userMessages: number;
@@ -6,13 +30,7 @@ export interface SessionFileStats {
   toolCalls: number;
   toolResults: number;
   totalMessages: number;
-  tokens: {
-    input: number;
-    output: number;
-    cacheRead: number;
-    cacheWrite: number;
-    total: number;
-  };
+  tokens: SessionTokenTotals;
   cost: number;
   /** Itemized cost fields as pi reported them for each message (sum of usage.cost). */
   costBreakdown: {
@@ -21,6 +39,10 @@ export interface SessionFileStats {
     cacheRead: number;
     cacheWrite: number;
   };
+  /** Tokens split by the hour each usage was recorded (DeepSeek peak / off-peak). */
+  timeTokens: SessionTimeTokens;
+  /** Estimated content tokens by role across the recorded entries. */
+  contentTokens: SessionContentTokens;
 }
 
 /** Most session ids one POST /api/sessions/stats takes; the agent switcher sends a larger family in batches. */
@@ -40,6 +62,8 @@ export interface SessionUsageSummary {
   tokens: SessionFileStats["tokens"];
   cost: number;
   costBreakdown?: SessionFileStats["costBreakdown"];
+  timeTokens?: SessionFileStats["timeTokens"];
+  contentTokens?: SessionFileStats["contentTokens"];
   toolCalls: number;
   /** Estimated active time across all entries, as the stats popover shows it. */
   totalActiveMs: number;
@@ -50,6 +74,10 @@ export interface SessionUsageSummary {
   context?: SessionContextUsageSummary;
 }
 
+function emptyTokens(): SessionTokenTotals {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
+}
+
 function emptyStats(): SessionFileStats {
   return {
     userMessages: 0,
@@ -57,18 +85,26 @@ function emptyStats(): SessionFileStats {
     toolCalls: 0,
     toolResults: 0,
     totalMessages: 0,
-    tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    tokens: emptyTokens(),
     cost: 0,
     costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    timeTokens: { peak: emptyTokens(), offPeak: emptyTokens() },
+    contentTokens: { user: 0, assistant: 0, toolResult: 0, compaction: 0, other: 0 },
   };
 }
 
-function addUsage(stats: SessionFileStats, usage?: AgentUsage): void {
+function addUsageTokens(target: SessionTokenTotals, usage: AgentUsage): void {
+  target.input += usage.input ?? 0;
+  target.output += usage.output ?? 0;
+  target.cacheRead += usage.cacheRead ?? 0;
+  target.cacheWrite += usage.cacheWrite ?? 0;
+}
+
+function addUsage(stats: SessionFileStats, usage?: AgentUsage, timeMs?: number): void {
   if (!usage) return;
-  stats.tokens.input += usage.input ?? 0;
-  stats.tokens.output += usage.output ?? 0;
-  stats.tokens.cacheRead += usage.cacheRead ?? 0;
-  stats.tokens.cacheWrite += usage.cacheWrite ?? 0;
+  addUsageTokens(stats.tokens, usage);
+  const bucket = isOffPeakUsageTime(timeMs) ? stats.timeTokens.offPeak : stats.timeTokens.peak;
+  addUsageTokens(bucket, usage);
   stats.cost += usage.cost?.total ?? 0;
   stats.costBreakdown.input += usage.cost?.input ?? 0;
   stats.costBreakdown.output += usage.cost?.output ?? 0;
@@ -76,34 +112,59 @@ function addUsage(stats: SessionFileStats, usage?: AgentUsage): void {
   stats.costBreakdown.cacheWrite += usage.cost?.cacheWrite ?? 0;
 }
 
+function timestampOf(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) return value;
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return undefined;
+}
+
+function entryTime(entry: SessionEntry): number | undefined {
+  const record = entry as { timestamp?: unknown; message?: { timestamp?: unknown } };
+  return timestampOf(record.timestamp) ?? timestampOf(record.message?.timestamp);
+}
+
 /** A session file's message as pi stores it, or one the page shows. */
-function addMessage(stats: SessionFileStats, message: SessionMessageEntry["message"] | AgentMessage): void {
+function addMessage(stats: SessionFileStats, message: SessionMessageEntry["message"] | AgentMessage, timeMs?: number): void {
   // Like the SDK, every message entry counts toward the total, including the
   // transcript system messages that hold the prompt and tool loadout.
   stats.totalMessages += 1;
   if (message.role === "user") {
     stats.userMessages += 1;
+    stats.contentTokens.user += estimateContentTokens((message as { content?: unknown }).content);
   } else if (message.role === "toolResult") {
     stats.toolResults += 1;
-    addUsage(stats, message.usage);
+    stats.contentTokens.toolResult += estimateContentTokens((message as { content?: unknown }).content);
+    addUsage(stats, message.usage, timeMs);
   } else if (message.role === "assistant") {
     stats.assistantMessages += 1;
+    stats.contentTokens.assistant += estimateContentTokens((message as { content?: unknown }).content);
     if (Array.isArray(message.content)) {
       stats.toolCalls += message.content.filter((c) => c.type === "toolCall").length;
     }
-    addUsage(stats, message.usage);
+    addUsage(stats, message.usage, timeMs);
+  } else if (typeof (message as { content?: unknown }).content === "string"
+    || Array.isArray((message as { content?: unknown }).content)) {
+    stats.contentTokens.other += estimateContentTokens((message as { content?: unknown }).content);
   }
 }
 
 function finishStats(stats: SessionFileStats): SessionFileStats {
   stats.tokens.total = stats.tokens.input + stats.tokens.output + stats.tokens.cacheRead + stats.tokens.cacheWrite;
+  for (const bucket of [stats.timeTokens.peak, stats.timeTokens.offPeak]) {
+    bucket.total = bucket.input + bucket.output + bucket.cacheRead + bucket.cacheWrite;
+  }
   return stats;
 }
 
 function computeMessageStats(messages: AgentMessage[]): SessionFileStats {
   const stats = emptyStats();
   for (const message of messages) {
-    if (message.role !== "custom") addMessage(stats, message);
+    if (message.role !== "custom") {
+      addMessage(stats, message, timestampOf((message as { timestamp?: unknown }).timestamp));
+    }
   }
   return finishStats(stats);
 }
@@ -128,6 +189,36 @@ export function mergeSessionStats(
     total: 0,
   };
   tokens.total = tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
+  const fileTime: SessionTimeTokens = fileStats.timeTokens ?? { peak: fileStats.tokens, offPeak: emptyTokens() };
+  const mergeBucketTokens = (
+    before: SessionTokenTotals,
+    loadedBefore: SessionTokenTotals,
+    now: SessionTokenTotals,
+  ): SessionTokenTotals => {
+    const merged = {
+      input: before.input + delta(now.input, loadedBefore.input),
+      output: before.output + delta(now.output, loadedBefore.output),
+      cacheRead: before.cacheRead + delta(now.cacheRead, loadedBefore.cacheRead),
+      cacheWrite: before.cacheWrite + delta(now.cacheWrite, loadedBefore.cacheWrite),
+      total: 0,
+    };
+    merged.total = merged.input + merged.output + merged.cacheRead + merged.cacheWrite;
+    return merged;
+  };
+  const timeTokens = {
+    peak: mergeBucketTokens(fileTime.peak, loaded.timeTokens.peak, current.timeTokens.peak),
+    offPeak: mergeBucketTokens(fileTime.offPeak, loaded.timeTokens.offPeak, current.timeTokens.offPeak),
+  };
+  const fileContent = fileStats.contentTokens ?? { user: 0, assistant: 0, toolResult: 0, compaction: 0, other: 0 };
+  const loadedContent = loaded.contentTokens;
+  const currentContent = current.contentTokens;
+  const contentTokens = {
+    user: fileContent.user + delta(currentContent.user, loadedContent.user),
+    assistant: fileContent.assistant + delta(currentContent.assistant, loadedContent.assistant),
+    toolResult: fileContent.toolResult + delta(currentContent.toolResult, loadedContent.toolResult),
+    compaction: fileContent.compaction + delta(currentContent.compaction, loadedContent.compaction),
+    other: fileContent.other + delta(currentContent.other, loadedContent.other),
+  };
   return {
     userMessages: fileStats.userMessages + delta(current.userMessages, loaded.userMessages),
     assistantMessages: fileStats.assistantMessages + delta(current.assistantMessages, loaded.assistantMessages),
@@ -142,6 +233,8 @@ export function mergeSessionStats(
       cacheRead: fileBreakdown.cacheRead + delta(current.costBreakdown.cacheRead, loadedBreakdown.cacheRead),
       cacheWrite: fileBreakdown.cacheWrite + delta(current.costBreakdown.cacheWrite, loadedBreakdown.cacheWrite),
     },
+    timeTokens,
+    contentTokens,
   };
 }
 
@@ -163,11 +256,14 @@ export function computeSessionStats(entries: readonly SessionEntry[]): SessionFi
 
   for (const entry of entries) {
     if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "usage") {
-      addUsage(stats, entry.usage);
+      if (entry.type === "compaction" || entry.type === "branch_summary") {
+        stats.contentTokens.compaction += estimateContentTokens((entry as { summary?: unknown }).summary);
+      }
+      addUsage(stats, entry.usage, entryTime(entry));
       continue;
     }
     if (entry.type !== "message") continue;
-    addMessage(stats, entry.message);
+    addMessage(stats, entry.message, entryTime(entry));
   }
 
   return finishStats(stats);
