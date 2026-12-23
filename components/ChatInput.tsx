@@ -55,6 +55,7 @@ import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import type { ToolPreset } from "@/lib/tool-presets";
 import type { ChatContextUsage } from "@/lib/chat-toolbar-feed";
+import type { ContextBreakdown } from "@/lib/context-breakdown";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import { SelectorRow } from "./SelectorRow";
 import { SoundSettingsPanel } from "./SoundSettingsPanel";
@@ -139,6 +140,7 @@ interface Props {
   /** The composer's usage strip: cache hit rate, cost, context share and health. */
   sessionStats?: SessionStatsInfo | null;
   contextUsage?: ChatContextUsage | null;
+  contextBreakdown?: ContextBreakdown | null;
   sessionStatsOpen?: boolean;
   onSessionStatsPanelToggle?: () => void;
   onSessionStatsPanelClose?: () => void;
@@ -462,7 +464,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
   onSend, onAbort, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
-  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, sessionStats, contextUsage, sessionStatsOpen, onSessionStatsPanelToggle, onSessionStatsPanelClose, toolPreset, onToolPresetChange,
+  onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, sessionStats, contextUsage, contextBreakdown, sessionStatsOpen, onSessionStatsPanelToggle, onSessionStatsPanelClose, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
   savedDefaultThinkingLevel, onSetDefaultThinkingLevel,
   retryInfo, queuedMessages, inputHistory = [], onRecallQueue,
@@ -2810,6 +2812,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               <ComposerStats
                 stats={sessionStats ?? null}
                 contextUsage={contextUsage ?? null}
+                contextBreakdown={contextBreakdown ?? null}
                 open={sessionStatsOpen}
                 onToggle={onSessionStatsPanelToggle}
                 onClose={onSessionStatsPanelClose}
@@ -2893,6 +2896,7 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
               <ComposerStats
                 stats={sessionStats ?? null}
                 contextUsage={contextUsage ?? null}
+                contextBreakdown={contextBreakdown ?? null}
                 open={sessionStatsOpen}
                 onToggle={onSessionStatsPanelToggle}
                 onClose={onSessionStatsPanelClose}

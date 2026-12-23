@@ -7,6 +7,7 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { SessionUsagePanel } = await jiti.import("./SessionUsagePanel.tsx");
+const { buildContextBreakdown } = await jiti.import("@/lib/context-breakdown");
 
 const h = React.createElement;
 
@@ -129,4 +130,41 @@ test("hideHeader drops the title, price source, health pill and refresh for the 
   assert.match(html, /Session health/);
   assert.match(html, /Cost share/);
   assert.match(html, /Avg cache hit rate/);
+});
+
+test("the usage panel shows session overview metrics and the context composition breakdown", () => {
+  const usage = {
+    ...stats({ input: 891_370, output: 200_171, cacheRead: 50_618_624, cacheWrite: 0, total: 51_710_165 }),
+    totalActiveMs: 90_000,
+  };
+  const breakdown = buildContextBreakdown({
+    contextTokens: 100_000,
+    contextWindow: 1_000_000,
+    systemPrompt: "x".repeat(4000),
+    tools: [
+      { name: "read", description: "y".repeat(40), active: true, parameters: { type: "object" } },
+      { name: "off", description: "not sent", active: false, parameters: {} },
+    ],
+  });
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(51.1),
+    contextBreakdown: breakdown,
+  })));
+  assert.match(html, /Session overview/);
+  assert.match(html, /Turns/);
+  assert.match(html, /Steps/);
+  assert.match(html, /Tool Calls/);
+  assert.match(html, /Duration/);
+  assert.match(html, /1m 30s/);
+  assert.match(html, /Output speed/);
+  assert.match(html, /tok\/s/);
+  assert.match(html, /Context composition/);
+  assert.match(html, /System prompt/);
+  assert.match(html, /Tool definitions/);
+  assert.match(html, /Conversation messages/);
+  assert.match(html, /Context total/);
+  assert.match(html, /1,000/);
+  assert.match(html, /session-context-track/);
+  assert.match(html, /100%/);
 });

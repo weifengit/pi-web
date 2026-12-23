@@ -78,8 +78,10 @@ test("zone C sits between the model selector and the reasoning control under the
   assert.ok(modelAt !== -1 && statsAt !== -1 && thinkingAt !== -1);
   assert.ok(modelAt < statsAt && statsAt < thinkingAt, "model, C zone, then reasoning");
   assert.match(chatInput, /CENTER: usage stats between the model selector and reasoning control/);
-  assert.match(chatInput, /<ComposerStats\s+stats=\{sessionStats \?\? null\}\s+contextUsage=\{contextUsage \?\? null\}\s+open=\{sessionStatsOpen\}/);
+  assert.match(chatInput, /<ComposerStats\s+stats=\{sessionStats \?\? null\}\s+contextUsage=\{contextUsage \?\? null\}\s+contextBreakdown=\{contextBreakdown \?\? null\}\s+open=\{sessionStatsOpen\}/);
   assert.match(chatWindow, /sessionStatsOpen=\{sessionStatsOpen\}\s*onSessionStatsPanelToggle=\{\(\) => setSessionStatsOpen/);
+  assert.match(chatWindow, /contextBreakdown=\{contextBreakdown\}/);
+  assert.match(chatInput, /contextBreakdown=\{contextBreakdown \?\? null\}/);
   assert.match(chatWindow, /onSessionStatsPanelOpen: openSessionStatsPanel/);
   assert.match(chatWindow, /const \[sessionStatsOpen, setSessionStatsOpen\] = useState\(false\)/);
 });

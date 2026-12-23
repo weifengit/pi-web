@@ -73,6 +73,7 @@ import { useSkipOffscreenRows } from "@/hooks/useSkipOffscreenRows";
 import type { DebugClientSession } from "@/lib/debug-types";
 import type { AppUpdateResponse } from "@/lib/api-types";
 import type { ToolEntry } from "@/lib/tool-presets";
+import { buildContextBreakdown } from "@/lib/context-breakdown";
 import type { ModelsSettingsTarget, SettingsSection } from "@/lib/settings-navigation";
 import { getTranscriptNotices, summarizeCacheMisses, type CacheMissSummary } from "@/lib/transcript-notices";
 import { cacheMissSummaryText, TRANSCRIPT_NOTICE_WARNING_COLOR, TranscriptNoticeLines } from "@/components/TranscriptNotices";
@@ -417,13 +418,17 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   // The page's toolbar reads this chat through one feed (lib/chat-toolbar-feed.ts): the session
   // hook's reports go into it, and AppShell subscribes to it.
   const [toolbarFeed] = useState(createChatToolbarFeed);
+  const [sessionTools, setSessionTools] = useState<ToolEntry[] | null>(null);
   const [toolbarReports] = useState(() => ({
     onBranchDataChange: (tree: SessionTreeNode[], activeLeafId: string | null, onLeafChange: (leafId: string | null) => void, locked: boolean) => {
       toolbarFeed.setActions({ changeLeaf: onLeafChange });
       toolbarFeed.set({ branchTree: tree, branchActiveLeafId: activeLeafId, branchSwitchLocked: locked });
     },
     onSystemPromptChange: (prompt: string | null) => toolbarFeed.set({ systemPrompt: prompt }),
-    onSystemToolsChange: (tools: ToolEntry[] | null) => toolbarFeed.set({ systemTools: tools }),
+    onSystemToolsChange: (tools: ToolEntry[] | null) => {
+      setSessionTools(tools);
+      toolbarFeed.set({ systemTools: tools });
+    },
     onSystemInfoLoaderChange: (loader: (() => Promise<void>) | null) => toolbarFeed.setActions({ loadSystemInfo: loader ?? undefined }),
     onDebugSnapshotReaderChange: (reader: (() => DebugClientSession) | null) => toolbarFeed.setActions({ readDebugSnapshot: reader ?? undefined }),
   }));
@@ -439,7 +444,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const {
     loading, error, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
     agentRunning, bashRunning, pendingBash, modelNames, modelList, modelsListed, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
-    retryInfo, contextUsage, forkingEntryId,
+    retryInfo, contextUsage, systemPrompt, forkingEntryId,
     isCompacting, compactError, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, setNoticePaused, addNotice,
@@ -466,6 +471,20 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     onPromptSent: anchorSentPrompt,
     onStreamOutput: followStreamOutput,
   });
+  // Opening the usage popover may need the exact system prompt and tool definitions
+  // for the context composition breakdown; ask once per chat when they are missing.
+  useEffect(() => {
+    if (!sessionStatsOpen) return;
+    if (toolbarFeed.getState().systemTools !== null) return;
+    if (!session && !commandSessionId) return;
+    toolbarFeed.loadSystemInfo();
+  }, [sessionStatsOpen, session, commandSessionId, toolbarFeed]);
+  const contextBreakdown = useMemo(() => buildContextBreakdown({
+    contextTokens: contextUsage?.tokens ?? null,
+    contextWindow: contextUsage?.contextWindow ?? null,
+    systemPrompt,
+    tools: sessionTools,
+  }), [contextUsage?.tokens, contextUsage?.contextWindow, systemPrompt, sessionTools]);
   const transcriptScroll = useTranscriptScroll({
     messageCount: messages.length,
     loading,
@@ -1143,6 +1162,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       compactResult={compactResult}
       sessionStats={sessionStats}
       contextUsage={contextUsage}
+      contextBreakdown={contextBreakdown}
       sessionStatsOpen={sessionStatsOpen}
       onSessionStatsPanelToggle={() => setSessionStatsOpen((open) => !open)}
       onSessionStatsPanelClose={() => setSessionStatsOpen(false)}

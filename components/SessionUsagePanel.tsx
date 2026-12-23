@@ -19,7 +19,8 @@ import {
   type SessionHealthComponentKey,
   type SessionHealthReasonKey,
 } from "@/lib/session-health";
-import { cacheHitRatePercent, formatCompactCount } from "@/lib/session-stats-format";
+import { cacheHitRatePercent, formatActiveDuration, formatCompactCount } from "@/lib/session-stats-format";
+import type { ContextBreakdown } from "@/lib/context-breakdown";
 
 const COMPONENT_LABEL_KEYS: Record<SessionHealthComponentKey, MessageKey> = {
   cache: "sessionHealth.cache",
@@ -47,6 +48,8 @@ interface Props {
   onRefreshPrice?: () => void;
   /** The compact composer popover drops the title/price-source/health-pill header (the red-box content). */
   hideHeader?: boolean;
+  /** Current context composition (system prompt, tool definitions, conversation messages). */
+  contextBreakdown?: ContextBreakdown | null;
 }
 
 function sourceText(
@@ -75,7 +78,7 @@ function sourceText(
  * (tokens, unit price, cost, cost share), the cost metrics, and the 100-point
  * session health score with a switch-recommended flag.
  */
-export function SessionUsagePanel({ stats, context, livePrice = null, priceRefreshing = false, priceStale = false, onRefreshPrice, hideHeader = false }: Props) {
+export function SessionUsagePanel({ stats, context, livePrice = null, priceRefreshing = false, priceStale = false, onRefreshPrice, hideHeader = false, contextBreakdown = null }: Props) {
   const { t, locale } = useI18n();
   const tokens = stats.tokens;
   const estimate = estimateSessionCost({
@@ -144,6 +147,25 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   }
 
   const priceSource = sourceText(estimate, livePrice, locale, t, priceStale);
+  const outputSpeed = stats.totalActiveMs && stats.totalActiveMs > 0 && stats.tokens.output > 0
+    ? stats.tokens.output / (stats.totalActiveMs / 1000)
+    : null;
+  const speedText = outputSpeed !== null
+    ? t("session.overview.speedValue", { value: outputSpeed >= 100 ? outputSpeed.toFixed(0) : outputSpeed.toFixed(1) })
+    : "—";
+  const overview: [string, string][] = [
+    [t("session.overview.turns"), stats.userMessages.toLocaleString(locale)],
+    [t("session.overview.steps"), stats.assistantMessages.toLocaleString(locale)],
+    [t("session.toolCalls"), stats.toolCalls.toLocaleString(locale)],
+    [t("session.overview.duration"), stats.totalActiveMs !== undefined ? formatActiveDuration(stats.totalActiveMs) : "—"],
+    [t("session.overview.outputSpeed"), speedText],
+  ];
+  const breakdownRows = contextBreakdown ? [
+    { key: "systemPrompt", label: t("session.context.systemPrompt"), tokens: contextBreakdown.systemPrompt, share: contextBreakdown.shares.systemPrompt, color: "var(--accent)" },
+    { key: "tools", label: t("session.context.tools"), tokens: contextBreakdown.toolDefinitions, share: contextBreakdown.shares.toolDefinitions, color: "var(--warning)" },
+    { key: "messages", label: t("session.context.messages"), tokens: contextBreakdown.conversation, share: contextBreakdown.shares.conversation, color: "var(--success)" },
+  ] : [];
+  const hasBreakdown = breakdownRows.some((row) => row.tokens !== null);
 
   return (
     <section className="session-usage" aria-label={t("session.usageTitle")}>
@@ -225,6 +247,51 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
               {t(health.level === "good" ? "sessionHealth.suggestionGood" : "sessionHealth.suggestionFair")}
             </div>
           )}
+        </div>
+      )}
+
+      <div className="session-overview-wrap">
+        <div className="session-usage-section-title">{t("session.overview.title")}</div>
+        <div className="session-overview-grid">
+          {overview.map(([label, value]) => (
+            <div key={label} className="session-overview-item">
+              <span>{label}</span>
+              <b>{value}</b>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {hasBreakdown && (
+        <div className="session-context-wrap">
+          <div className="session-usage-section-title">{t("session.context.title")}</div>
+          <div className="session-context-table" role="table" aria-label={t("session.context.title")}>
+            <div className="session-context-row is-header" role="row">
+              <span role="columnheader">{t("session.usageItem")}</span>
+              <span role="columnheader" className="is-number">{t("session.usageTokens")}</span>
+              <span role="columnheader" className="is-number">{t("session.context.share")}</span>
+            </div>
+            {breakdownRows.map((row) => (
+              <div key={row.key} className="session-context-row" role="row">
+                <span role="cell" className="session-context-label">
+                  <i aria-hidden="true" style={{ background: row.color }} />
+                  {row.label}
+                </span>
+                <span role="cell" className="is-number">{row.tokens !== null ? row.tokens.toLocaleString(locale) : "—"}</span>
+                <span role="cell" className="is-number session-context-share">
+                  <span className="session-context-track" aria-hidden="true">
+                    <span style={{ width: `${Math.max(0, Math.min(100, row.share ?? 0))}%`, background: row.color }} />
+                  </span>
+                  <b>{formatSharePercent(row.share, 1) ?? "—"}</b>
+                </span>
+              </div>
+            ))}
+            <div className="session-context-row session-usage-total" role="row">
+              <span role="cell">{t("session.context.total")}</span>
+              <span role="cell" className="is-number">{(contextBreakdown?.total ?? null) !== null ? contextBreakdown!.total!.toLocaleString(locale) : "—"}</span>
+              <span role="cell" className="is-number">{(contextBreakdown?.total ?? 0) > 0 ? "100%" : "—"}</span>
+            </div>
+          </div>
         </div>
       )}
 

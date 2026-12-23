@@ -5,6 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import { useModelPrice } from "@/hooks/useModelPrice";
 import type { ChatContextUsage } from "@/lib/chat-toolbar-feed";
 import type { SessionStatsInfo } from "@/lib/pi-types";
+import type { ContextBreakdown } from "@/lib/context-breakdown";
 import { assessSessionHealth } from "@/lib/session-health";
 import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
 import { cacheHitRatePercent, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
@@ -13,6 +14,7 @@ import { SessionUsagePanel } from "./SessionUsagePanel";
 interface Props {
   stats: SessionStatsInfo | null;
   contextUsage?: ChatContextUsage | null;
+  contextBreakdown?: ContextBreakdown | null;
   open?: boolean;
   onToggle?: () => void;
   onClose?: () => void;
@@ -25,7 +27,7 @@ interface Props {
  * popover directly above the composer (adaptive width, not the full window);
  * `/session` opens the same popover.
  */
-export function ComposerStats({ stats, contextUsage, open = false, onToggle, onClose }: Props) {
+export function ComposerStats({ stats, contextUsage, contextBreakdown = null, open = false, onToggle, onClose }: Props) {
   const { t } = useI18n();
   const price = useModelPrice(stats?.model ?? null);
   const rootRef = useRef<HTMLSpanElement>(null);
@@ -166,6 +168,7 @@ export function ComposerStats({ stats, contextUsage, open = false, onToggle, onC
         priceRefreshing={price.refreshing}
         priceStale={price.stale}
         hideHeader
+        contextBreakdown={contextBreakdown}
       />
     </div>
   ) : null;
