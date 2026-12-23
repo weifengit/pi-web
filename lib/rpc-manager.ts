@@ -278,6 +278,34 @@ export function evictStaleRpcSession(sessionId: string, commandType: string): bo
 }
 
 /**
+ * Skills changed on disk (Skills panel switch, preset or category): every live
+ * session reloads its resources so its next turn sees the new skill list at
+ * once. An idle session reloads before this resolves; a running one reloads as
+ * soon as its turn settles (`AgentSessionWrapper.requestReloadWhenIdle()`).
+ * Reads the registry directly: with no live sessions there is nothing to do,
+ * and a route call must not install the registry's process handlers by itself.
+ */
+export async function reloadLiveSessionsForSkills(): Promise<void> {
+  const registry = globalThis.__piSessions;
+  if (!registry || registry.size === 0) return;
+  await Promise.all(Array.from(registry.values(), async (wrapper) => {
+    if (!wrapper.isAlive()) return;
+    const request = wrapper.requestReloadWhenIdle;
+    if (typeof request === "function") {
+      await request.call(wrapper);
+      return;
+    }
+    // A wrapper from before a hot reload lacks the method: reload if idle, as /reload does.
+    if (wrapper.isRunning()) return;
+    try {
+      await wrapper.send({ type: "reload" });
+    } catch {
+      // A turn that started meanwhile keeps the old skill list; the next change asks again.
+    }
+  }));
+}
+
+/**
  * Settings › General changed pi's global `steeringMode` or `followUpMode`: each open
  * session takes the values its own settings resolve now (a project's .pi/settings.json
  * still wins), as pi's TUI applies its /settings choice to the running session at once.

@@ -225,6 +225,35 @@ test("a nested bundle folder without its own SKILL.md parks and returns as one u
   }
 });
 
+test("a real skill change reloads live sessions; a no-op does not", async (t) => {
+  const calls = [];
+  const previous = globalThis.__piSessions;
+  globalThis.__piSessions = new Map([
+    ["idle", {
+      isAlive: () => true,
+      requestReloadWhenIdle: async () => { calls.push("idle"); },
+    }],
+    ["dead", {
+      isAlive: () => false,
+      requestReloadWhenIdle: async () => { calls.push("dead"); },
+    }],
+  ]);
+  t.after(() => { globalThis.__piSessions = previous; });
+
+  const listed = await (await getSkills()).json();
+  const weather = listed.skills.find((skill) => skill.name === "weather");
+  assert.equal(weather.parked, true);
+  // Already parked: the switch changes nothing on disk, so no session reloads.
+  const noop = await patchSkills({ targets: [{ filePath: weather.filePath, disableModelInvocation: true }] });
+  assert.equal(noop.status, 200);
+  assert.deepEqual(calls, []);
+
+  // Unparking a skill writes/moves it: the live idle session reloads at once.
+  const on = await patchSkills({ filePath: weather.filePath, disableModelInvocation: false });
+  assert.equal(on.status, 200);
+  assert.deepEqual(calls, ["idle"]);
+});
+
 test("existing frontmatter switches outside the shared roots still edit the skill file", async () => {
   const privateSkill = await writeSkill(join(agentDir, "skills"), "private-one");
   const response = await patchSkills({ filePath: privateSkill, disableModelInvocation: true });

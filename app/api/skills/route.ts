@@ -6,6 +6,7 @@ import { setDisableModelInvocation } from "@/lib/skill-frontmatter";
 import { parkLocationOf, parkSkillFile, unparkSkillFile, SkillParkError } from "@/lib/skill-park";
 import { cwdAccessRefusal } from "@/lib/file-access";
 import { errorCode, errorMessage } from "@/lib/errors";
+import { reloadLiveSessionsForSkills } from "@/lib/rpc-manager";
 
 export const dynamic = "force-dynamic";
 
@@ -31,6 +32,8 @@ interface ToggleChanged {
   newFilePath?: string;
   baseDir?: string;
   parked?: boolean;
+  /** True only when a file was rewritten or a folder moved (a no-op asks no reload). */
+  modified?: boolean;
 }
 
 type ToggleOutcome =
@@ -81,7 +84,7 @@ function toggleSkillFile(
       try {
         const moved = parkSkillFile(filePath);
         if (!moved) return { refusal: { status: 404, error: "Skill not found" } };
-        return { changed: { newFilePath: moved.filePath, baseDir: moved.baseDir, parked: true } };
+        return { changed: { newFilePath: moved.filePath, baseDir: moved.baseDir, parked: true, modified: true } };
       } catch (error) {
         const refusal = refusalFor(error);
         if (refusal) return refusal;
@@ -97,7 +100,7 @@ function toggleSkillFile(
         if (updated !== content) writeFileSync(filePath, updated, "utf8");
         const moved = unparkSkillFile(filePath);
         if (!moved) return { refusal: { status: 404, error: "Skill not found" } };
-        return { changed: { newFilePath: moved.filePath, baseDir: moved.baseDir, parked: false } };
+        return { changed: { newFilePath: moved.filePath, baseDir: moved.baseDir, parked: false, modified: true } };
       } catch (error) {
         const refusal = refusalFor(error);
         if (refusal) return refusal;
@@ -118,7 +121,7 @@ function toggleSkillFile(
     if (refusal) return refusal;
     throw error;
   }
-  return { changed: {} };
+  return { changed: { modified: true } };
 }
 
 function resultFor(filePath: string, outcome: ToggleOutcome): SkillToggleResult {
@@ -139,11 +142,15 @@ function applyToggle(
   filePath: string,
   disableModelInvocation: boolean,
   skills: SkillInfo[],
-): SkillToggleResult {
+): { result: SkillToggleResult; modified: boolean } {
   try {
-    return resultFor(filePath, toggleSkillFile(filePath, disableModelInvocation, skills));
+    const outcome = toggleSkillFile(filePath, disableModelInvocation, skills);
+    return {
+      result: resultFor(filePath, outcome),
+      modified: !("refusal" in outcome) && outcome.changed.modified === true,
+    };
   } catch (e) {
-    return { filePath, error: errorMessage(e) };
+    return { result: { filePath, error: errorMessage(e) }, modified: false };
   }
 }
 
@@ -183,9 +190,13 @@ export async function PATCH(req: Request) {
       const refusedCwd = await cwdAccessRefusal(cwd);
       if (refusedCwd) return refusedCwd;
       const { skills } = await loadSkillsWithInstallInfo(cwd!);
-      const results = (targets as SkillToggleTarget[]).map((target) =>
-        applyToggle(target.filePath, target.disableModelInvocation, skills),
-      );
+      let modified = false;
+      const results = (targets as SkillToggleTarget[]).map((target) => {
+        const next = applyToggle(target.filePath, target.disableModelInvocation, skills);
+        if (next.modified) modified = true;
+        return next.result;
+      });
+      if (modified) await reloadLiveSessionsForSkills();
       return NextResponse.json({ results });
     }
 
@@ -201,9 +212,13 @@ export async function PATCH(req: Request) {
       if (refusedCwd) return refusedCwd;
       const { skills } = await loadSkillsWithInstallInfo(cwd!);
       const results: SkillToggleResult[] = [];
+      let modified = false;
       for (const target of new Set(filePaths as string[])) {
-        results.push(applyToggle(target, disableModelInvocation, skills));
+        const next = applyToggle(target, disableModelInvocation, skills);
+        if (next.modified) modified = true;
+        results.push(next.result);
       }
+      if (modified) await reloadLiveSessionsForSkills();
       return NextResponse.json({ results });
     }
 
@@ -229,6 +244,7 @@ export async function PATCH(req: Request) {
       answer.baseDir = outcome.changed.baseDir;
       answer.parked = outcome.changed.parked;
     }
+    if (outcome.changed.modified) await reloadLiveSessionsForSkills();
     return NextResponse.json(answer);
   } catch (e) {
     return NextResponse.json({ error: String(e) }, { status: 500 });

@@ -418,6 +418,8 @@ export class AgentSessionWrapper {
   // The MCP wait of the prompt being admitted; Stop ends it.
   private mcpPromptWait: { controller: AbortController; done: Promise<void> } | null = null;
   private unsubscribe: (() => void) | null = null;
+  /** A skills change asked for a resource reload: run it now if idle, else when the turn settles. */
+  private reloadWhenIdleRequested = false;
   private idleTimer: ReturnType<typeof setTimeout> | null = null;
   private onDestroyCallback: (() => void) | null = null;
   private shutdownPromise: Promise<void> | null = null;
@@ -865,8 +867,39 @@ export class AgentSessionWrapper {
     }
   }
 
+  /**
+   * Reload the session's resources (global skills changed on disk) as soon as
+   * it is not running. A reload invalidates the running turn's extension ctx,
+   * so a busy session queues it until its turn settles; an idle one reloads now
+   * and the returned promise settles after `inner.reload()`.
+   */
+  requestReloadWhenIdle(): Promise<void> | null {
+    if (!this._alive) return null;
+    this.reloadWhenIdleRequested = true;
+    return this.attemptPendingReload();
+  }
+
+  private attemptPendingReload(): Promise<void> | null {
+    if (!this.reloadWhenIdleRequested || !this._alive) return null;
+    if (this.isSessionRunningForReplacement() || this.sessionReplacement !== null) return null;
+    this.reloadWhenIdleRequested = false;
+    return this.runReload().then(
+      () => undefined,
+      (error: unknown) => {
+        // A turn may have started between the check and the reload: queue again.
+        if (this._alive && this.isSessionRunningForReplacement()) {
+          this.reloadWhenIdleRequested = true;
+          return;
+        }
+        console.warn(`[pi-web] session ${this.sessionId} reload after skills change failed:`, error instanceof Error ? error.message : error);
+      },
+    );
+  }
+
   private notifyAgentRunCompleteIfIdle(): void {
-    if (!this.agentRunNeedsCompletion || this.isRunning()) return;
+    const running = this.isRunning();
+    if (!running) void this.attemptPendingReload();
+    if (!this.agentRunNeedsCompletion || running) return;
     this.agentRunNeedsCompletion = false;
     try {
       this.onDirectTurnSettled?.(this.lastRunAborted);
