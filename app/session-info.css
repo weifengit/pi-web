@@ -544,8 +544,8 @@
 
 .session-usage-detail-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(60px, auto) minmax(44px, auto);
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) minmax(54px, auto) minmax(38px, auto) minmax(58px, auto) minmax(42px, auto);
+  gap: 8px;
   align-items: baseline;
   color: var(--text);
   font-size: 10.5px;
@@ -642,8 +642,8 @@
     overflow-wrap: anywhere;
   }
   .session-usage-detail-row {
-    grid-template-columns: minmax(0, 1fr) minmax(48px, auto) minmax(36px, auto);
-    gap: 5px;
+    grid-template-columns: minmax(0, 1fr) minmax(38px, auto) minmax(28px, auto) minmax(42px, auto) minmax(32px, auto);
+    gap: 4px;
     font-size: 10px;
   }
   .session-usage-row.is-header {

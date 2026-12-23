@@ -42,7 +42,7 @@ export function streamTokensPerSecond(start: StreamRateStart, tokens: number, no
 export interface StreamSpeedSummary {
   /** Fastest reply streaming rate (tokens/second). */
   max: number;
-  /** Average of each reply's latest streaming rate (tokens/second). */
+  /** Token-weighted average of each reply's latest streaming rate (tokens/second). */
   average: number;
   /** Replies with a recorded rate. */
   replies: number;
@@ -50,6 +50,7 @@ export interface StreamSpeedSummary {
 
 interface ReplySpeed {
   rate: number;
+  tokens: number;
   at: number;
 }
 
@@ -97,9 +98,14 @@ function loadSessionReplies(sessionId: string): Map<string, ReplySpeed> {
     for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const rate = (value as { r?: unknown }).r;
+      const tokens = (value as { k?: unknown }).k;
       const at = (value as { t?: unknown }).t;
       if (typeof rate !== "number" || !Number.isFinite(rate) || rate <= 0) continue;
-      replies.set(key, { rate, at: typeof at === "number" && Number.isFinite(at) ? at : 0 });
+      replies.set(key, {
+        rate,
+        tokens: typeof tokens === "number" && Number.isFinite(tokens) && tokens > 0 ? tokens : 1,
+        at: typeof at === "number" && Number.isFinite(at) ? at : 0,
+      });
     }
   } catch {
     // A corrupt entry starts fresh.
@@ -110,16 +116,19 @@ function loadSessionReplies(sessionId: string): Map<string, ReplySpeed> {
 function computeSummary(replies: Map<string, ReplySpeed>): StreamSpeedSummary | null {
   if (replies.size === 0) return null;
   let max = 0;
-  let sum = 0;
+  let weightedSum = 0;
+  let totalTokens = 0;
   let count = 0;
   for (const reply of replies.values()) {
     if (!(reply.rate > 0) || !Number.isFinite(reply.rate)) continue;
+    const weight = reply.tokens > 0 ? reply.tokens : 1;
     max = Math.max(max, reply.rate);
-    sum += reply.rate;
+    weightedSum += reply.rate * weight;
+    totalTokens += weight;
     count += 1;
   }
-  if (count === 0) return null;
-  return { max, average: sum / count, replies: count };
+  if (count === 0 || totalTokens <= 0) return null;
+  return { max, average: weightedSum / totalTokens, replies: count };
 }
 
 /** Remove the oldest replies when a long session streams many responses. */
@@ -140,8 +149,8 @@ function writeSessionReplies(sessionId: string): void {
       storage.removeItem(storageKey(sessionId));
       return;
     }
-    const record: Record<string, { r: number; t: number }> = {};
-    for (const [key, reply] of replies) record[key] = { r: reply.rate, t: reply.at };
+    const record: Record<string, { r: number; k: number; t: number }> = {};
+    for (const [key, reply] of replies) record[key] = { r: reply.rate, k: reply.tokens, t: reply.at };
     storage.setItem(storageKey(sessionId), JSON.stringify({ replies: record }));
   } catch {
     // Storage is best-effort; the in-memory summary still stands.
@@ -172,12 +181,13 @@ function scheduleStore(sessionId: string): void {
 }
 
 /** A streaming reply's current rate (what its header badge shows), kept for the session overview. */
-export function recordStreamReplySpeed(sessionId: string | null | undefined, replyKey: string | null, rate: number): void {
+export function recordStreamReplySpeed(sessionId: string | null | undefined, replyKey: string | null, rate: number, tokens = 1): void {
   if (!sessionId || !replyKey || !Number.isFinite(rate) || rate <= 0) return;
+  const weight = Number.isFinite(tokens) && tokens > 0 ? tokens : 1;
   const replies = loadSessionReplies(sessionId);
   const previous = replies.get(replyKey);
-  if (previous && Math.abs(previous.rate - rate) < 1e-9) return;
-  replies.set(replyKey, { rate, at: Date.now() });
+  if (previous && Math.abs(previous.rate - rate) < 1e-9 && previous.tokens === weight) return;
+  replies.set(replyKey, { rate, tokens: weight, at: Date.now() });
   pruneReplies(replies);
   const summary = computeSummary(replies);
   if (summary) summaryCache.set(sessionId, summary);

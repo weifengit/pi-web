@@ -813,7 +813,7 @@ function AssistantMessageView({
       if (rate !== null) {
         setTps(rate);
         // The same rate the header shows feeds the session overview's max / average.
-        recordStreamReplySpeed(sessionIdRef.current, key, rate);
+        recordStreamReplySpeed(sessionIdRef.current, key, rate, Math.max(1, tokens - streamStartRef.current.tokens));
       }
     };
     const id = setInterval(tick, 300);

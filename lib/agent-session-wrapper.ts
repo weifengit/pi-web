@@ -1699,6 +1699,11 @@ export class AgentSessionWrapper {
           ...stats,
           ...(computed.timeTokens ? { timeTokens: computed.timeTokens } : {}),
           ...(computed.contentTokens ? { contentTokens: computed.contentTokens } : {}),
+          ...(computed.contentCounts ? { contentCounts: computed.contentCounts } : {}),
+          ...(computed.rolePrompt ? { rolePrompt: computed.rolePrompt } : {}),
+          ...(computed.systemRequests !== undefined ? { systemRequests: computed.systemRequests } : {}),
+          ...(computed.conversationRequests !== undefined ? { conversationRequests: computed.conversationRequests } : {}),
+          ...(computed.cacheReadRequests !== undefined ? { cacheReadRequests: computed.cacheReadRequests } : {}),
           sessionName: this.inner.sessionManager.getSessionName(),
         };
       }

@@ -92,6 +92,20 @@ export interface SessionStatsInfo {
     compaction: number;
     other: number;
   };
+  contentCounts?: {
+    user: number;
+    assistant: number;
+    toolResult: number;
+    compaction: number;
+    other: number;
+  };
+  rolePrompt?: {
+    tokens: { user: number; assistant: number; toolResult: number; compaction: number; other: number };
+    requests: { user: number; assistant: number; toolResult: number; compaction: number; other: number };
+  };
+  systemRequests?: number;
+  conversationRequests?: number;
+  cacheReadRequests?: number;
   /** The session's model, for models whose official prices pi-web knows in addition to pi's cost. */
   model?: { provider: string; modelId: string } | null;
   contextUsage?: ContextUsage;

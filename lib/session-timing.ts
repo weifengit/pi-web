@@ -42,7 +42,7 @@ export function computeSessionTimingStats(entries: readonly TimingEntry[]): Sess
   // over the response's own generation time, not over the turn's wall clock.
   let replyMaxSpeed: number | null = null;
   let replyTokens = 0;
-  let replyDurationMs = 0;
+  let replyWeightedSpeed = 0;
   let hasReplyTiming = false;
 
   const finishTurn = () => {
@@ -83,8 +83,10 @@ export function computeSessionTimingStats(entries: readonly TimingEntry[]): Sess
       if (tokens > 0) {
         hasReplyTiming = true;
         replyTokens += tokens;
-        replyDurationMs += entry.message.durationMs;
         const speed = tokens / (entry.message.durationMs / 1000);
+        // Average speed is weighted by output tokens, so a tiny slow tool step
+        // does not drag the session average as much as the long replies do.
+        replyWeightedSpeed += speed * tokens;
         if (replyMaxSpeed === null || speed > replyMaxSpeed) replyMaxSpeed = speed;
       }
     }
@@ -94,8 +96,8 @@ export function computeSessionTimingStats(entries: readonly TimingEntry[]): Sess
   return {
     totalActiveMs,
     maxOutputSpeed: hasReplyTiming ? replyMaxSpeed : maxOutputSpeed,
-    averageOutputSpeed: hasReplyTiming && replyDurationMs > 0 && replyTokens > 0
-      ? replyTokens / (replyDurationMs / 1000)
+    averageOutputSpeed: hasReplyTiming && replyTokens > 0
+      ? replyWeightedSpeed / replyTokens
       : totalActiveMs > 0 && totalOutputTokens > 0
         ? totalOutputTokens / (totalActiveMs / 1000)
         : null,

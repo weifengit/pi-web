@@ -24,6 +24,21 @@ export interface SessionContentTokens {
   other: number;
 }
 
+export interface SessionRolePromptStats {
+  /** Estimated tokens each message role contributed to model prompts, summed over requests. */
+  tokens: SessionContentTokens;
+  /** Number of model requests whose context carried at least one message of each role. */
+  requests: SessionContentTokens;
+}
+
+export interface SessionContentCounts {
+  user: number;
+  assistant: number;
+  toolResult: number;
+  compaction: number;
+  other: number;
+}
+
 export interface SessionFileStats {
   userMessages: number;
   assistantMessages: number;
@@ -43,6 +58,16 @@ export interface SessionFileStats {
   timeTokens: SessionTimeTokens;
   /** Estimated content tokens by role across the recorded entries. */
   contentTokens: SessionContentTokens;
+  /** Recorded content entries by role. */
+  contentCounts: SessionContentCounts;
+  /** Prompt presence by role, for the context table's Times column. */
+  rolePrompt: SessionRolePromptStats;
+  /** Number of assistant requests that carried the system prompt. */
+  systemRequests: number;
+  /** Number of assistant requests whose context carried conversation messages. */
+  conversationRequests: number;
+  /** Number of assistant requests whose usage reported cache reads. */
+  cacheReadRequests: number;
 }
 
 /** Most session ids one POST /api/sessions/stats takes; the agent switcher sends a larger family in batches. */
@@ -64,6 +89,11 @@ export interface SessionUsageSummary {
   costBreakdown?: SessionFileStats["costBreakdown"];
   timeTokens?: SessionFileStats["timeTokens"];
   contentTokens?: SessionFileStats["contentTokens"];
+  contentCounts?: SessionFileStats["contentCounts"];
+  rolePrompt?: SessionFileStats["rolePrompt"];
+  systemRequests?: number;
+  conversationRequests?: number;
+  cacheReadRequests?: number;
   toolCalls: number;
   /** Estimated active time across all entries, as the stats popover shows it. */
   totalActiveMs: number;
@@ -78,6 +108,10 @@ function emptyTokens(): SessionTokenTotals {
   return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
 }
 
+function emptyContentTokens(): SessionContentTokens {
+  return { user: 0, assistant: 0, toolResult: 0, compaction: 0, other: 0 };
+}
+
 function emptyStats(): SessionFileStats {
   return {
     userMessages: 0,
@@ -89,7 +123,12 @@ function emptyStats(): SessionFileStats {
     cost: 0,
     costBreakdown: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     timeTokens: { peak: emptyTokens(), offPeak: emptyTokens() },
-    contentTokens: { user: 0, assistant: 0, toolResult: 0, compaction: 0, other: 0 },
+    contentTokens: emptyContentTokens(),
+    contentCounts: emptyContentTokens(),
+    rolePrompt: { tokens: emptyContentTokens(), requests: emptyContentTokens() },
+    systemRequests: 0,
+    conversationRequests: 0,
+    cacheReadRequests: 0,
   };
 }
 
@@ -133,13 +172,16 @@ function addMessage(stats: SessionFileStats, message: SessionMessageEntry["messa
   stats.totalMessages += 1;
   if (message.role === "user") {
     stats.userMessages += 1;
+    stats.contentCounts.user += 1;
     stats.contentTokens.user += estimateContentTokens((message as { content?: unknown }).content);
   } else if (message.role === "toolResult") {
     stats.toolResults += 1;
+    stats.contentCounts.toolResult += 1;
     stats.contentTokens.toolResult += estimateContentTokens((message as { content?: unknown }).content);
     addUsage(stats, message.usage, timeMs);
   } else if (message.role === "assistant") {
     stats.assistantMessages += 1;
+    stats.contentCounts.assistant += 1;
     stats.contentTokens.assistant += estimateContentTokens((message as { content?: unknown }).content);
     if (Array.isArray(message.content)) {
       stats.toolCalls += message.content.filter((c) => c.type === "toolCall").length;
@@ -147,6 +189,7 @@ function addMessage(stats: SessionFileStats, message: SessionMessageEntry["messa
     addUsage(stats, message.usage, timeMs);
   } else if (typeof (message as { content?: unknown }).content === "string"
     || Array.isArray((message as { content?: unknown }).content)) {
+    stats.contentCounts.other += 1;
     stats.contentTokens.other += estimateContentTokens((message as { content?: unknown }).content);
   }
 }
@@ -162,9 +205,18 @@ function finishStats(stats: SessionFileStats): SessionFileStats {
 function computeMessageStats(messages: AgentMessage[]): SessionFileStats {
   const stats = emptyStats();
   for (const message of messages) {
-    if (message.role !== "custom") {
-      addMessage(stats, message, timestampOf((message as { timestamp?: unknown }).timestamp));
+    if (message.role === "custom") {
+      if ((message as { customType?: unknown }).customType === "compaction") {
+        stats.contentCounts.compaction += 1;
+        stats.contentTokens.compaction += estimateContentTokens((message as { content?: unknown }).content);
+      } else {
+        stats.contentCounts.other += 1;
+        stats.contentTokens.other += estimateContentTokens((message as { content?: unknown }).content);
+      }
+      continue;
     }
+    addMessage(stats, message, timestampOf((message as { timestamp?: unknown }).timestamp));
+    if (message.role === "assistant" && (message.usage?.cacheRead ?? 0) > 0) stats.cacheReadRequests += 1;
   }
   return finishStats(stats);
 }
@@ -210,6 +262,32 @@ export function mergeSessionStats(
     offPeak: mergeBucketTokens(fileTime.offPeak, loaded.timeTokens.offPeak, current.timeTokens.offPeak),
   };
   const fileContent = fileStats.contentTokens ?? { user: 0, assistant: 0, toolResult: 0, compaction: 0, other: 0 };
+  const fileCounts = fileStats.contentCounts ?? fileContent;
+  const contentCounts = {
+    user: fileCounts.user + delta(current.contentCounts.user, loaded.contentCounts.user),
+    assistant: fileCounts.assistant + delta(current.contentCounts.assistant, loaded.contentCounts.assistant),
+    toolResult: fileCounts.toolResult + delta(current.contentCounts.toolResult, loaded.contentCounts.toolResult),
+    compaction: fileCounts.compaction + delta(current.contentCounts.compaction, loaded.contentCounts.compaction),
+    other: fileCounts.other + delta(current.contentCounts.other, loaded.contentCounts.other),
+  };
+  const fileRolePrompt = fileStats.rolePrompt ?? { tokens: fileContent, requests: fileContent };
+  const mergeRoleField = (key: keyof SessionContentTokens) => fileRolePrompt.tokens[key];
+  const rolePrompt: SessionRolePromptStats = {
+    tokens: {
+      user: mergeRoleField("user"),
+      assistant: mergeRoleField("assistant"),
+      toolResult: mergeRoleField("toolResult"),
+      compaction: mergeRoleField("compaction"),
+      other: mergeRoleField("other"),
+    },
+    requests: {
+      user: fileRolePrompt.requests.user,
+      assistant: fileRolePrompt.requests.assistant,
+      toolResult: fileRolePrompt.requests.toolResult,
+      compaction: fileRolePrompt.requests.compaction,
+      other: fileRolePrompt.requests.other,
+    },
+  };
   const loadedContent = loaded.contentTokens;
   const currentContent = current.contentTokens;
   const contentTokens = {
@@ -235,6 +313,11 @@ export function mergeSessionStats(
     },
     timeTokens,
     contentTokens,
+    contentCounts,
+    rolePrompt,
+    systemRequests: fileStats.systemRequests ?? 0,
+    conversationRequests: fileStats.conversationRequests ?? 0,
+    cacheReadRequests: (fileStats.cacheReadRequests ?? loaded.cacheReadRequests) + delta(current.cacheReadRequests, loaded.cacheReadRequests),
   };
 }
 
@@ -253,17 +336,58 @@ export function mergeSessionStats(
  */
 export function computeSessionStats(entries: readonly SessionEntry[]): SessionFileStats {
   const stats = emptyStats();
+  const active = { tokens: emptyContentTokens(), counts: emptyContentTokens() };
+  let systemSeen = false;
 
   for (const entry of entries) {
     if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "usage") {
       if (entry.type === "compaction" || entry.type === "branch_summary") {
-        stats.contentTokens.compaction += estimateContentTokens((entry as { summary?: unknown }).summary);
+        const summaryTokens = estimateContentTokens((entry as { summary?: unknown }).summary);
+        stats.contentTokens.compaction += summaryTokens;
+        stats.contentCounts.compaction += 1;
+        active.tokens.compaction += summaryTokens;
+        active.counts.compaction += 1;
       }
       addUsage(stats, entry.usage, entryTime(entry));
       continue;
     }
     if (entry.type !== "message") continue;
-    addMessage(stats, entry.message, entryTime(entry));
+    const message = entry.message;
+    if (message.role === "system") {
+      systemSeen = true;
+      addMessage(stats, message, entryTime(entry));
+      continue;
+    }
+    if (message.role === "assistant") {
+      // A prompt for this request carries the context that existed before this reply.
+      if (systemSeen) stats.systemRequests += 1;
+      if (active.counts.user + active.counts.assistant + active.counts.toolResult
+        + active.counts.compaction + active.counts.other > 0) {
+        stats.conversationRequests += 1;
+      }
+      for (const role of ["user", "assistant", "toolResult", "compaction", "other"] as const) {
+        if (active.counts[role] > 0) {
+          stats.rolePrompt.requests[role] += 1;
+          stats.rolePrompt.tokens[role] += active.tokens[role];
+        }
+      }
+      if ((message.usage?.cacheRead ?? 0) > 0) stats.cacheReadRequests += 1;
+    }
+    addMessage(stats, message, entryTime(entry));
+    const tokens = estimateContentTokens((message as { content?: unknown }).content);
+    if (message.role === "user") {
+      active.counts.user += 1;
+      active.tokens.user += tokens;
+    } else if (message.role === "assistant") {
+      active.counts.assistant += 1;
+      active.tokens.assistant += tokens;
+    } else if (message.role === "toolResult") {
+      active.counts.toolResult += 1;
+      active.tokens.toolResult += tokens;
+    } else {
+      active.counts.other += 1;
+      active.tokens.other += tokens;
+    }
   }
 
   return finishStats(stats);

@@ -131,6 +131,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
 
   const metrics: [string, string][] = [];
   const hit = cacheHitRatePercent(tokens);
+  if (hit) metrics.push([t("session.cacheHitRate"), hit]);
   if (estimate) {
     if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
       metrics.push([t("session.costPeakOffPeak"), `${costCell(estimate.peakCost)} / ${costCell(estimate.offPeakCost)}`]);
@@ -176,7 +177,20 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
     { key: "other", label: t("session.context.other"), tokens: contextBreakdown.other, share: contextBreakdown.shares.other, color: "var(--text-muted)" },
   ] : [];
   const hasBreakdown = breakdownRows.some((row) => row.tokens !== null);
-  const timesText = stats.assistantMessages > 0 ? stats.assistantMessages.toLocaleString(locale) : "—";
+  const requestCount = stats.assistantMessages;
+  const systemTimes = stats.systemRequests && stats.systemRequests > 0 ? stats.systemRequests : requestCount;
+  const conversationTimes = stats.conversationRequests && stats.conversationRequests > 0 ? stats.conversationRequests : requestCount;
+  const timesFor = (key: string): string => {
+    const count = key === "messages" ? conversationTimes : systemTimes;
+    return count > 0 ? count.toLocaleString(locale) : "—";
+  };
+  const timeCell = (count: number): string => (count > 0 ? count.toLocaleString(locale) : "—");
+  const singleCell = (value: number): string => {
+    if (!Number.isFinite(value)) return "—";
+    return Number.isInteger(value)
+      ? value.toLocaleString(locale)
+      : value.toLocaleString(locale, { maximumFractionDigits: 1 });
+  };
 
   return (
     <section className="session-usage" aria-label={t("session.usageTitle")}>
@@ -292,7 +306,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
                   {row.label}
                 </span>
                 <span role="cell" className="is-number">{row.tokens !== null ? row.tokens.toLocaleString(locale) : "—"}</span>
-                <span role="cell" className="is-number session-context-times">{row.tokens !== null ? timesText : "—"}</span>
+                <span role="cell" className="is-number session-context-times">{row.tokens !== null ? timesFor(row.key) : "—"}</span>
                 <span role="cell" className="is-number session-context-share">
                   <span className="session-context-track" aria-hidden="true">
                     <span style={{ width: `${Math.max(0, Math.min(100, row.share ?? 0))}%`, background: row.color }} />
@@ -304,7 +318,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             <div className="session-context-row session-usage-total" role="row">
               <span role="cell">{t("session.context.total")}</span>
               <span role="cell" className="is-number">{(contextBreakdown?.total ?? null) !== null ? contextBreakdown!.total!.toLocaleString(locale) : "—"}</span>
-              <span role="cell" className="is-number session-context-times">{(contextBreakdown?.total ?? 0) > 0 ? timesText : "—"}</span>
+              <span role="cell" className="is-number session-context-times">{(contextBreakdown?.total ?? 0) > 0 ? timeCell(requestCount) : "—"}</span>
               <span role="cell" className="is-number">{(contextBreakdown?.total ?? 0) > 0 ? "100%" : "—"}</span>
             </div>
           </div>
@@ -325,13 +339,16 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             const expandable = row.key === "input" || row.key === "cacheRead";
             const expanded = expandable && expandedLine === row.key;
             const detailRows = expanded && expandable
-              ? buildUsageDetailRows(
-                  row.key as "input" | "cacheRead",
-                  row.tokens,
-                  stats.contentTokens ?? null,
-                  contextBreakdown,
-                  stats.assistantMessages,
-                )
+              ? buildUsageDetailRows({
+                  kind: row.key as "input" | "cacheRead",
+                  totalTokens: row.tokens,
+                  contentTokens: stats.contentTokens ?? null,
+                  counts: stats.contentCounts ?? null,
+                  breakdown: contextBreakdown,
+                  rolePrompt: stats.rolePrompt ?? null,
+                  cacheReadRequests: stats.cacheReadRequests ?? stats.assistantMessages,
+                  requests: stats.assistantMessages,
+                })
               : [];
             return (
               <Fragment key={row.key}>
@@ -371,13 +388,17 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
                         <div className="session-usage-detail-rows">
                           <div className="session-usage-detail-row is-header">
                             <span>{t("session.usageItem")}</span>
+                            <span className="is-number">{t("session.usageSingleTokens")}</span>
+                            <span className="is-number">{t("session.context.times")}</span>
                             <span className="is-number">{t("session.usageTokens")}</span>
                             <span className="is-number">{t("session.context.share")}</span>
                           </div>
                           {detailRows.map((detail) => (
                             <div key={detail.key} className="session-usage-detail-row">
                               <span>{t(USAGE_DETAIL_LABEL_KEYS[detail.key])}</span>
-                              <span className="is-number">{Math.round(detail.tokens).toLocaleString(locale)}</span>
+                              <span className="is-number">{singleCell(detail.singleTokens)}</span>
+                              <span className="is-number">{timeCell(detail.times)}</span>
+                              <span className="is-number">{detail.tokens.toLocaleString(locale)}</span>
                               <span className="is-number">{formatSharePercent(detail.share, 1) ?? "—"}</span>
                             </div>
                           ))}
@@ -399,12 +420,6 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             {hasCost && <span role="cell" className="is-number">{totalCost ?? "—"}</span>}
             {hasCost && <span role="cell" className="is-number">{estimate ? "100%" : "—"}</span>}
           </div>
-          {hit && (
-            <div className="session-usage-row session-usage-rate-row" role="row">
-              <span role="cell" className="session-usage-item">{t("session.cacheHitRate")}</span>
-              <span role="cell" className="is-number session-usage-cost">{hit}</span>
-            </div>
-          )}
         </div>
       </div>
 

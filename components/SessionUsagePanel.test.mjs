@@ -59,15 +59,15 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /Healthy/);
   assert.doesNotMatch(html, /Switch recommended/);
   assert.match(html, /<span>Peak cost<\/span><b>¥5\.41<\/b>/);
-  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 3);
-  assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Avg cache hit rate/);
+  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 4);
+  assert.match(html, /<div class="session-usage-metric"><span>Avg cache hit rate<\/span><b>98\.3%<\/b><\/div>/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Uncached input share/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Output share/);
-  // The three removed cards live in the table: token shares per row and cache hit rate as a row.
+  // Token shares per row stay in the table; cache hit rate is a card again.
   assert.match(html, /1\.72%/);
   assert.match(html, /97\.89%/);
   assert.match(html, /0\.39%/);
-  assert.match(html, /session-usage-rate-row[^>]*><span role="cell" class="session-usage-item">Avg cache hit rate<\/span><span role="cell" class="is-number session-usage-cost">98\.3%<\/span>/);
+  assert.doesNotMatch(html, /session-usage-rate-row/);
   assert.match(html, /51\.1% \/ 1\.0M/);
 });
 
