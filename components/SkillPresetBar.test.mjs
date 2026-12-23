@@ -23,6 +23,7 @@ test("the composer preset bar shows every scene preset above the input", () => {
   assert.doesNotMatch(html, /aria-pressed="true"/);
   assert.equal((html.match(/disabled=""/g) ?? []).length >= 7, true);
   assert.match(html, /aria-label="Presets"/);
+  assert.match(html, /class="chat-skill-presets-label">Skill suggestions:</);
 });
 
 test("the preset bar renders nothing without a project folder", () => {

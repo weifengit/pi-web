@@ -103,6 +103,7 @@ export const koLocale: LocalePlugin = {
     "skills.noInstructions": "이 스킬에는 작성된 지침이 없습니다.",
     "skills.documentBack": "뒤로",
     "skills.presets": "프리셋",
+    "skills.presetBarLabel": "스킬 제안:",
     "skills.preset.allOn": "모두 켜기",
     "skills.preset.allOff": "모두 끄기",
     "skills.preset.minimal": "최소",

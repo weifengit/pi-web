@@ -4885,6 +4885,14 @@ button.chat-cost-session-row:focus-visible {
   display: none;
 }
 
+.chat-skill-presets-label {
+  flex: 0 0 auto;
+  color: var(--text-dim);
+  font-size: 10.5px;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .chat-skill-preset {
   flex: 0 0 auto;
   min-height: 24px;

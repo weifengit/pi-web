@@ -37,7 +37,7 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   })));
   assert.match(html, /Tokens &amp; cost/);
   assert.match(html, /DeepSeek official peak price; off-peak is half price/);
-  for (const header of ["Item", "Context composition", "Uncached input", "Cache Read", "Output"]) {
+  for (const header of ["Item", "Tokens", "Token share", "Unit price", "Cost", "Cost share"]) {
     assert.ok(html.includes(`>${header}<`), header);
   }
   assert.match(html, /891,370/);
@@ -63,7 +63,7 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Output share/);
   assert.doesNotMatch(html, /session-usage-rate-row/);
   assert.match(html, /51\.1% \/ 1\.0M/);
-  assert.match(html, /session-usage-matrix/);
+  assert.match(html, /session-usage-table/);
 });
 
 test("the 79.13M / 94% example gets a switch-recommended flag and clear reasons", () => {
@@ -121,7 +121,8 @@ test("hideHeader drops the title, price source, health pill and refresh for the 
   assert.doesNotMatch(html, /DeepSeek official peak price/);
   // The remaining content stays: health card, unified matrix and metrics.
   assert.match(html, /Session health/);
-  assert.match(html, /session-usage-matrix/);
+  assert.match(html, /session-usage-table/);
+  assert.match(html, /session-usage-item-toggle/);
   assert.match(html, /Uncached input/);
   assert.match(html, /Cache Read/);
   assert.match(html, /Output/);
@@ -163,9 +164,9 @@ test("the usage panel shows session overview metrics and the context composition
   assert.match(html, /21\.5 tok\/s/);
   assert.match(html, /12\.4 tok\/s/);
   assert.match(html, /Context composition/);
-  assert.match(html, /session-usage-matrix/);
-  assert.match(html, /3 times/);
-  assert.match(html, /session-usage-matrix-label/);
+  assert.match(html, /session-context-table/);
+  assert.match(html, /session-context-times/);
+  assert.match(html, /<span role="columnheader" class="is-number">Times<\/span>/);
   assert.match(html, /Pi system prompt/);
   assert.match(html, /Pi system tool definitions/);
   assert.match(html, /pi\/agents\.md/);
@@ -175,20 +176,19 @@ test("the usage panel shows session overview metrics and the context composition
   assert.match(html, /User messages/);
   assert.match(html, /Assistant replies/);
   assert.match(html, /Tool results/);
-  assert.match(html, /Thinking/);
-  assert.match(html, /Reply text/);
-  assert.match(html, /Tool call arguments/);
-  assert.match(html, /Other output/);
+  assert.match(html, /Other/);
   assert.match(html, /100,000/);
 });
 
-test("the unified matrix always shows the full categories for context, input, cache and output", async () => {
+test("the bill rows fold out the full category breakdown on demand", async () => {
   const { readFile } = await import("node:fs/promises");
   const source = await readFile(new URL("./SessionUsagePanel.tsx", import.meta.url), "utf8");
   assert.match(source, /buildUsageMatrix/);
-  assert.doesNotMatch(source, /buildUsageDetailRows|session-usage-item-toggle|expandedLine|aria-expanded=\{expanded\}/);
+  assert.match(source, /session-usage-item-toggle/);
+  assert.match(source, /aria-expanded=\{expanded\}/);
+  assert.match(source, /session-usage-detail/);
   assert.match(source, /stats\.requestProfile/);
-  assert.match(source, /matrix\.rows\.map/);
+  assert.match(source, /expandedLine/);
   const usage = {
     ...stats({ input: 1_000, output: 100, cacheRead: 10_000, cacheWrite: 0, total: 11_100 }),
     userMessages: 3,
@@ -211,10 +211,10 @@ test("the unified matrix always shows the full categories for context, input, ca
   assert.match(html, /User messages/);
   assert.match(html, /Assistant replies/);
   assert.match(html, /Tool results/);
-  assert.match(html, /Thinking/);
-  assert.match(html, /Reply text/);
-  assert.match(html, /Tool call arguments/);
-  assert.match(html, /session-usage-matrix-cost/);
+  assert.match(html, /aria-expanded="false"/);
+  assert.doesNotMatch(html, /session-usage-detail-rows/);
+  assert.match(html, /session-usage-item-toggle/);
+  assert.match(source, /row\.key\.startsWith\("output"\)/); // output sub-categories feed the folded output breakdown
 });
 
 test("real peak / off-peak split comes from each usage's timestamp and total is their sum", () => {

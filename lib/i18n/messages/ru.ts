@@ -103,6 +103,7 @@ export const ruLocale: LocalePlugin = {
     "skills.noInstructions": "У этого навыка нет инструкций.",
     "skills.documentBack": "Назад",
     "skills.presets": "Пресеты",
+    "skills.presetBarLabel": "Рекомендации навыков:",
     "skills.preset.allOn": "Все вкл.",
     "skills.preset.allOff": "Все выкл.",
     "skills.preset.minimal": "Минимум",

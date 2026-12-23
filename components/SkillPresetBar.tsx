@@ -92,6 +92,7 @@ export function SkillPresetBar({ cwd, compact = false }: { cwd: string; compact?
         aria-label={t("skills.presets")}
         data-skill-preset-bar="true"
       >
+        <span className="chat-skill-presets-label">{t("skills.presetBarLabel")}</span>
         {SKILL_PRESETS.map((preset) => {
           const active = skills !== null && activePreset === preset.id;
           return (

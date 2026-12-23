@@ -103,6 +103,7 @@ export const zhCNLocale: LocalePlugin = {
     "skills.noInstructions": "此技能没有说明。",
     "skills.documentBack": "返回",
     "skills.presets": "场景预设",
+    "skills.presetBarLabel": "技能建议：",
     "skills.preset.allOn": "全开",
     "skills.preset.allOff": "全关",
     "skills.preset.minimal": "极简",

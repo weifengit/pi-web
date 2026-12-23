@@ -103,6 +103,7 @@ export const enMessages = {
   "skills.noInstructions": "This skill has no instructions.",
   "skills.documentBack": "Back",
   "skills.presets": "Presets",
+  "skills.presetBarLabel": "Skill suggestions:",
   "skills.preset.allOn": "All on",
   "skills.preset.allOff": "All off",
   "skills.preset.minimal": "Minimal",
