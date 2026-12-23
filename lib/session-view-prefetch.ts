@@ -28,6 +28,8 @@ export interface SessionViewRead {
   };
   stats?: unknown;
   totalActiveMs?: number;
+  maxOutputSpeed?: number | null;
+  averageOutputSpeed?: number | null;
 }
 
 /** The read the chat makes when it opens a session; `force` also checks the file for appends. */
@@ -55,6 +57,8 @@ export function snapshotOfSessionRead(sessionId: string, read: SessionViewRead):
     model: read.context.model,
     stats: read.stats,
     totalActiveMs: read.totalActiveMs,
+    ...(read.maxOutputSpeed !== undefined ? { maxOutputSpeed: read.maxOutputSpeed } : {}),
+    ...(read.averageOutputSpeed !== undefined ? { averageOutputSpeed: read.averageOutputSpeed } : {}),
     loadedEntryIds: entryIds,
   };
 }

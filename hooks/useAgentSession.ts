@@ -61,6 +61,8 @@ export interface SessionData {
   sessionId: string;
   filePath: string;
   totalActiveMs: number;
+  maxOutputSpeed?: number | null;
+  averageOutputSpeed?: number | null;
   tree: SessionTreeNode[];
   leafId: string | null;
   toolNames?: string[];
@@ -97,6 +99,9 @@ type AgentStateResponse = {
   contextUsage?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
   /** Active time over the live wrapper's entries (the snapshot carries the same field). */
   totalActiveMs?: number;
+  maxOutputSpeed?: number | null;
+  averageOutputSpeed?: number | null;
+  agentDir?: string;
   systemPrompt?: string;
   thinkingLevel?: string;
   isStreaming?: boolean;
@@ -367,12 +372,18 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
   // Active time read from the live state, with the session it belongs to: the
   // panel's snapshot is older than the transcript on screen, and this is what
   // keeps the value current while a run appends entries (#1334).
-  const [liveTotalActiveMs, setLiveTotalActiveMs] = useState<{ sessionId: string; value: number } | null>(null);
+  const [liveTiming, setLiveTiming] = useState<{
+    sessionId: string;
+    totalActiveMs: number;
+    maxOutputSpeed: number | null;
+    averageOutputSpeed: number | null;
+  } | null>(null);
   const contextUsageRequestIdRef = useRef(0);
   // Highest request id whose reply was applied. A reply applies only when it
   // is newer, so a failed newer read never discards an older good one.
   const contextUsageAppliedIdRef = useRef(0);
   const [systemPrompt, setSystemPrompt] = useState<string | null>(null);
+  const [agentDir, setAgentDir] = useState<string | null>(null);
   const [forkingEntryId, setForkingEntryId] = useState<string | null>(null);
   const [isCompacting, setIsCompacting] = useState(false);
   const [autoCompactionEnabled, setAutoCompactionEnabled] = useState(true);
@@ -618,18 +629,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // a compaction or a reload, which install a newer one without reading the
     // state (#1334).
     const snapshotActiveMs = data?.totalActiveMs;
-    const liveActiveMs = liveTotalActiveMs && liveTotalActiveMs.sessionId === data?.sessionId
-      ? liveTotalActiveMs.value
+    const liveActiveMs = liveTiming && liveTiming.sessionId === data?.sessionId
+      ? liveTiming.totalActiveMs
       : undefined;
     const totalActiveMs = snapshotActiveMs === undefined && liveActiveMs === undefined
       ? undefined
       : Math.max(snapshotActiveMs ?? 0, liveActiveMs ?? 0);
+    const useLiveTiming = Boolean(
+      liveTiming && liveTiming.sessionId === data?.sessionId && liveTiming.totalActiveMs >= (snapshotActiveMs ?? 0),
+    );
+    const maxOutputSpeed = useLiveTiming ? liveTiming!.maxOutputSpeed : (data?.maxOutputSpeed ?? null);
+    const averageOutputSpeed = useLiveTiming ? liveTiming!.averageOutputSpeed : (data?.averageOutputSpeed ?? null);
     const model = currentModel ?? data?.context.model ?? null;
     if (sessionStatsOverride) {
       return {
         ...sessionStatsOverride,
         model: sessionStatsOverride.model ?? model,
         totalActiveMs,
+        maxOutputSpeed,
+        averageOutputSpeed,
         ...(contextUsage ? { contextUsage } : {}),
       };
     }
@@ -643,16 +661,25 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       model,
       ...stats,
       totalActiveMs,
+      maxOutputSpeed,
+      averageOutputSpeed,
       ...(contextUsage ? { contextUsage } : {}),
     } satisfies SessionStatsInfo;
-  }, [messages, sessionStatsOverride, contextUsage, liveTotalActiveMs, currentModel, data?.context.model, data?.sessionId, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.stats, session?.id, session?.name]);
+  }, [messages, sessionStatsOverride, contextUsage, liveTiming, currentModel, data?.context.model, data?.sessionId, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.maxOutputSpeed, data?.averageOutputSpeed, data?.stats, session?.id, session?.name]);
 
   const applyLiveUsage = useCallback((state: AgentStateResponse | undefined, sid: string, runId: number, requestId: number) => {
     if (!sessionHookMountedRef.current || sessionIdRef.current !== sid
       || promptRunIdRef.current !== runId || requestId <= contextUsageAppliedIdRef.current) return;
     contextUsageAppliedIdRef.current = requestId;
     if (state?.contextUsage !== undefined) setContextUsage(state.contextUsage ?? null);
-    if (typeof state?.totalActiveMs === "number") setLiveTotalActiveMs({ sessionId: sid, value: state.totalActiveMs });
+    if (typeof state?.totalActiveMs === "number") {
+      setLiveTiming({
+        sessionId: sid,
+        totalActiveMs: state.totalActiveMs,
+        maxOutputSpeed: state.maxOutputSpeed ?? null,
+        averageOutputSpeed: state.averageOutputSpeed ?? null,
+      });
+    }
   }, []);
 
   const refreshContextUsage = useCallback(async (sid: string) => {
@@ -813,6 +840,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         if (liveState) {
           applyLiveUsage(liveState, sid, runId, usageRequestId);
           if (liveState.systemPrompt !== undefined) setSystemPrompt(liveState.systemPrompt ?? null);
+          if (liveState.agentDir !== undefined) setAgentDir(liveState.agentDir ?? null);
           applyExtensionDisplays(liveState);
           if (liveState.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(liveState.queuedMessages));
           if (liveState.autoCompactionEnabled !== undefined) setAutoCompactionEnabled(liveState.autoCompactionEnabled ?? true);
@@ -1001,6 +1029,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (!sessionHookMountedRef.current || sessionIdRef.current !== sid) return;
     syncLiveModel(state);
     setSystemPrompt(state.systemPrompt ?? "");
+    setAgentDir(state.agentDir ?? null);
   }, [ensureNewSession, loadTools, syncLiveModel]);
 
   const replaceSlashCommands = useCallback((commands: SlashCommandInfo[]) => {
@@ -2522,6 +2551,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     if (agentState?.state) {
       if (agentState.state.isCompacting !== undefined) setIsCompacting(agentState.state.isCompacting);
       if (agentState.state.systemPrompt !== undefined) setSystemPrompt(agentState.state.systemPrompt ?? null);
+      if (agentState.state.agentDir !== undefined) setAgentDir(agentState.state.agentDir ?? null);
       applyExtensionDisplays(agentState.state);
       if (agentState.state.queuedMessages !== undefined) setQueuedMessages(normalizeQueuedMessages(agentState.state.queuedMessages));
     }
@@ -2559,6 +2589,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionId: session.id,
       filePath: "",
       totalActiveMs: cached.totalActiveMs ?? 0,
+      maxOutputSpeed: cached.maxOutputSpeed,
+      averageOutputSpeed: cached.averageOutputSpeed,
       tree: cached.summaryTree as SessionData["tree"],
       leafId: cached.leafId,
       context: {
@@ -2634,6 +2666,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             model: currentData.context.model,
             stats: currentData.stats,
             totalActiveMs: currentData.totalActiveMs,
+            maxOutputSpeed: currentData.maxOutputSpeed,
+            averageOutputSpeed: currentData.averageOutputSpeed,
             loadedEntryIds: entryIdsRef.current,
           });
         } else {
@@ -2684,7 +2718,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // State
     data, loading, error, activeLeafId, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
     agentRunning, modelNames, modelList, modelsListed, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, newSessionModel, toolPreset, thinkingLevel,
-    retryInfo, contextUsage, systemPrompt, forkingEntryId,
+    retryInfo, contextUsage, systemPrompt, agentDir, forkingEntryId,
     isCompacting, compactError, compactResult, currentModel, displayModel, modelSwitching, sessionStats, autoCompactionEnabled,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi,

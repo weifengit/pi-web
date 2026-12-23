@@ -147,23 +147,28 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   }
 
   const priceSource = sourceText(estimate, livePrice, locale, t, priceStale);
-  const outputSpeed = stats.totalActiveMs && stats.totalActiveMs > 0 && stats.tokens.output > 0
-    ? stats.tokens.output / (stats.totalActiveMs / 1000)
-    : null;
-  const speedText = outputSpeed !== null
-    ? t("session.overview.speedValue", { value: outputSpeed >= 100 ? outputSpeed.toFixed(0) : outputSpeed.toFixed(1) })
-    : "—";
+  const speedText = (value: number | null | undefined): string => (
+    typeof value === "number" && Number.isFinite(value)
+      ? t("session.overview.speedValue", { value: value >= 100 ? value.toFixed(0) : value.toFixed(1) })
+      : "—"
+  );
   const overview: [string, string][] = [
-    [t("session.overview.turns"), stats.userMessages.toLocaleString(locale)],
-    [t("session.overview.steps"), stats.assistantMessages.toLocaleString(locale)],
-    [t("session.toolCalls"), stats.toolCalls.toLocaleString(locale)],
+    [t("session.overview.turns"), t("session.overview.turnsValue", { count: stats.userMessages.toLocaleString(locale) })],
+    [t("session.overview.steps"), t("session.overview.stepsValue", { count: stats.assistantMessages.toLocaleString(locale) })],
+    [t("session.toolCalls"), t("session.overview.toolCallsValue", { count: stats.toolCalls.toLocaleString(locale) })],
     [t("session.overview.duration"), stats.totalActiveMs !== undefined ? formatActiveDuration(stats.totalActiveMs) : "—"],
-    [t("session.overview.outputSpeed"), speedText],
+    [t("session.overview.maxOutputSpeed"), speedText(stats.maxOutputSpeed)],
+    [t("session.overview.avgOutputSpeed"), speedText(stats.averageOutputSpeed)],
   ];
   const breakdownRows = contextBreakdown ? [
-    { key: "systemPrompt", label: t("session.context.systemPrompt"), tokens: contextBreakdown.systemPrompt, share: contextBreakdown.shares.systemPrompt, color: "var(--accent)" },
-    { key: "tools", label: t("session.context.tools"), tokens: contextBreakdown.toolDefinitions, share: contextBreakdown.shares.toolDefinitions, color: "var(--warning)" },
-    { key: "messages", label: t("session.context.messages"), tokens: contextBreakdown.conversation, share: contextBreakdown.shares.conversation, color: "var(--success)" },
+    { key: "piPrompt", label: t("session.context.systemPrompt"), tokens: contextBreakdown.piPrompt, share: contextBreakdown.shares.piPrompt, color: "var(--accent)" },
+    { key: "piTools", label: t("session.context.tools"), tokens: contextBreakdown.piTools, share: contextBreakdown.shares.piTools, color: "var(--warning)" },
+    { key: "piAgents", label: t("session.context.piAgents"), tokens: contextBreakdown.piAgents, share: contextBreakdown.shares.piAgents, color: "var(--success)" },
+    { key: "piSkills", label: t("session.context.piSkills"), tokens: contextBreakdown.piSkills, share: contextBreakdown.shares.piSkills, color: "color-mix(in srgb, var(--accent) 55%, var(--warning))" },
+    { key: "projectAgents", label: t("session.context.projectAgents"), tokens: contextBreakdown.projectAgents, share: contextBreakdown.shares.projectAgents, color: "color-mix(in srgb, var(--success) 65%, var(--warning))" },
+    { key: "projectSkills", label: t("session.context.projectSkills"), tokens: contextBreakdown.projectSkills, share: contextBreakdown.shares.projectSkills, color: "color-mix(in srgb, var(--accent) 55%, var(--success))" },
+    { key: "messages", label: t("session.context.messages"), tokens: contextBreakdown.conversation, share: contextBreakdown.shares.conversation, color: "var(--accent)" },
+    { key: "other", label: t("session.context.other"), tokens: contextBreakdown.other, share: contextBreakdown.shares.other, color: "var(--text-muted)" },
   ] : [];
   const hasBreakdown = breakdownRows.some((row) => row.tokens !== null);
 

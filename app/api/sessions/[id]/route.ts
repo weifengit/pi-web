@@ -11,7 +11,7 @@ import {
 } from "@/lib/session-reader";
 import { getLiveRpcSession, renameRpcSession, subagentDisplayStatus } from "@/lib/rpc-manager";
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
-import { computeSessionTotalActiveMs } from "@/lib/session-timing";
+import { computeSessionTimingStats } from "@/lib/session-timing";
 import { computeSessionStats } from "@/lib/session-stats";
 import { startServerPerf } from "@/lib/perf";
 import { computeSessionRevision } from "@/lib/session-revision";
@@ -78,7 +78,10 @@ export async function GET(
     }), transcriptNotices);
     perf?.span("context");
     const ownEntries = sideOwnEntries(entries);
-    const totalActiveMs = computeSessionTotalActiveMs(ownEntries);
+    const timing = computeSessionTimingStats(ownEntries);
+    const totalActiveMs = timing.totalActiveMs;
+    const maxOutputSpeed = timing.maxOutputSpeed;
+    const averageOutputSpeed = timing.averageOutputSpeed;
     // Cumulative usage over ALL entries, including history compacted away —
     // the same aggregation the SDK's getSessionStats() uses. Lets the client
     // keep monotonic token/cost counters across compaction and page reloads.
@@ -149,6 +152,8 @@ export async function GET(
         context,
         stats,
         totalActiveMs,
+        maxOutputSpeed,
+        averageOutputSpeed,
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },
@@ -164,6 +169,8 @@ export async function GET(
         context,
         stats,
         totalActiveMs,
+        maxOutputSpeed,
+        averageOutputSpeed,
         ...(toolNames !== undefined ? { toolNames } : {}),
         ...(wrapperRebuilt ? { wrapperRebuilt: true } : {}),
       },

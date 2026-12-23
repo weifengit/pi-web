@@ -2,57 +2,100 @@ interface TimingEntry {
   type: string;
   id?: string;
   timestamp: string;
-  message?: { role?: string };
+  message?: { role?: string; usage?: { output?: number } };
+  usage?: { output?: number };
 }
 
 interface TimingEntriesSource {
   getEntries(): readonly TimingEntry[];
 }
 
+export interface SessionTimingStats {
+  /** Sum of every turn's own active duration (from its user message to the turn's last entry). */
+  totalActiveMs: number;
+  /** Highest output tokens/second of any single turn with output. */
+  maxOutputSpeed: number | null;
+  /** All turn output tokens over all turn active time. */
+  averageOutputSpeed: number | null;
+}
+
 /**
- * Estimate active wall-clock time from the append-only session log.
+ * Per-turn active time and output speed from the append-only session log.
  *
- * Raw entries preserve compacted history and every executed branch exactly
- * once. Gaps ending at user messages are treated as human idle. User-initiated
- * bash entries are also boundaries because the log records only their finish
- * time, so counting the incoming gap could include arbitrary human idle.
+ * A turn starts at a user message and ends at its last recorded conversation
+ * entry (assistant/tool/compaction, …); the gap before the next user message is
+ * human idle and never counts. Transcript system messages (prompt/tool loadout)
+ * are skipped too: they are not the model working and their timestamps can sit
+ * days after the previous turn. Raw entries preserve compacted history and every
+ * branch exactly once; user-initiated bash entries are boundaries as well.
  */
-export function computeSessionTotalActiveMs(entries: readonly TimingEntry[]): number {
+export function computeSessionTimingStats(entries: readonly TimingEntry[]): SessionTimingStats {
   let totalActiveMs = 0;
-  let previousTimestamp: number | undefined;
+  let totalOutputTokens = 0;
+  let maxOutputSpeed: number | null = null;
+  let turnStart: number | undefined;
+  let turnLast: number | undefined;
+  let turnOutput = 0;
+
+  const finishTurn = () => {
+    if (turnStart === undefined) return;
+    const duration = Math.max(0, (turnLast ?? turnStart) - turnStart);
+    totalActiveMs += duration;
+    totalOutputTokens += turnOutput;
+    if (duration > 0 && turnOutput > 0) {
+      const speed = turnOutput / (duration / 1000);
+      if (maxOutputSpeed === null || speed > maxOutputSpeed) maxOutputSpeed = speed;
+    }
+    turnStart = undefined;
+    turnLast = undefined;
+    turnOutput = 0;
+  };
 
   for (const entry of entries) {
     if (!isTimingEntry(entry.type)) continue;
-
     const timestamp = Date.parse(entry.timestamp);
     if (!Number.isFinite(timestamp)) continue;
-
     const role = entry.type === "message" ? entry.message?.role : undefined;
+    if (role === "system") continue;
     if (role === "user" || role === "bashExecution") {
-      previousTimestamp = timestamp;
+      finishTurn();
+      turnStart = timestamp;
+      turnLast = timestamp;
+      turnOutput = 0;
       continue;
     }
-
-    if (previousTimestamp !== undefined && timestamp > previousTimestamp) {
-      totalActiveMs += timestamp - previousTimestamp;
-    }
-    previousTimestamp = timestamp;
+    if (turnStart === undefined) continue;
+    if (timestamp > (turnLast ?? turnStart)) turnLast = timestamp;
+    const output = entry.message?.usage?.output ?? entry.usage?.output ?? 0;
+    if (Number.isFinite(output) && output > 0) turnOutput += output;
   }
+  finishTurn();
 
-  return totalActiveMs;
+  return {
+    totalActiveMs,
+    maxOutputSpeed,
+    averageOutputSpeed: totalActiveMs > 0 && totalOutputTokens > 0
+      ? totalOutputTokens / (totalActiveMs / 1000)
+      : null,
+  };
+}
+
+export function computeSessionTotalActiveMs(entries: readonly TimingEntry[]): number {
+  return computeSessionTimingStats(entries).totalActiveMs;
 }
 
 function isTimingEntry(type: string): boolean {
   return type === "message"
     || type === "compaction"
     || type === "branch_summary"
-    || type === "custom_message";
+    || type === "custom_message"
+    || type === "usage";
 }
 
-const activeMsBySession = new WeakMap<TimingEntriesSource, { entryCount: number; lastEntryId: string | undefined; totalActiveMs: number }>();
+const timingBySession = new WeakMap<TimingEntriesSource, { entryCount: number; lastEntryId: string | undefined; stats: SessionTimingStats }>();
 
 /**
- * `computeSessionTotalActiveMs()` over a live session manager, reused until the
+ * `computeSessionTimingStats()` over a live session manager, reused until the
  * session gains an entry.
  *
  * The status reads that carry the value to the Session Info panel poll every
@@ -63,15 +106,18 @@ const activeMsBySession = new WeakMap<TimingEntriesSource, { entryCount: number;
  * file keeps the session's manager, so the count and the last id identify a
  * state; a rewrite that shortens the list recomputes on the next read.
  */
-export function computeLiveSessionTotalActiveMs(manager: TimingEntriesSource): number {
+export function computeLiveSessionTimingStats(manager: TimingEntriesSource): SessionTimingStats {
   const entries = manager.getEntries();
   const lastEntryId = entries[entries.length - 1]?.id;
-  const cached = activeMsBySession.get(manager);
+  const cached = timingBySession.get(manager);
   if (cached && cached.entryCount === entries.length && cached.lastEntryId === lastEntryId) {
-    return cached.totalActiveMs;
+    return cached.stats;
   }
+  const stats = computeSessionTimingStats(entries);
+  timingBySession.set(manager, { entryCount: entries.length, lastEntryId, stats });
+  return stats;
+}
 
-  const totalActiveMs = computeSessionTotalActiveMs(entries);
-  activeMsBySession.set(manager, { entryCount: entries.length, lastEntryId, totalActiveMs });
-  return totalActiveMs;
+export function computeLiveSessionTotalActiveMs(manager: TimingEntriesSource): number {
+  return computeLiveSessionTimingStats(manager).totalActiveMs;
 }

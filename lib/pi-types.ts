@@ -82,8 +82,12 @@ export interface SessionStatsInfo {
   /** The session's model, for models whose official prices pi-web knows in addition to pi's cost. */
   model?: { provider: string; modelId: string } | null;
   contextUsage?: ContextUsage;
-  /** Estimated active time across all entries in the session file. */
+  /** Sum of each turn's active duration (user message to its last entry; no idle gaps/system messages). */
   totalActiveMs?: number;
+  /** Fastest single-turn output speed, tokens/second. */
+  maxOutputSpeed?: number | null;
+  /** All output tokens over all turn active time, tokens/second. */
+  averageOutputSpeed?: number | null;
 }
 
 interface PromptTemplateLike {

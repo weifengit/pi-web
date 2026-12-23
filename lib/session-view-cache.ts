@@ -31,6 +31,8 @@ export interface SessionViewSnapshot {
 	model: { provider: string; modelId: string } | null;
 	stats?: unknown;
 	totalActiveMs?: number;
+	maxOutputSpeed?: number | null;
+	averageOutputSpeed?: number | null;
 	/** Ids of history pages the user already paged in beyond the first window. */
 	loadedEntryIds: string[];
 	savedAt: number;

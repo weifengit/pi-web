@@ -444,7 +444,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   const {
     loading, error, messages, activeToolResults, toolClocks, entryIds, messageKeys, liveUserEntryIds, historyCursor, hasEarlierMessages, earlierTurnCount, streamingStore,
     agentRunning, bashRunning, pendingBash, modelNames, modelList, modelsListed, modelError, missingCwd, canForkMissingCwd, modelScopeWarnings, isModelScopeActive, allModelList, modelThinkingLevels, modelThinkingLevelMaps, toolPreset, thinkingLevel,
-    retryInfo, contextUsage, systemPrompt, forkingEntryId,
+    retryInfo, contextUsage, systemPrompt, agentDir, forkingEntryId,
     isCompacting, compactError, compactResult, displayModel: displayModelValue, modelSwitching, sessionStats,
     slashCommands, slashCommandsLoading, queuedMessages,
     notices, extensionDialog, waitingExtensionDialogCount, waitingCustomUis, longLivedCustomUis, extensionStatuses, extensionWidgets, extensionFooter, extensionHeader, respondToExtensionUi, sendExtensionCustomInput, resizeExtensionCustomUi, setNoticePaused, addNotice,
@@ -479,12 +479,15 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
     if (!session && !commandSessionId) return;
     toolbarFeed.loadSystemInfo();
   }, [sessionStatsOpen, session, commandSessionId, toolbarFeed]);
+  const projectRoot = session?.projectRoot ?? session?.cwd ?? newSessionCwd ?? null;
   const contextBreakdown = useMemo(() => buildContextBreakdown({
     contextTokens: contextUsage?.tokens ?? null,
     contextWindow: contextUsage?.contextWindow ?? null,
     systemPrompt,
     tools: sessionTools,
-  }), [contextUsage?.tokens, contextUsage?.contextWindow, systemPrompt, sessionTools]);
+    projectRoot,
+    agentDir,
+  }), [contextUsage?.tokens, contextUsage?.contextWindow, systemPrompt, sessionTools, projectRoot, agentDir]);
   const transcriptScroll = useTranscriptScroll({
     messageCount: messages.length,
     loading,

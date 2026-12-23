@@ -136,6 +136,8 @@ test("the usage panel shows session overview metrics and the context composition
   const usage = {
     ...stats({ input: 891_370, output: 200_171, cacheRead: 50_618_624, cacheWrite: 0, total: 51_710_165 }),
     totalActiveMs: 90_000,
+    maxOutputSpeed: 21.5,
+    averageOutputSpeed: 12.4,
   };
   const breakdown = buildContextBreakdown({
     contextTokens: 100_000,
@@ -153,16 +155,26 @@ test("the usage panel shows session overview metrics and the context composition
   })));
   assert.match(html, /Session overview/);
   assert.match(html, /Turns/);
+  assert.match(html, /3 turns/);
   assert.match(html, /Steps/);
+  assert.match(html, /3 steps/);
   assert.match(html, /Tool Calls/);
+  assert.match(html, /2 calls/);
   assert.match(html, /Duration/);
   assert.match(html, /1m 30s/);
-  assert.match(html, /Output speed/);
-  assert.match(html, /tok\/s/);
+  assert.match(html, /Max output speed/);
+  assert.match(html, /Average output speed/);
+  assert.match(html, /21\.5 tok\/s/);
+  assert.match(html, /12\.4 tok\/s/);
   assert.match(html, /Context composition/);
-  assert.match(html, /System prompt/);
-  assert.match(html, /Tool definitions/);
+  assert.match(html, /Pi system prompt/);
+  assert.match(html, /Pi system tool definitions/);
+  assert.match(html, /pi\/agents\.md/);
+  assert.match(html, /Pi system skills/);
+  assert.match(html, /Project AGENTS\.md\/CLAUDE\.md/);
+  assert.match(html, /Project skills/);
   assert.match(html, /Conversation messages/);
+  assert.match(html, /Other/);
   assert.match(html, /Context total/);
   assert.match(html, /1,000/);
   assert.match(html, /session-context-track/);

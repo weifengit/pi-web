@@ -27,7 +27,7 @@ import {
   resolveSessionPath,
 } from "./session-reader";
 import { expandSessionReferences, resolveSessionReferenceForSend } from "./session-reference";
-import { computeLiveSessionTotalActiveMs } from "./session-timing";
+import { computeLiveSessionTimingStats } from "./session-timing";
 import { getProjectTrustStatus } from "./project-trust";
 import { hasActiveSessionLivenessProvider } from "./session-liveness";
 import type { SlashCommandInfo } from "@earendil-works/pi-coding-agent";
@@ -2066,6 +2066,7 @@ export class AgentSessionWrapper {
   private async runGetState(): Promise<unknown> {
     const model = this.inner.model;
     const contextUsage = this.inner.getContextUsage();
+    const timing = computeLiveSessionTimingStats(this.inner.sessionManager);
     return {
       sessionId: this.inner.sessionId,
       sessionFile: this.inner.sessionFile ?? "",
@@ -2086,7 +2087,10 @@ export class AgentSessionWrapper {
       // does for a snapshot: the SDK's stats carry no active time, and a panel that
       // kept a snapshot while messages streamed in showed the pre-gap value for the
       // rest of the run, however long it lasted (#1334).
-      totalActiveMs: computeLiveSessionTotalActiveMs(this.inner.sessionManager),
+      totalActiveMs: timing.totalActiveMs,
+      maxOutputSpeed: timing.maxOutputSpeed,
+      averageOutputSpeed: timing.averageOutputSpeed,
+      agentDir: getAgentDir(),
       // An exact prompt is projected onto each run by the inline extension. Every other
       // session reports `agent.state.systemPrompt`, which replays the transcript: that is
       // what the model actually saw, including sections a `before_agent_start` handler
