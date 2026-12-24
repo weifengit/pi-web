@@ -843,6 +843,7 @@ export const enMessages = {
   "files.added": "Added",
   "files.deleted": "Deleted",
   "files.workingTree": "Working Tree",
+  "files.diffSplitHandle": "Drag to resize the compare panes. Double-click to reset.",
   "files.renamed": "Renamed",
   "files.untracked": "Untracked",
   "files.conflict": "Conflict",

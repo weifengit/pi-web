@@ -843,6 +843,7 @@ export const koLocale: LocalePlugin = {
     "files.added": "추가됨",
     "files.deleted": "삭제됨",
     "files.workingTree": "작업 트리",
+    "files.diffSplitHandle": "양쪽 비교 창의 너비를 조절하려면 드래그하세요. 두 번 클릭하면 초기화됩니다.",
     "files.renamed": "이름 변경됨",
     "files.untracked": "미추적(Untracked)",
     "files.conflict": "충돌",

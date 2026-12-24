@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, type MouseEvent } from "react";
+import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
@@ -75,7 +75,6 @@ import {
   FILE_LINE_NUMBER_STYLE,
   FILE_PINNED_LINE_NUMBER_STYLE,
   SOURCE_HIGHLIGHT_MAX_LINES,
-  SPLIT_DIFF_MIN_WIDTH,
   fileSourceView,
   sourceLineClassName,
 } from "@/lib/file-viewer-source";
@@ -469,28 +468,6 @@ const DiffLineCode = memo(function DiffLineCode({
 /** Two code columns side by side, or one column; the chat's patch cards take the same two. */
 type DiffLayout = "split" | "stacked";
 
-/**
- * The diff layout the viewer's own box has room for. Its width, not the
- * window's: a desktop window can hold a file panel as narrow as a phone.
- */
-function useDiffLayout(box: HTMLElement | null): DiffLayout {
-  const [layout, setLayout] = useState<DiffLayout>("stacked");
-  useLayoutEffect(() => {
-    if (!box) return;
-    const update = () => {
-      // A hidden kept-alive tab reports 0 width; keep its last layout so
-      // hiding and showing it again re-renders nothing.
-      if (box.clientWidth === 0) return;
-      setLayout(box.clientWidth >= SPLIT_DIFF_MIN_WIDTH ? "split" : "stacked");
-    };
-    update();
-    const observer = new ResizeObserver(update);
-    observer.observe(box);
-    return () => observer.disconnect();
-  }, [box]);
-  return layout;
-}
-
 // Winc-style split diff model: each side keeps its own display rows (no
 // placeholders), change hunks occupy the longer side's row count in the shared
 // scroll coordinate, and the shorter side slides proportionally through them.
@@ -872,12 +849,20 @@ export function DiffView({
   );
 }
 
+/** Winc's left text width: equal halves below two minimum panes, else the share clamped to 120px minimums. */
+export function splitLeftWidth(free: number, share: number | null): number {
+  const min = 120;
+  if (free < 2 * min) return Math.max(0, Math.floor(free / 2));
+  const desired = Math.floor(free * (share ?? 0.5));
+  return Math.max(min, Math.min(desired, Math.floor(free - min)));
+}
+
 /**
  * Winc-style split diff: each side scrolls through its own rows while the
  * shared scroll position maps between them (unchanged rows pair 1:1, a hunk
  * takes its longer side's height and slides the shorter side proportionally),
- * anchored at the viewport center. Curved center ribbons follow the two sides
- * as the position changes.
+ * anchored at the viewport center. The center ribbon is also the splitter:
+ * dragging resizes the two panes, double-clicking restores an even split.
  */
 export function SplitDiffView({
   patch,
@@ -899,7 +884,42 @@ export function SplitDiffView({
   const ribbonFillRefs = useRef<Array<SVGPathElement | null>>([]);
   const ribbonEdgeRefs = useRef<Array<SVGPathElement | null>>([]);
   const foldRibbonRefs = useRef<Array<HTMLDivElement | null>>([]);
-  const [viewportHeight, setViewportHeight] = useState(0);
+  const measureRef = useRef<HTMLSpanElement>(null);
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [maxLineWidth, setMaxLineWidth] = useState(0);
+  const [splitShare, setSplitShare] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const dragRef = useRef<{ startX: number; startLeft: number; free: number } | null>(null);
+
+  const longestLine = useMemo(() => {
+    let longest = "";
+    for (const sideRows of [leftRows, rightRows]) {
+      for (const row of sideRows) {
+        if (row.type === "line" && row.cell.text.length > longest.length) longest = row.cell.text;
+      }
+    }
+    return longest;
+  }, [leftRows, rightRows]);
+
+  useLayoutEffect(() => {
+    const element = measureRef.current;
+    if (!element) return;
+    const width = Math.ceil(element.getBoundingClientRect().width);
+    setMaxLineWidth((previous) => (previous === width ? previous : width));
+  }, [longestLine]);
+
+  const fixedSideWidth = 18 + 42;
+  const fixedTotal = fixedSideWidth * 2 + SPLIT_DIFF_RIBBON_WIDTH;
+  const freeWidth = Math.max(0, viewport.width - fixedTotal);
+  const leftTextWidth = viewport.width > 0 ? splitLeftWidth(freeWidth, splitShare) : 0;
+  const rightTextWidth = Math.max(0, freeWidth - leftTextWidth);
+  const leftSideWidth = leftTextWidth + fixedSideWidth;
+  const rightSideWidth = rightTextWidth + fixedSideWidth;
+  // Horizontal scrolling shifts the code tracks inside both panes together, leaving
+  // gutters, checks and the center ribbon fixed.
+  const maxHorizontalScroll = viewport.width > 0
+    ? Math.max(0, Math.ceil(maxLineWidth + 20 - Math.min(leftTextWidth, rightTextWidth)))
+    : 0;
 
   const applyScroll = useCallback(() => {
     const scroller = scrollRef.current;
@@ -907,6 +927,7 @@ export function SplitDiffView({
     if (!scroller || height <= 0) return;
     const visibleRows = height / SPLIT_DIFF_LINE_HEIGHT;
     const position = scroller.scrollTop / SPLIT_DIFF_LINE_HEIGHT;
+    scroller.style.setProperty("--file-diff-hscroll", `${-scroller.scrollLeft}px`);
     const leftScroll = splitSideScroll(knots, "left", leftRows.length, position, visibleRows);
     const rightScroll = splitSideScroll(knots, "right", rightRows.length, position, visibleRows);
     if (leftColRef.current) leftColRef.current.style.transform = `translate3d(0, ${-leftScroll * SPLIT_DIFF_LINE_HEIGHT}px, 0)`;
@@ -930,8 +951,11 @@ export function SplitDiffView({
     const scroller = scrollRef.current;
     if (!scroller) return;
     const measure = () => {
+      const width = scroller.clientWidth;
       const height = scroller.clientHeight;
-      setViewportHeight((previous) => (previous === height ? previous : height));
+      setViewport((previous) => (
+        previous.width === width && previous.height === height ? previous : { width, height }
+      ));
       applyScroll();
     };
     measure();
@@ -942,7 +966,49 @@ export function SplitDiffView({
 
   useLayoutEffect(() => {
     applyScroll();
-  }, [applyScroll, viewportHeight]);
+  }, [applyScroll, viewport.width, viewport.height, leftTextWidth, rightTextWidth]);
+
+  const beginDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    if (event.detail >= 2) {
+      event.preventDefault();
+      setSplitShare(null);
+      dragRef.current = null;
+      setDragging(false);
+      return;
+    }
+    if (freeWidth < 240) return;
+    event.preventDefault();
+    dragRef.current = { startX: event.clientX, startLeft: leftTextWidth, free: freeWidth };
+    event.currentTarget.setPointerCapture(event.pointerId);
+    setDragging(true);
+  }, [freeWidth, leftTextWidth]);
+
+  const moveDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = dragRef.current;
+    if (!drag) return;
+    const min = 120;
+    const max = Math.max(min, Math.floor(drag.free - min));
+    const desired = drag.startLeft + (event.clientX - drag.startX);
+    const bounded = Math.min(max, Math.max(min, desired));
+    if (bounded !== desired) {
+      // Rebase at the boundary so dragging back moves out immediately.
+      drag.startX = event.clientX;
+      drag.startLeft = bounded;
+    }
+    setSplitShare(bounded / drag.free);
+  }, []);
+
+  const endDrag = useCallback((event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current) return;
+    dragRef.current = null;
+    setDragging(false);
+    try {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    } catch {
+      // The pointer may already be gone.
+    }
+  }, []);
 
   const highlight = language !== "text" && prismReady && (leftRows.length + rightRows.length) <= SOURCE_HIGHLIGHT_MAX_LINES;
   const lineText = (cell: SplitDiffCell) => (
@@ -967,6 +1033,9 @@ export function SplitDiffView({
   );
   const rowClass = (row: SplitLineRow, side: SplitSide) =>
     `file-diff-split-row is-${side}${row.kind ? " is-changed" : ""}${row.hunkStart ? " is-hunk-start" : ""}${row.hunkEnd ? " is-hunk-end" : ""}`;
+  const codeCell = (text: ReactNode) => (
+    <span className="file-diff-split-code"><span className="file-diff-code-track">{text}</span></span>
+  );
 
   if (hunks.length === 0) {
     return (
@@ -976,12 +1045,25 @@ export function SplitDiffView({
     );
   }
 
-  const contentHeight = Math.max(scrollRows * SPLIT_DIFF_LINE_HEIGHT, viewportHeight);
+  const contentHeight = Math.max(scrollRows * SPLIT_DIFF_LINE_HEIGHT, viewport.height);
+  const contentWidth = viewport.width > 0 ? viewport.width + maxHorizontalScroll : undefined;
   return (
-    <div ref={scrollRef} className="file-diff-split-scroll" onScroll={applyScroll}>
-      <div className="file-diff-split-content" style={{ height: contentHeight }}>
-        <div className="file-diff-split-sticky" style={{ height: Math.max(viewportHeight, 1) }}>
-          <div className="file-diff-split-layout">
+    <div ref={scrollRef} className="file-diff-split-scroll" style={FILE_CODE_STYLE} onScroll={applyScroll}>
+      <span ref={measureRef} className="file-diff-split-measure" aria-hidden="true">{longestLine || "\u00a0"}</span>
+      <div
+        className="file-diff-split-content"
+        style={{ height: contentHeight, width: contentWidth }}
+      >
+        <div
+          className="file-diff-split-sticky"
+          style={{ height: Math.max(viewport.height, 1), width: viewport.width > 0 ? viewport.width : undefined }}
+        >
+          <div
+            className="file-diff-split-layout"
+            style={{
+              gridTemplateColumns: viewport.width > 0 ? `${leftSideWidth}px ${SPLIT_DIFF_RIBBON_WIDTH}px ${rightSideWidth}px` : undefined,
+            }}
+          >
             <div ref={leftColRef} className="file-diff-split-side is-left">
               {leftRows.map((row, index) => row.type === "fold" ? (
                 <div key={`left-fold-${index}`} className="file-diff-split-row is-left is-fold">
@@ -991,13 +1073,24 @@ export function SplitDiffView({
                 </div>
               ) : (
                 <div key={`left-${index}`} className={rowClass(row, "left")} data-kind={row.kind ?? undefined}>
-                  <span className="file-diff-split-code">{lineText(row.cell)}</span>
+                  {codeCell(lineText(row.cell))}
                   <span />
                   <span className="file-diff-split-gutter"><span className="file-diff-number">{row.cell.lineNo ?? ""}</span></span>
                 </div>
               ))}
             </div>
-            <div className="file-diff-ribbon-lane" aria-hidden="true">
+            <div
+              className={`file-diff-ribbon-lane${dragging ? " is-dragging" : ""}`}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label={t("files.diffSplitHandle")}
+              title={t("files.diffSplitHandle")}
+              onPointerDown={beginDrag}
+              onPointerMove={moveDrag}
+              onPointerUp={endDrag}
+              onPointerCancel={endDrag}
+              onDoubleClick={(event) => { event.preventDefault(); setSplitShare(null); }}
+            >
               {folds.map((_fold, index) => (
                 <div
                   key={`fold-ribbon-${index}`}
@@ -1011,8 +1104,8 @@ export function SplitDiffView({
                   className="file-diff-ribbon-shape"
                   data-kind={hunk.kind}
                   width={SPLIT_DIFF_RIBBON_WIDTH}
-                  height={Math.max(viewportHeight, 1)}
-                  viewBox={`0 0 ${SPLIT_DIFF_RIBBON_WIDTH} ${Math.max(viewportHeight, 1)}`}
+                  height={Math.max(viewport.height, 1)}
+                  viewBox={`0 0 ${SPLIT_DIFF_RIBBON_WIDTH} ${Math.max(viewport.height, 1)}`}
                 >
                   <path ref={(element) => { ribbonFillRefs.current[index] = element; }} className="file-diff-ribbon-fill" />
                   <path ref={(element) => { ribbonEdgeRefs.current[index] = element; }} className="file-diff-ribbon-edge" />
@@ -1030,7 +1123,7 @@ export function SplitDiffView({
                 <div key={`right-${index}`} className={rowClass(row, "right")} data-kind={row.kind ?? undefined}>
                   <span className="file-diff-split-gutter"><span className="file-diff-number">{row.cell.lineNo ?? ""}</span></span>
                   <span className="file-diff-checks">{row.cell.type === "added" ? checkIcon : null}</span>
-                  <span className="file-diff-split-code">{lineText(row.cell)}</span>
+                  {codeCell(lineText(row.cell))}
                 </div>
               ))}
             </div>
@@ -1481,12 +1574,10 @@ function TextFileViewer({
   const gitDiffRequestRef = useRef(0);
   const contentRef = useRef<HTMLDivElement | null>(null);
   // The content box as state too, so its width can choose the diff's columns.
-  const [contentBox, setContentBox] = useState<HTMLDivElement | null>(null);
   const attachContentBox = useCallback((element: HTMLDivElement | null) => {
     contentRef.current = element;
-    setContentBox(element);
   }, []);
-  const diffLayout = useDiffLayout(contentBox);
+  const diffLayout: DiffLayout = "split";
   const autoDiffAppliedRef = useRef(false);
   const defaultPreviewEligibleRef = useRef(
     initialState === undefined && initialDisplayMode === undefined,
@@ -2375,7 +2466,7 @@ function TextFileViewer({
               </button>
             )}
             {/* A split diff always wraps (see SplitDiffView): no wrap choice to offer there. */}
-            {(editing || effectiveDisplayMode === "source" || (effectiveDisplayMode === "diff" && diffLayout === "stacked")) && !isBinary && (
+            {(editing || effectiveDisplayMode === "source") && !isBinary && (
               <>
                 <button
                   type="button"

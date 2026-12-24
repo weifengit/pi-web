@@ -2535,20 +2535,18 @@ pre, code {
 
 .file-diff-split-content {
   position: relative;
-  width: max-content;
-  min-width: 100%;
 }
 
 .file-diff-split-sticky {
   position: sticky;
   top: 0;
-  width: 100%;
+  left: 0;
   overflow: hidden;
 }
 
 .file-diff-split-layout {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) 22px minmax(max-content, 1fr);
+  grid-template-columns: minmax(0, 1fr) 22px minmax(0, 1fr);
   width: 100%;
   height: 100%;
   background: var(--bg);
@@ -2556,7 +2554,22 @@ pre, code {
 
 .file-diff-split-side {
   min-width: 0;
+  overflow: hidden;
   will-change: transform;
+}
+
+.file-diff-split-measure {
+  position: absolute;
+  left: -99999px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: pre;
+  tab-size: 4;
+  font-family: var(--font-mono);
+  font-weight: var(--font-mono-weight);
+  font-size: 13px;
+  line-height: 20.8px;
 }
 
 .file-diff-split-row {
@@ -2567,11 +2580,11 @@ pre, code {
 }
 
 .file-diff-split-row.is-left {
-  grid-template-columns: minmax(max-content, 1fr) 18px 42px;
+  grid-template-columns: minmax(0, 1fr) 18px 42px;
 }
 
 .file-diff-split-row.is-right {
-  grid-template-columns: 42px 18px minmax(max-content, 1fr);
+  grid-template-columns: 42px 18px minmax(0, 1fr);
 }
 
 .file-diff-split-row[data-kind] {
@@ -2595,20 +2608,21 @@ pre, code {
 }
 
 .file-diff-split-code {
+  display: block;
   min-width: 0;
-  padding: 0 8px;
+  overflow: hidden;
   white-space: pre;
-  overflow-wrap: normal;
   color: var(--text);
   line-height: 20.8px;
 }
 
-.file-diff-split-row.is-left .file-diff-split-code {
-  padding-left: 10px;
-}
-
-.file-diff-split-row.is-right .file-diff-split-code {
-  padding-right: 10px;
+.file-diff-code-track {
+  display: inline-block;
+  padding: 0 10px;
+  white-space: pre;
+  tab-size: 4;
+  transform: translate3d(var(--file-diff-hscroll, 0px), 0, 0);
+  will-change: transform;
 }
 
 .file-diff-split-gutter {
@@ -2659,6 +2673,30 @@ pre, code {
 .file-diff-ribbon-lane {
   position: relative;
   overflow: hidden;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  z-index: 2;
+}
+
+.file-diff-ribbon-lane::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--motion-hover-out) ease-out;
+}
+
+.file-diff-ribbon-lane:hover::after,
+.file-diff-ribbon-lane.is-dragging::after {
+  opacity: 1;
+  transition-duration: 0s;
 }
 
 .file-diff-ribbon-lane::before {
@@ -2677,6 +2715,7 @@ pre, code {
   width: 100%;
   height: 20.8px;
   background: color-mix(in srgb, var(--bg-hover) 55%, var(--bg));
+  pointer-events: none;
 }
 
 .file-diff-ribbon-shape {
@@ -2685,6 +2724,7 @@ pre, code {
   left: 0;
   display: block;
   overflow: hidden;
+  pointer-events: none;
 }
 
 .file-diff-ribbon-fill {

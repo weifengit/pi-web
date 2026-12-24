@@ -61,7 +61,6 @@ export const FILE_PINNED_LINE_NUMBER_STYLE: CSSProperties = {
 // gutter: the panel's default width on a desktop (42% of the window, at least
 // 360px) has them, a phone's full-screen panel and one dragged narrow do not.
 // Narrower, a split view wraps nearly every line of each column.
-export const SPLIT_DIFF_MIN_WIDTH = 520;
 
 /** The class of a source row: a row among the lines a link pointed at is marked. */
 export function sourceLineClassName(lineNumber: number, targetLines: FileLineRange | undefined): string {

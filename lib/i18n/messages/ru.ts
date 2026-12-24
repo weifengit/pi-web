@@ -843,6 +843,7 @@ export const ruLocale: LocalePlugin = {
     "files.added": "Добавлен",
     "files.deleted": "Удалён",
     "files.workingTree": "Рабочая копия",
+    "files.diffSplitHandle": "Потяните, чтобы изменить ширину панелей. Двойной клик — сбросить.",
     "files.renamed": "Переименован",
     "files.untracked": "Не отслеживается",
     "files.conflict": "Конфликт",

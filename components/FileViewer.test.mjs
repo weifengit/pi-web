@@ -7,13 +7,12 @@ const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconf
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
-const { DiffView, SplitDiffView, buildSplitModel, splitRowAt, splitSideScroll, highlightedSourceView, lightweightSourceRows } = await jiti.import("./FileViewer.tsx");
+const { DiffView, SplitDiffView, buildSplitModel, splitRowAt, splitSideScroll, splitLeftWidth, highlightedSourceView, lightweightSourceRows } = await jiti.import("./FileViewer.tsx");
 const {
   FILE_CODE_STYLE,
   FILE_LINE_NUMBER_STYLE,
   FILE_PINNED_LINE_NUMBER_STYLE,
   SOURCE_HIGHLIGHT_MAX_LINES,
-  SPLIT_DIFF_MIN_WIDTH,
   fileHasPreview,
   fileSourceView,
 } = await jiti.import("@/lib/file-viewer-source");
@@ -97,7 +96,7 @@ test("the diff view wraps when the viewer wraps, and the key reaches the diff", 
 
   // The wrap control is offered for the diff, the source and the editor, never
   // for a rendered preview (markdown, HTML, table), where there are no lines to wrap.
-  assert.match(source, /\(editing \|\| effectiveDisplayMode === "source" \|\| \(effectiveDisplayMode === "diff" && diffLayout === "stacked"\)\) && !isBinary/);
+  assert.match(source, /\(editing \|\| effectiveDisplayMode === "source"\) && !isBinary/);
 });
 
 test("a highlighted diff line keeps the row's line box, wrap and background", () => {
@@ -204,9 +203,10 @@ test("the split diff sets each old line beside the line that replaced it", () =>
   walk(view);
   const withClass = (token) => elements.filter((node) => typeof node.props?.className === "string" && node.props.className.split(" ").includes(token));
   const textOfRow = (row, token) => {
-    const cell = row.props.children.find?.((child) => child?.props?.className === token)
-      ?? (Array.isArray(row.props.children) ? row.props.children.flat().find((child) => child?.props?.className === token) : null);
-    return cell?.props?.children;
+    const children = Array.isArray(row.props.children) ? row.props.children.flat() : [row.props.children];
+    const cell = children.find((child) => child?.props?.className === token);
+    const track = cell?.props?.children;
+    return track?.props?.className === "file-diff-code-track" ? track.props.children : track;
   };
   const leftRows = withClass("file-diff-split-row").filter((node) => node.props.className.includes("is-left") && !node.props.className.includes("is-fold"));
   const rightRows = withClass("file-diff-split-row").filter((node) => node.props.className.includes("is-right") && !node.props.className.includes("is-fold"));
@@ -249,17 +249,24 @@ test("split scroll maps shared positions across hunks like Winc", () => {
   assert.equal(splitSideScroll(model.knots, "right", 3, 1.5, 4), 1.5);
 });
 
-test("the diff takes two columns only where the viewer's own box has room for them", () => {
-  // The box's width decides, never the window's: a desktop window holds a file
-  // panel as narrow as a phone.
-  assert.match(source, /setLayout\(box\.clientWidth >= SPLIT_DIFF_MIN_WIDTH \? "split" : "stacked"\)/);
-  assert.match(source, /const diffLayout = useDiffLayout\(contentBox\);/);
-  assert.match(source, /ref=\{attachContentBox\}\s+className="file-viewer-content"/);
+test("the diff keeps both compare panes visible and the center ribbon resizes them", () => {
+  // The narrow right panel still gets a two-pane split, scaling both sides to fit.
+  assert.match(source, /const diffLayout: DiffLayout = "split";/);
+  assert.doesNotMatch(source, /useDiffLayout/);
   assert.match(source, /<MemoizedDiffView[\s\S]{0,400}layout=\{diffLayout\}[\s\S]{0,40}\/>/);
-  // The panel's default width on a desktop (at least 360px, 42% of the window:
-  // 538px at 1280) splits; a phone's 390px panel does not.
-  const minWidth = SPLIT_DIFF_MIN_WIDTH;
-  assert.ok(minWidth <= 0.42 * 1280 && minWidth > 390);
+  assert.match(source, /role="separator"/);
+  assert.match(source, /setSplitShare\(bounded \/ drag\.free\)/);
+  assert.match(source, /gridTemplateColumns: viewport\.width > 0 \? `\$\{leftSideWidth\}px \$\{SPLIT_DIFF_RIBBON_WIDTH\}px \$\{rightSideWidth\}px`/);
+  // Code tracks shift together for the shared horizontal scroll; gutter and ribbon stay fixed.
+  assert.match(source, /file-diff-code-track/);
+  assert.match(source, /--file-diff-hscroll/);
+  // Winc's pane-width rule: share clamped to 120px minimums, equal halves below 240px.
+  assert.equal(splitLeftWidth(0, null), 0);
+  assert.equal(splitLeftWidth(240, null), 120);
+  assert.equal(splitLeftWidth(400, null), 200);
+  assert.equal(splitLeftWidth(400, 0.25), 120);
+  assert.equal(splitLeftWidth(400, 0.9), 280);
+  assert.equal(splitLeftWidth(200, null), 100);
 });
 
 test("a link's chunks stop loading by themselves once one fails", () => {

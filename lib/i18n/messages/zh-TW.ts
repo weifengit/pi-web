@@ -843,6 +843,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.added": "已新增",
     "files.deleted": "已刪除",
     "files.workingTree": "工作區",
+    "files.diffSplitHandle": "拖動調整左右對比視窗寬度，雙擊恢復平分。",
     "files.renamed": "已重新命名",
     "files.untracked": "未追蹤",
     "files.conflict": "衝突",
