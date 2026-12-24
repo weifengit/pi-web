@@ -842,6 +842,7 @@ export const zhTWLocale: LocalePlugin = {
     "files.modified": "已修改",
     "files.added": "已新增",
     "files.deleted": "已刪除",
+    "files.workingTree": "工作區",
     "files.renamed": "已重新命名",
     "files.untracked": "未追蹤",
     "files.conflict": "衝突",

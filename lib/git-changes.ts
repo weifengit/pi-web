@@ -388,9 +388,23 @@ export async function getGitCommitFileDiff(cwd: string, filePath: string, commit
       commit, "--", ...paths,
     ], { maxBuffer: GIT_DIFF_MAX_BYTES });
     if (!patch.includes("\n@@ ")) return { supported: false };
-    return { supported: true, status: commitFileStatus(entry.code), patch };
+    let parent: string | undefined;
+    try {
+      parent = (await git(repositoryRoot, [...gitConfig, "rev-parse", "--short=8", `${commit}^`])).trim() || undefined;
+    } catch {
+      parent = undefined;
+    }
+    return { supported: true, status: commitFileStatus(entry.code), patch, ...(parent ? { parent } : {}) };
   } catch {
     return { supported: false };
+  }
+}
+
+async function shortHead(repositoryRoot: string, gitConfig: readonly string[]): Promise<string | undefined> {
+  try {
+    return (await git(repositoryRoot, [...gitConfig, "rev-parse", "--short=8", "HEAD"])).trim() || undefined;
+  } catch {
+    return undefined;
   }
 }
 
@@ -422,10 +436,11 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   }
 
   const { status } = classifyGitStatus(entry);
+  const head = await shortHead(repositoryRoot, gitConfig);
   if (status === "deleted") {
     const patch = await createTrackedFilePatch(repositoryRoot, relativePath, entry.originalPath, gitConfig);
     if (!patch?.includes("\n@@ ")) return { supported: false };
-    return { supported: true, status, patch };
+    return { supported: true, status, patch, ...(head ? { head } : {}) };
   }
 
   // The path as given, not its real path: a link (a file turned into one, say)
@@ -462,5 +477,5 @@ export async function getGitFileDiff(cwd: string, filePath: string): Promise<Git
   }
 
   if (!patch.includes("\n@@ ")) return { supported: false };
-  return { supported: true, status, patch };
+  return { supported: true, status, patch, ...(head ? { head } : {}) };
 }

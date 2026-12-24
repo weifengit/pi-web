@@ -842,6 +842,7 @@ export const enMessages = {
   "files.modified": "Modified",
   "files.added": "Added",
   "files.deleted": "Deleted",
+  "files.workingTree": "Working Tree",
   "files.renamed": "Renamed",
   "files.untracked": "Untracked",
   "files.conflict": "Conflict",

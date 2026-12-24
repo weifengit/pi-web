@@ -26,6 +26,10 @@ export interface GitFileDiffResponse {
   supported: boolean;
   status?: GitFileStatusKind;
   patch?: string;
+  /** Short HEAD hash the working tree is compared with. */
+  head?: string;
+  /** Short parent hash a historical commit file diff is compared with. */
+  parent?: string;
 }
 
 export interface GitCommitFile {

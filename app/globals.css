@@ -2415,6 +2415,205 @@ pre, code {
   pointer-events: auto;
 }
 
+/* Diff rendering following Winc's split view: full-side hunk bands, line
+   numbers in gutters next to the center ribbon, checks on the new side and
+   quiet fold rows. */
+.file-diff-view {
+  background: var(--bg);
+}
+
+.file-diff-view[data-kind],
+.file-diff-cell[data-kind],
+.file-diff-row[data-kind] {
+  --diff-mark: var(--text-muted);
+  --diff-line: color-mix(in srgb, var(--diff-mark) 18%, var(--bg));
+  --diff-edge: color-mix(in srgb, var(--diff-mark) 46%, var(--bg));
+}
+
+.file-diff-cell[data-kind="added"],
+.file-diff-row[data-kind="added"] {
+  --diff-mark: var(--success);
+}
+
+.file-diff-cell[data-kind="modified"],
+.file-diff-row[data-kind="modified"] {
+  --diff-mark: var(--accent);
+}
+
+.file-diff-cell[data-kind="deleted"],
+.file-diff-row[data-kind="deleted"] {
+  --diff-mark: var(--text-muted);
+}
+
+.file-diff-row-unified[data-kind] {
+  background: var(--diff-line);
+}
+
+.file-diff-cell[data-kind] {
+  background: var(--diff-line);
+}
+
+.file-diff-cell.is-empty {
+  background: transparent;
+  box-shadow: none;
+}
+
+.file-diff-cell.is-hunk-start:not(.is-empty) {
+  box-shadow: inset 0 1px 0 var(--diff-edge);
+}
+
+.file-diff-cell.is-hunk-end:not(.is-empty) {
+  box-shadow: inset 0 -1px 0 var(--diff-edge);
+}
+
+.file-diff-cell.is-hunk-start.is-hunk-end:not(.is-empty) {
+  box-shadow: inset 0 1px 0 var(--diff-edge), inset 0 -1px 0 var(--diff-edge);
+}
+
+.file-diff-cell {
+  display: flex;
+  min-width: 0;
+  min-height: 20.8px;
+  align-items: flex-start;
+}
+
+.file-diff-code .file-diff-line-content {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.file-diff-left-code .file-diff-line-content {
+  padding-left: 10px;
+}
+
+.file-diff-right-code .file-diff-line-content {
+  padding-right: 10px;
+}
+
+.file-diff-left-actions {
+  justify-content: center;
+}
+
+.file-diff-left-gutter {
+  justify-content: flex-end;
+  padding: 0 8px 0 0;
+}
+
+.file-diff-right-gutter {
+  justify-content: flex-start;
+  padding: 0 0 0 8px;
+}
+
+.file-diff-right-checks {
+  justify-content: center;
+  align-items: center;
+  color: var(--accent);
+}
+
+.file-diff-number {
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 20.8px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  user-select: none;
+}
+
+.file-diff-ribbon {
+  position: relative;
+}
+
+.file-diff-ribbon::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  pointer-events: none;
+}
+
+.file-diff-ribbon[data-kind]::before {
+  border-color: transparent;
+}
+
+.file-diff-check {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.file-diff-gap {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 12px;
+  color: var(--text-dim);
+  background: color-mix(in srgb, var(--bg-hover) 55%, var(--bg));
+  font-size: 11px;
+}
+
+.file-diff-gap-icon {
+  flex: 0 0 auto;
+  color: var(--text-muted);
+}
+
+.file-diff-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+  font-size: 11px;
+  flex-shrink: 0;
+}
+
+.file-diff-header-side {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.file-diff-header-side.is-target {
+  margin-left: auto;
+}
+
+.file-diff-header-label {
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.file-diff-header-path {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.file-diff-header-stats {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.file-diff-stat-deleted {
+  color: var(--danger);
+}
+
+.file-diff-stat-added {
+  color: var(--success);
+}
+
 /* Below about 370px the labels of a message's actions push its timestamp onto a
    second line, and its Copy button past the left edge. Every button keeps its title. */
 @media (max-width: 380px) {

@@ -842,6 +842,7 @@ export const ruLocale: LocalePlugin = {
     "files.modified": "Изменён",
     "files.added": "Добавлен",
     "files.deleted": "Удалён",
+    "files.workingTree": "Рабочая копия",
     "files.renamed": "Переименован",
     "files.untracked": "Не отслеживается",
     "files.conflict": "Конфликт",

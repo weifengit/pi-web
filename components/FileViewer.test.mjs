@@ -166,8 +166,10 @@ test("the line-number gutter is pinned only in views of at most SOURCE_HIGHLIGHT
   // Views of at most SOURCE_HIGHLIGHT_MAX_LINES rows pin it: the highlighted
   // Source view (never longer) and a diff up to that many rows.
   assert.deepEqual(highlightedSource.props.lineNumberStyle, pinnedStyle);
-  assert.equal(diffNumberStyle(maxRows), pinnedStyle);
-  assert.equal(diffNumberStyle(maxRows + 1), gutterStyle);
+  assert.equal(diffNumberStyle(maxRows).position, pinnedStyle.position);
+  assert.equal(diffNumberStyle(maxRows + 1).position, gutterStyle.position);
+  // A diff's gutter sits on the hunk band instead of painting its own panel.
+  assert.equal(diffNumberStyle(maxRows).background, "transparent");
   // The plain fallback has more rows than that by definition, and the browser
   // repositions every sticky cell on each scroll: its numbers stay unpinned.
   assert.equal(numberStyle, gutterStyle);
@@ -193,17 +195,35 @@ test("the split diff sets each old line beside the line that replaced it", () =>
   ].join("\n");
   const view = elementOf(SplitDiffView, { patch, language: "text", prismReady: false, isDark: false });
   const cells = view.props.children;
-  const text = (cell) => cell.props.children[2].props.children;
-  const number = (cell) => cell.props.children[0].props.children;
-  // Two cells a row: left the old file, right the new one.
-  assert.deepEqual(cells.map(text), ["keep", "keep", "old one", "new one", "old two", "new two", " ", "added", "end", "end"]);
-  assert.deepEqual(cells.map(number), [1, 1, 2, 2, 3, 3, "", 4, 4, 5]);
+  const byRole = (role) => cells.filter((cell) => String(cell.props.className).includes(`file-diff-${role}`));
+  const childrenOf = (cell) => {
+    const out = [];
+    const walk = (node) => {
+      if (Array.isArray(node)) node.forEach(walk);
+      else if (node && typeof node === "object" && node.type === React.Fragment) walk(node.props.children);
+      else out.push(node);
+    };
+    walk(cell.props.children);
+    return out;
+  };
+  const textOf = (cell) => childrenOf(cell)
+    .find((child) => child?.props?.className === "file-diff-line-content")?.props?.children;
+  const numberOf = (cell) => childrenOf(cell)
+    .find((child) => child?.props?.className === "file-diff-number")?.props?.children;
+  // The Winc layout: left code | left gutter | center ribbon | right gutter | right code.
+  assert.deepEqual(byRole("left-code").map(textOf), ["keep", "old one", "old two", null, "end"]);
+  assert.deepEqual(byRole("right-code").map(textOf), ["keep", "new one", "new two", "added", "end"]);
+  assert.deepEqual(byRole("left-gutter").map(numberOf), [1, 2, 3, "", 4]);
+  assert.deepEqual(byRole("right-gutter").map(numberOf), [1, 2, 3, 4, 5]);
+  assert.equal(byRole("ribbon").length, 5);
+  assert.equal(byRole("left-actions").length, 5);
+  // Only the new side carries the little check box.
+  const checks = byRole("right-checks").map((cell) => childrenOf(cell).some((child) => child?.props?.className === "file-diff-check"));
+  assert.deepEqual(checks, [false, true, true, true, false]);
 
-  // Two equal halves of the box, lines wrapping inside them: an unwrapped
-  // column as wide as the longest line pushed the new side off a narrow panel.
-  assert.equal(view.props.style.gridTemplateColumns, "minmax(0, 1fr) minmax(0, 1fr)");
+  // Two halves around the gutters and ribbon, lines wrapping inside them.
+  assert.equal(view.props.style.gridTemplateColumns, "minmax(0, 1fr) 18px 42px 22px 42px 18px minmax(0, 1fr)");
   assert.equal(view.props.style.width, undefined);
-  assert.equal(cells[0].props.children[2].props.style.whiteSpace, "pre-wrap");
 });
 
 test("the diff takes two columns only where the viewer's own box has room for them", () => {

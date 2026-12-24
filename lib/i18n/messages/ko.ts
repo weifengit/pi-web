@@ -842,6 +842,7 @@ export const koLocale: LocalePlugin = {
     "files.modified": "수정됨",
     "files.added": "추가됨",
     "files.deleted": "삭제됨",
+    "files.workingTree": "작업 트리",
     "files.renamed": "이름 변경됨",
     "files.untracked": "미추적(Untracked)",
     "files.conflict": "충돌",

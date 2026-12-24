@@ -842,6 +842,7 @@ export const zhCNLocale: LocalePlugin = {
     "files.modified": "已修改",
     "files.added": "已添加",
     "files.deleted": "已删除",
+    "files.workingTree": "工作区",
     "files.renamed": "已重命名",
     "files.untracked": "未跟踪",
     "files.conflict": "冲突",
