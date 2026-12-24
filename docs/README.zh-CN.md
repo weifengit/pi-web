@@ -91,7 +91,7 @@ pi-web -p 8080 --no-open
 PI_WEB_APP_NAME='工作 Pi' pi-web
 ```
 
-设置 › 通用 › 局域网访问可以自定义登录密码，并开关局域网访问。两项都保存在 pi 智能体目录（`~/.pi/agent`，或 `PI_CODING_AGENT_DIR`）下的 `pi-web.json` 里：密码立即生效，局域网监听则在 `pi-web` 重启后生效。`PI_WEB_PASSWORD` 和 `PI_WEB_HOSTNAME` 优先于保存的值。
+设置 › 通用 › 局域网访问可以自定义登录密码，并开关局域网访问。两项都保存在 pi 智能体目录（`~/.pi/agent`，或 `PI_CODING_AGENT_DIR`）下的 `pi-web.json` 里：密码立即生效，局域网监听则在 `pi-web` 重启后生效。`PI_WEB_PASSWORD` 和 `PI_WEB_HOSTNAME` 优先于保存的值。开启后，面板会为每个可访问地址显示二维码，包括 EasyTier 等 VPN 隧道（EasyTier/VPN 网卡会带标记）；EasyTier 等网络连接后地址列表会自动刷新，无需重开设置。
 
 ### 远程访问
 

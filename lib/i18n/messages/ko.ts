@@ -974,7 +974,7 @@ export const koLocale: LocalePlugin = {
     "settings.httpProxyLoadFailed": "전역 프록시 설정을 불러오지 못했습니다.",
     "settings.httpProxySaveFailed": "프록시 설정을 저장하지 못했습니다.",
     "settings.lanAccess": "LAN 액세스",
-    "settings.lanAccessDescription": "같은 네트워크의 다른 기기에서 Pi Web을 열 수 있게 합니다. Pi Web을 다시 시작한 뒤 적용됩니다.",
+    "settings.lanAccessDescription": "같은 LAN, EasyTier 또는 다른 가상 네트워크의 다른 기기에서 Pi Web을 열 수 있습니다. Pi Web을 다시 시작한 뒤 적용됩니다.",
     "settings.lanAccessFromEnvironment": "-H 옵션 또는 PI_WEB_HOSTNAME 환경 변수가 바인드 호스트 이름을 결정합니다.",
     "settings.lanAccessPasswordRequired": "LAN 액세스를 켜기 전에 로그인 비밀번호를 설정하세요.",
     "settings.webPassword": "로그인 비밀번호",

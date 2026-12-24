@@ -91,7 +91,7 @@ pi-web -p 8080 --no-open
 PI_WEB_APP_NAME='Work Pi' pi-web
 ```
 
-Settings › General › Web access sets a sign-in password and turns LAN access on or off. Both are saved in `pi-web.json` in the pi agent directory (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): the password applies immediately, while the LAN bind takes effect after `pi-web` restarts. With LAN access on, the panel shows a QR code for each address another device can use, including VPN tunnels. `PI_WEB_PASSWORD` and `PI_WEB_HOSTNAME` override the saved values.
+Settings › General › Web access sets a sign-in password and turns LAN access on or off. Both are saved in `pi-web.json` in the pi agent directory (`~/.pi/agent`, or `PI_CODING_AGENT_DIR`): the password applies immediately, while the LAN bind takes effect after `pi-web` restarts. With LAN access on, the panel shows a QR code for each address another device can use, including EasyTier and other VPN tunnels; the list refreshes while Settings stays open as a tunnel connects, and EasyTier/VPN adapters carry a badge. `PI_WEB_PASSWORD` and `PI_WEB_HOSTNAME` override the saved values.
 
 ### Remote Access
 

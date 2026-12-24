@@ -974,7 +974,7 @@ export const ruLocale: LocalePlugin = {
     "settings.httpProxyLoadFailed": "Не удалось прочитать глобальные настройки прокси.",
     "settings.httpProxySaveFailed": "Не удалось сохранить настройки прокси.",
     "settings.lanAccess": "Доступ в локальной сети",
-    "settings.lanAccessDescription": "Позволяет другим устройствам в вашей сети открывать Pi Web. Применяется после перезапуска Pi Web.",
+    "settings.lanAccessDescription": "Разрешает другим устройствам в локальной сети, EasyTier и других виртуальных сетях открывать Pi Web. Применяется после перезапуска Pi Web.",
     "settings.lanAccessFromEnvironment": "Параметр -H или переменная окружения PI_WEB_HOSTNAME задаёт имя хоста для привязки.",
     "settings.lanAccessPasswordRequired": "Задайте пароль для входа, прежде чем включать доступ в локальной сети.",
     "settings.webPassword": "Пароль для входа",

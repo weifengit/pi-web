@@ -974,7 +974,7 @@ export const zhTWLocale: LocalePlugin = {
     "settings.httpProxyLoadFailed": "無法讀取全域代理伺服器設定。",
     "settings.httpProxySaveFailed": "無法儲存代理伺服器設定。",
     "settings.lanAccess": "區域網路存取",
-    "settings.lanAccessDescription": "允許區域網路內的其他裝置開啟 Pi Web。重新啟動 Pi Web 後生效。",
+    "settings.lanAccessDescription": "允許區域網路、EasyTier 等虛擬網路內的其他裝置開啟 Pi Web。重啟 Pi Web 後生效。",
     "settings.lanAccessFromEnvironment": "啟動參數 -H 或環境變數 PI_WEB_HOSTNAME 決定了監聽主機名稱。",
     "settings.lanAccessPasswordRequired": "請先設定登入密碼，再開啟區域網路存取。",
     "settings.webPassword": "登入密碼",

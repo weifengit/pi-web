@@ -8,6 +8,8 @@ import { readJsonOrThrow } from "@/lib/fetch-json";
 import { generateQrSvg } from "@/lib/qr-code";
 import { ConfigButton, ConfigDetailActions, ConfigSwitch } from "./SettingsUi";
 
+const ADDRESS_REFRESH_MS = 3000;
+
 const ERROR_KEYS = {
   load: "settings.webAccessLoadFailed",
   save: "settings.webAccessSaveFailed",
@@ -38,7 +40,7 @@ export function WebAccessForm() {
 
   useEffect(() => {
     let cancelled = false;
-    void fetch("/api/web-settings")
+    void fetch("/api/web-settings", { cache: "no-store" })
       .then(async (response) => {
         const data = await readJsonOrThrow<WebSettingsResponse>(response);
         if (!cancelled) setSettings(data);
@@ -48,6 +50,46 @@ export function WebAccessForm() {
       });
     return () => { cancelled = true; };
   }, []);
+
+  // EasyTier and other virtual adapters can come and go while Settings is
+  // open; keep the address list (and its QR code) current without a reload.
+  const lanAccessEnabled = settings?.lanAccess.enabled === true;
+  useEffect(() => {
+    if (!lanAccessEnabled) return;
+    let cancelled = false;
+    let inFlight = false;
+    const refresh = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+      inFlight = true;
+      try {
+        const response = await fetch("/api/web-settings", { cache: "no-store" });
+        if (!response.ok) return;
+        const data = await readJsonOrThrow<WebSettingsResponse>(response);
+        if (!cancelled) setSettings(data);
+      } catch {
+        // Keep the last list; the next focus or interval retries.
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onFocus = () => { void refresh(); };
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") void refresh();
+    };
+    const onOnline = () => { void refresh(); };
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onOnline);
+    document.addEventListener("visibilitychange", onVisibility);
+    const timer = window.setInterval(() => { void refresh(); }, ADDRESS_REFRESH_MS);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, [lanAccessEnabled]);
 
   async function save(update: WebAccessUpdate, kind: "password" | "lan") {
     if (!settings || busy) return;
@@ -139,7 +181,15 @@ export function WebAccessForm() {
                         setCopied(false);
                       }}
                     >
-                      <span className="settings-web-access-iface">{entry.name}</span>
+                      <span className="settings-web-access-iface">
+                        <span>{entry.name}</span>
+                        {entry.kind === "easytier" && (
+                          <span className="settings-web-access-kind is-easytier">EasyTier</span>
+                        )}
+                        {entry.kind === "vpn" && (
+                          <span className="settings-web-access-kind is-vpn">VPN</span>
+                        )}
+                      </span>
                       <span className="settings-web-access-url">{entry.url}</span>
                     </button>
                   </li>

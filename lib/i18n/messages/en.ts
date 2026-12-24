@@ -974,7 +974,7 @@ export const enMessages = {
   "settings.httpProxyLoadFailed": "Could not read the global proxy settings.",
   "settings.httpProxySaveFailed": "Could not save the proxy settings.",
   "settings.lanAccess": "LAN access",
-  "settings.lanAccessDescription": "Lets other devices on your network open Pi Web. Applies after Pi Web restarts.",
+  "settings.lanAccessDescription": "Lets other devices on your LAN, EasyTier or other virtual networks open Pi Web. Applies after Pi Web restarts.",
   "settings.lanAccessFromEnvironment": "The -H option or PI_WEB_HOSTNAME sets the bind hostname.",
   "settings.lanAccessPasswordRequired": "Set a sign-in password before turning on LAN access.",
   "settings.webPassword": "Sign-in password",

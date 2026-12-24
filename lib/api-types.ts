@@ -1,6 +1,7 @@
 import type { McpExposure, ResourceDiagnostic } from "@earendil-works/pi-coding-agent";
 import type { McpImportNote } from "./mcp-import-core";
 import type { SubagentProfile } from "./subagents";
+import type { LanAddressKind } from "./lan-addresses";
 
 export interface SubagentProfilesResponse {
   profiles: SubagentProfile[];
@@ -24,7 +25,7 @@ export interface WebSettingsResponse {
   /** `enabled` means the launcher binds an address other devices can reach (`0.0.0.0`). */
   lanAccess: { enabled: boolean; source: "env" | "settings" | "default" };
   /** Addresses another device on a shared network can open, for the QR code: physical interfaces first. */
-  addresses: { name: string; address: string; url: string }[];
+  addresses: { name: string; address: string; kind: LanAddressKind; url: string }[];
 }
 
 /** Code mode's one choice (ADR 0006): Automatic writes nothing, Always on adds `+codemode` to the global defaultTools. */

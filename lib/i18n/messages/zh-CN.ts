@@ -974,7 +974,7 @@ export const zhCNLocale: LocalePlugin = {
     "settings.httpProxyLoadFailed": "无法读取全局代理设置。",
     "settings.httpProxySaveFailed": "无法保存代理设置。",
     "settings.lanAccess": "局域网访问",
-    "settings.lanAccessDescription": "允许局域网内的其他设备打开 Pi Web。重启 Pi Web 后生效。",
+    "settings.lanAccessDescription": "允许局域网、EasyTier 等虚拟网络内的其他设备打开 Pi Web。重启 Pi Web 后生效。",
     "settings.lanAccessFromEnvironment": "启动参数 -H 或环境变量 PI_WEB_HOSTNAME 决定了监听主机名。",
     "settings.lanAccessPasswordRequired": "请先设置登录密码，再开启局域网访问。",
     "settings.webPassword": "登录密码",

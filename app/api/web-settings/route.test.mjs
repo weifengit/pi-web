@@ -80,6 +80,7 @@ test("starts with no password and loopback-only LAN access", async () => {
     assert.ok(entry.url.startsWith("http://"));
     assert.notEqual(entry.address, "127.0.0.1");
     assert.equal(entry.url, `http://${entry.address}`);
+    assert.ok(["lan", "easytier", "vpn", "other"].includes(entry.kind));
   }
 });
 
