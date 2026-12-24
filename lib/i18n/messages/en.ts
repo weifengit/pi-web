@@ -415,7 +415,6 @@ export const enMessages = {
   "sessionHealth.reason.lowScore": "Overall usage efficiency is low; consider switching at a task boundary.",
   "sessionHealth.suggestionGood": "Usage is healthy; no need to switch yet.",
   "sessionHealth.suggestionFair": "Usage is acceptable; watch context and cache as the chat grows.",
-  "sessionHealth.warmingUp": "The session just started; cache and unit-cost checks wait for a few turns.",
   "sessionHealth.history.title": "Health change",
   "sessionHealth.history.chartLabel": "Health score history chart",
   "sessionHealth.history.at": "Turn {turn} · Step {step}",

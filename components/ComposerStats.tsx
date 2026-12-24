@@ -89,7 +89,6 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
         tokens: stats.tokens,
         estimate: costEstimate,
         contextPercent: context?.percent ?? null,
-        turns: stats.userMessages,
       })
     : null;
 

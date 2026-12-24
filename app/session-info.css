@@ -700,6 +700,10 @@
   text-overflow: ellipsis;
 }
 
+.session-usage-row.is-expandable {
+  cursor: pointer;
+}
+
 .session-usage-row.is-expandable:hover {
   background: color-mix(in srgb, var(--bg-hover) 55%, transparent);
 }

@@ -178,6 +178,10 @@ test("the bill rows fold out the full category breakdown on demand", async () =>
   assert.match(source, /session-usage-item-toggle/);
   assert.match(source, /aria-expanded=\{expanded\}/);
   assert.match(source, /session-usage-detail/);
+  // The whole row toggles; the label button only stops the click from toggling twice.
+  assert.match(source, /className="session-usage-row is-expandable"[\s\S]*?onClick=\{\(\) => setExpandedLine\(\(current\) => \(current === "context"/);
+  assert.match(source, /className=\{`session-usage-row\$\{expandable \? " is-expandable" : ""\}`\}[\s\S]*?onClick=\{expandable \? \(\) => setExpandedLine/);
+  assert.match(source, /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\);/);
   assert.match(source, /stats\.requestProfile/);
   assert.match(source, /expandedLine/);
   const usage = {
@@ -226,7 +230,7 @@ test("real peak / off-peak split comes from each usage's timestamp and total is 
   assert.match(html, /¥6\/M/);
 });
 
-test("a fresh session is warming up: cache and unit cost do not flag a switch yet", () => {
+test("a fresh session is scored from its first turn, including cache and unit cost", () => {
   const usage = {
     ...stats({ input: 4_396_291, output: 350_592, cacheRead: 74_383_360, cacheWrite: 0, total: 79_130_243 }),
     userMessages: 1,
@@ -236,17 +240,22 @@ test("a fresh session is warming up: cache and unit cost do not flag a switch ye
     context: context(20),
   })));
   assert.match(html, /Session health/);
-  assert.match(html, /The session just started; cache and unit-cost checks wait for a few turns\./);
-  assert.doesNotMatch(html, /Switch recommended/);
-  assert.doesNotMatch(html, /session-health-component"><span>(?:Cache efficiency|Unit cost|Uncached input)<\/span>/);
-  assert.match(html, /Context pressure/);
-  assert.match(html, /Healthy/);
+  assert.match(html, /session-health-component"><span>Cache efficiency<\/span>/);
+  assert.match(html, /session-health-component"><span>Unit cost<\/span>/);
+  assert.match(html, /session-health-component"><span>Uncached input<\/span>/);
+  assert.match(html, /session-health-component"><span>Context pressure<\/span>/);
+  assert.match(html, /Switch recommended/);
+  assert.match(html, /Cache hit rate below 95% with uncached input over 5%/);
+  assert.doesNotMatch(html, /The session just started/);
 });
 
 test("health history chart records change points from the session trace", () => {
-  const usage = stats({ input: 500, output: 500, cacheRead: 100_000, cacheWrite: 0, total: 101_000 });
-  usage.userMessages = 3;
-  usage.assistantMessages = 1;
+  const usage = {
+    ...stats({ input: 100_500, output: 50_500, cacheRead: 800_000, cacheWrite: 0, total: 951_000 }),
+    userMessages: 3,
+    assistantMessages: 2,
+  };
+  const stepModel = { provider: "commandcode", modelId: "deepseek/deepseek-v4.1-flash" };
   usage.healthTrace = [
     { kind: "user", turns: 1, steps: 0, model: null, contextTokens: null },
     {
@@ -254,7 +263,7 @@ test("health history chart records change points from the session trace", () => 
       turns: 1,
       steps: 1,
       timeMs: Date.parse("2026-10-01T00:02:00.000Z"),
-      model: { provider: "commandcode", modelId: "deepseek/deepseek-v4.1-flash" },
+      model: stepModel,
       contextTokens: 600_000,
       usage: {
         input: 500,
@@ -264,15 +273,31 @@ test("health history chart records change points from the session trace", () => 
         cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
       },
     },
-    { kind: "user", turns: 3, steps: 1, model: { provider: "commandcode", modelId: "deepseek/deepseek-v4.1-flash" }, contextTokens: 600_000 },
+    { kind: "user", turns: 3, steps: 1, model: stepModel, contextTokens: 600_000 },
+    {
+      kind: "assistant",
+      turns: 3,
+      steps: 2,
+      timeMs: Date.parse("2026-10-01T00:04:00.000Z"),
+      model: stepModel,
+      contextTokens: 850_000,
+      usage: {
+        input: 100_000,
+        output: 50_000,
+        cacheRead: 700_000,
+        cacheWrite: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    },
   ];
   const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
     stats: usage,
-    context: context(60),
+    context: context(85),
   })));
   assert.match(html, /Health change/);
   assert.match(html, /session-health-history-line/);
-  assert.match(html, /session-health-history-point/);
-  assert.match(html, /Turn 3 · Step 1/);
+  assert.equal(html.match(/class="session-health-history-point/g)?.length, 2);
+  assert.match(html, /Turn 3 · Step 2/);
+  assert.match(html, /Context is over 80%/);
   assert.match(html, /Unit cost ratio/);
 });

@@ -415,7 +415,6 @@ export const ruLocale: LocalePlugin = {
     "sessionHealth.reason.lowScore": "Общая эффективность использования низкая; подумайте о переходе на границе задачи.",
     "sessionHealth.suggestionGood": "Использование здоровое; переключаться пока не нужно.",
     "sessionHealth.suggestionFair": "Использование приемлемое; следите за контекстом и кэшем по мере роста беседы.",
-    "sessionHealth.warmingUp": "Беседа только началась; кэш и удельную стоимость оценим после нескольких ходов.",
     "sessionHealth.history.title": "Изменение здоровья",
     "sessionHealth.history.chartLabel": "График изменения здоровья",
     "sessionHealth.history.at": "Ход {turn} · шаг {step}",

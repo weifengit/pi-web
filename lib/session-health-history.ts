@@ -65,7 +65,6 @@ export interface SessionHealthPoint {
   rawScore: number;
   level: SessionHealthLevel;
   levelKey: SessionHealth["levelKey"];
-  warmingUp: boolean;
   recommendSwitch: boolean;
   urgent: boolean;
   components: SessionHealthComponent[];
@@ -172,14 +171,14 @@ function componentContribution(point: SessionHealthPoint, key: SessionHealthComp
   return { contribution: (component.score / max) * 100, raw: component.score };
 }
 
-function pointStateKey(point: Pick<SessionHealthPoint, "score" | "warmingUp" | "components" | "reasons">): string {
+function pointStateKey(point: Pick<SessionHealthPoint, "score" | "components" | "reasons">): string {
   const components = point.components
     .map((component) => `${component.key}:${Math.round(component.score)}/${component.max}`)
     .join(",");
   const reasons = point.reasons
     .map((reason) => `${reason.key}:${reason.severity}`)
     .join(",");
-  return `${point.score}|${point.warmingUp ? 1 : 0}|${components}|${reasons}`;
+  return `${point.score}|${components}|${reasons}`;
 }
 
 function makePoint(
@@ -207,7 +206,6 @@ function makePoint(
     rawScore: rawScoreOf(health),
     level: health.level,
     levelKey: health.levelKey,
-    warmingUp: health.warmingUp,
     recommendSwitch: health.recommendSwitch,
     urgent: health.urgent,
     components: health.components.map((component) => ({ ...component })),
@@ -221,8 +219,8 @@ function makePoint(
 /**
  * Replay the session's recorded usage steps into the health-score history the
  * card chart shows. Only points whose visible state changed (score, component
- * chips, warming-up phase or reasons) are kept; the live reading replaces or
- * extends the tail so the chart always ends on the current score.
+ * chips or reasons) are kept; the live reading replaces or extends the tail so
+ * the chart always ends on the current score.
  */
 export function buildSessionHealthHistory(
   trace: readonly SessionHealthTraceStep[] | null | undefined,
@@ -273,7 +271,7 @@ export function buildSessionHealthHistory(
       model: trackedModel,
       price: options.price ?? null,
     });
-    const health = assessSessionHealth({ tokens, estimate, contextPercent, turns });
+    const health = assessSessionHealth({ tokens, estimate, contextPercent });
     if (!health) continue;
     const candidate = makePoint(health, {
       order: points.length,

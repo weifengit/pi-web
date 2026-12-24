@@ -19,7 +19,6 @@ const point = (overrides) => ({
   rawScore: 86,
   level: "good",
   levelKey: "sessionHealth.level.good",
-  warmingUp: false,
   recommendSwitch: false,
   urgent: false,
   components: [

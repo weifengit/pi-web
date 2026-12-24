@@ -34,24 +34,18 @@ export interface SessionHealth {
   components: SessionHealthComponent[];
   reasons: SessionHealthReason[];
   metrics: SessionHealthMetrics;
-  /** Too few turns to judge cache / unit-cost patterns yet (only context pressure is scored). */
-  warmingUp: boolean;
 }
 
 export interface SessionHealthInput {
   tokens: { input: number; output: number; cacheRead: number; cacheWrite: number; total?: number };
   estimate?: SessionCostEstimate | null;
   contextPercent?: number | null;
-  /** User turns so far; absent means judge as an established session. */
-  turns?: number | null;
 }
 
 const CACHE_MAX = 35;
 const COST_MAX = 30;
 const CONTEXT_MAX = 25;
 const UNCACHED_MAX = 10;
-/** A session needs this many turns before cache / unit-cost checks mean anything. */
-export const MIN_TURNS_FOR_EFFICIENCY = 3;
 
 const clamp01 = (value: number) => Math.max(0, Math.min(1, value));
 
@@ -72,7 +66,8 @@ function contextScore(percent: number): number {
  * model prices, so different models compare fairly), context pressure and the
  * uncached-input share; the thresholds follow the operator's cost analysis
  * (cache hit under 95% with over 5% uncached input is a warning, context
- * 70–80% is the switch line).
+ * 70–80% is the switch line). Every available component is scored from the
+ * first reply on, so a new session's health changes every turn.
  */
 export function assessSessionHealth(input: SessionHealthInput | null | undefined): SessionHealth | null {
   if (!input) return null;
@@ -82,9 +77,6 @@ export function assessSessionHealth(input: SessionHealthInput | null | undefined
     : tokens.input + tokens.output + tokens.cacheRead + tokens.cacheWrite;
   if (!(total > 0)) return null;
   const estimate = input.estimate ?? null;
-  const warmingUp = typeof input.turns === "number"
-    && Number.isFinite(input.turns)
-    && input.turns < MIN_TURNS_FOR_EFFICIENCY;
   const inputClass = tokens.input + tokens.cacheRead + tokens.cacheWrite;
   const cacheHitRate = estimate?.cacheHitRate
     ?? (tokens.cacheRead + tokens.cacheWrite > 0 && inputClass > 0
@@ -95,7 +87,7 @@ export function assessSessionHealth(input: SessionHealthInput | null | undefined
 
   const components: SessionHealthComponent[] = [];
 
-  if (!warmingUp && cacheHitRate !== null) {
+  if (cacheHitRate !== null) {
     components.push({
       key: "cache",
       score: clamp01((cacheHitRate - 80) / (99 - 80)) * CACHE_MAX,
@@ -112,7 +104,7 @@ export function assessSessionHealth(input: SessionHealthInput | null | undefined
 
   let costRatio: number | null = null;
   const costPerMillion = estimate?.costPerMillion ?? null;
-  if (!warmingUp && estimate && estimate.total > 0 && cacheHitRate !== null) {
+  if (estimate && estimate.total > 0 && cacheHitRate !== null) {
     const cacheRate = lineRate(estimate, "cacheRead");
     const outputRate = lineRate(estimate, "output");
     if (cacheRate !== null && cacheRate > 0 && (tokens.output <= 0 || outputRate !== null)) {
@@ -155,16 +147,15 @@ export function assessSessionHealth(input: SessionHealthInput | null | undefined
     reasons.push({ key: "contextHigh", severity: "warning" });
   }
   if (
-    !warmingUp
-    && cacheHitRate !== null && uncachedShare !== null
+    cacheHitRate !== null && uncachedShare !== null
     && cacheHitRate < 95 && uncachedShare > 5
   ) {
     reasons.push({ key: "costAnomaly", severity: "warning" });
   }
-  if (!warmingUp && costRatio !== null && costRatio < 0.45) {
+  if (costRatio !== null && costRatio < 0.45) {
     reasons.push({ key: "unitCostHigh", severity: "warning" });
   }
-  if (!warmingUp && maxPossible >= 50 && score < 70) {
+  if (maxPossible >= 50 && score < 70) {
     reasons.push({ key: "lowScore", severity: score < 55 ? "danger" : "warning" });
   }
 
@@ -180,10 +171,9 @@ export function assessSessionHealth(input: SessionHealthInput | null | undefined
     level,
     levelKey,
     recommendSwitch: reasons.length > 0,
-    urgent: (contextPercent !== null && contextPercent >= 80) || (!warmingUp && score < 55),
+    urgent: (contextPercent !== null && contextPercent >= 80) || score < 55,
     components,
     reasons,
     metrics: { cacheHitRate, uncachedShare, outputShare, costRatio, costPerMillion, contextPercent },
-    warmingUp,
   };
 }

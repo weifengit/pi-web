@@ -415,7 +415,6 @@ export const zhCNLocale: LocalePlugin = {
     "sessionHealth.reason.lowScore": "综合使用效率偏低，建议在任务边界考虑切换。",
     "sessionHealth.suggestionGood": "使用健康，暂时不需要切换。",
     "sessionHealth.suggestionFair": "使用尚可，继续留意上下文和缓存变化。",
-    "sessionHealth.warmingUp": "会话刚开始，缓存和单位成本会在几轮之后再评估。",
     "sessionHealth.history.title": "健康度变化",
     "sessionHealth.history.chartLabel": "健康度变化折线图",
     "sessionHealth.history.at": "第 {turn} 轮 · 第 {step} 步",

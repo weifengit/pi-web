@@ -82,7 +82,6 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
     tokens,
     estimate,
     contextPercent: context?.percent ?? null,
-    turns: stats.userMessages,
   });
   const symbol = currency === "CNY" ? "¥" : "$";
   const costCell = (cost: number | null): string => {
@@ -307,9 +306,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             </ul>
           ) : (
             <div className="session-health-advice">
-              {health.warmingUp
-                ? t("sessionHealth.warmingUp")
-                : t(health.level === "good" ? "sessionHealth.suggestionGood" : "sessionHealth.suggestionFair")}
+              {t(health.level === "good" ? "sessionHealth.suggestionGood" : "sessionHealth.suggestionFair")}
             </div>
           )}
         </div>
@@ -342,13 +339,20 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             const details = expanded ? detailRows("context") : [];
             return (
               <Fragment>
-                <div className="session-usage-row is-expandable" role="row">
+                <div
+                  className="session-usage-row is-expandable"
+                  role="row"
+                  onClick={() => setExpandedLine((current) => (current === "context" ? null : "context"))}
+                >
                   <span role="cell" className="session-usage-item">
                     <button
                       type="button"
                       className={`session-usage-item-toggle${expanded ? " is-open" : ""}`}
                       aria-expanded={expanded}
-                      onClick={() => setExpandedLine((current) => (current === "context" ? null : "context"))}
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        setExpandedLine((current) => (current === "context" ? null : "context"));
+                      }}
                     >
                       <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                         <polyline points="3 2 7 5 3 8" />
@@ -400,14 +404,21 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             const details = expanded ? detailRows(row.key) : [];
             return (
               <Fragment key={row.key}>
-                <div className={`session-usage-row${expandable ? " is-expandable" : ""}`} role="row">
+                <div
+                  className={`session-usage-row${expandable ? " is-expandable" : ""}`}
+                  role="row"
+                  onClick={expandable ? () => setExpandedLine((current) => (current === row.key ? null : row.key)) : undefined}
+                >
                   <span role="cell" className="session-usage-item">
                     {expandable ? (
                       <button
                         type="button"
                         className={`session-usage-item-toggle${expanded ? " is-open" : ""}`}
                         aria-expanded={expanded}
-                        onClick={() => setExpandedLine((current) => (current === row.key ? null : row.key))}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setExpandedLine((current) => (current === row.key ? null : row.key));
+                        }}
                       >
                         <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                           <polyline points="3 2 7 5 3 8" />

@@ -415,7 +415,6 @@ export const koLocale: LocalePlugin = {
     "sessionHealth.reason.lowScore": "전체 사용 효율이 낮습니다. 작업 경계에서 전환을 고려하세요.",
     "sessionHealth.suggestionGood": "사용량이 건강합니다. 아직 전환할 필요가 없습니다.",
     "sessionHealth.suggestionFair": "사용량은 괜찮습니다. 대화가 길어질수록 컨텍스트와 캐시를 지켜보세요.",
-    "sessionHealth.warmingUp": "대화가 막 시작되었습니다. 캐시와 단위 비용은 몇 턴 후에 평가됩니다.",
     "sessionHealth.history.title": "건강도 변화",
     "sessionHealth.history.chartLabel": "건강도 변화 꺾은선 그래프",
     "sessionHealth.history.at": "{turn}번째 턴 · {step}단계",
