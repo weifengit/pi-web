@@ -581,7 +581,8 @@
 }
 
 .session-health-history-chip,
-.session-health-history-metric {
+.session-health-history-metric,
+.session-health-history-cost {
   display: inline-flex;
   align-items: baseline;
   gap: 3px;
@@ -593,8 +594,13 @@
   font-variant-numeric: tabular-nums;
 }
 
+.session-health-history-cost {
+  border-color: color-mix(in srgb, var(--accent) 32%, var(--border));
+}
+
 .session-health-history-chip b,
-.session-health-history-metric b {
+.session-health-history-metric b,
+.session-health-history-cost b {
   color: var(--text);
   font-weight: 600;
 }

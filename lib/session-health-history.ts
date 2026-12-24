@@ -12,6 +12,7 @@ import {
   estimateSessionCost,
   isOffPeakUsageTime,
   type LiveModelPrice,
+  type SessionCostCurrency,
   type SessionCostTokens,
   type SessionCostTimeTokens,
 } from "./session-cost";
@@ -71,7 +72,9 @@ export interface SessionHealthPoint {
   reasons: SessionHealthReason[];
   metrics: SessionHealthMetrics;
   totalTokens: number;
+  /** Cumulative session cost at this point, in `currency`. */
   cost: number | null;
+  currency: SessionCostCurrency | null;
 }
 
 export interface SessionHealthHistoryLive {
@@ -80,6 +83,7 @@ export interface SessionHealthHistoryLive {
   steps: number;
   totalTokens: number;
   cost: number | null;
+  currency?: SessionCostCurrency | null;
 }
 
 export interface SessionHealthHistoryOptions {
@@ -191,6 +195,7 @@ function makePoint(
     timestamp?: number;
     totalTokens: number;
     cost: number | null;
+    currency: SessionCostCurrency | null;
     contextPercent: number | null;
   },
 ): SessionHealthPoint {
@@ -213,6 +218,7 @@ function makePoint(
     metrics,
     totalTokens: meta.totalTokens,
     cost: meta.cost,
+    currency: meta.currency,
   };
 }
 
@@ -281,6 +287,7 @@ export function buildSessionHealthHistory(
       timestamp: step.timeMs,
       totalTokens: tokens.total ?? 0,
       cost: estimate?.total ?? cost,
+      currency: estimate?.currency ?? null,
       contextPercent,
     });
     const key = pointStateKey(candidate);
@@ -298,6 +305,7 @@ export function buildSessionHealthHistory(
       steps: live.steps,
       totalTokens: live.totalTokens,
       cost: live.cost,
+      currency: live.currency ?? null,
       contextPercent: live.health.metrics.contextPercent,
     });
     const last = points[points.length - 1];

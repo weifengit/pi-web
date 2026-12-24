@@ -215,6 +215,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
           steps: stats.assistantMessages,
           totalTokens,
           cost: estimate?.total ?? null,
+          currency: estimate?.currency ?? null,
         }
       : null,
   });

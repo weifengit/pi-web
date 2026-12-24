@@ -8,6 +8,7 @@ import {
   type SessionHealthMetricChange,
   type SessionHealthPoint,
 } from "@/lib/session-health-history";
+import { formatSessionCost } from "@/lib/session-cost";
 import { COMPONENT_LABEL_KEYS, REASON_LABEL_KEYS } from "./session-health-labels";
 
 const METRIC_LABEL_KEYS: Record<SessionHealthMetricChange["key"], MessageKey> = {
@@ -29,6 +30,14 @@ function formatMetric(key: SessionHealthMetricChange["key"], value: number | nul
   if (value === null) return "—";
   if (key === "costRatio") return value.toFixed(2);
   return `${value.toFixed(1)}%`;
+}
+
+function formatPointCost(point: SessionHealthPoint): string | null {
+  if (point.cost === null || !point.currency) return null;
+  const formatted = formatSessionCost(point.cost, point.currency);
+  if (formatted) return formatted;
+  const symbol = point.currency === "CNY" ? "¥" : "$";
+  return `${symbol}0.00`;
 }
 
 function pointPosition(index: number, points: readonly SessionHealthPoint[]): { x: number; y: number } {
@@ -74,6 +83,7 @@ export function SessionHealthHistory({ points }: { points: readonly SessionHealt
     ))
     : active.reasons;
   const tooltipLeft = `clamp(8px, calc(${coords[activeIndex].x}% - 140px), calc(100% - 288px))`;
+  const costText = formatPointCost(active);
 
   const handleChartPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -141,6 +151,10 @@ export function SessionHealthHistory({ points }: { points: readonly SessionHealt
               )}
             </div>
             <div className="session-health-history-chips">
+              <span className="session-health-history-cost">
+                <span>{t("session.totalCost")}</span>
+                <b>{costText ?? "—"}</b>
+              </span>
               {change.componentChanges.map((component) => (
                 <span
                   key={component.key}

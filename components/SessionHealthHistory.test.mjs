@@ -41,6 +41,7 @@ const point = (overrides) => ({
   },
   totalTokens: 1_000_000,
   cost: 0.5,
+  currency: "CNY",
   ...overrides,
 });
 
@@ -53,6 +54,7 @@ test("renders a line chart with a point per change and the selected point's stat
     score: 74,
     rawScore: 73.6,
     level: "fair",
+    cost: 0.83,
     recommendSwitch: true,
     components: [
       { key: "cache", score: 24, max: 35 },
@@ -72,6 +74,9 @@ test("renders a line chart with a point per change and the selected point's stat
   });
   const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionHealthHistory, { points: [first, second] })));
   assert.match(html, /Health change/);
+  assert.match(html, /session-health-history-cost/);
+  assert.match(html, /Total cost/);
+  assert.match(html, /¥0\.83/);
   assert.match(html, /session-health-history-line/);
   assert.equal(html.match(/class="session-health-history-point/g)?.length, 2);
   assert.match(html, /class="session-health-history-tooltip" role="tooltip" aria-hidden="true"/);
