@@ -164,19 +164,8 @@ test("the usage panel shows session overview metrics and the context composition
   assert.match(html, /21\.5 tok\/s/);
   assert.match(html, /12\.4 tok\/s/);
   assert.match(html, /Context composition/);
-  assert.match(html, /session-context-table/);
-  assert.match(html, /session-context-times/);
-  assert.match(html, /<span role="columnheader" class="is-number">Times<\/span>/);
-  assert.match(html, /Pi system prompt/);
-  assert.match(html, /Pi system tool definitions/);
-  assert.match(html, /pi\/agents\.md/);
-  assert.match(html, /Pi system skills/);
-  assert.match(html, /Project AGENTS\.md\/CLAUDE\.md/);
-  assert.match(html, /Project skills/);
-  assert.match(html, /User messages/);
-  assert.match(html, /Assistant replies/);
-  assert.match(html, /Tool results/);
-  assert.match(html, /Other/);
+  assert.match(html, /session-usage-table/);
+  assert.match(html, /session-usage-item-toggle/);
   assert.match(html, /100,000/);
 });
 
@@ -208,12 +197,11 @@ test("the bill rows fold out the full category breakdown on demand", async () =>
       tools: [{ name: "read", description: "y".repeat(40), active: true, parameters: { type: "object" } }],
     }),
   })));
-  assert.match(html, /User messages/);
-  assert.match(html, /Assistant replies/);
-  assert.match(html, /Tool results/);
   assert.match(html, /aria-expanded="false"/);
   assert.doesNotMatch(html, /session-usage-detail-rows/);
   assert.match(html, /session-usage-item-toggle/);
+  assert.match(html, /Context composition/);
+  assert.match(source, /detailRows\("context"\)/);
   assert.match(source, /row\.key\.startsWith\("output"\)/); // output sub-categories feed the folded output breakdown
 });
 

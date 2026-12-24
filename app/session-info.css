@@ -558,6 +558,10 @@
   font-weight: 600;
 }
 
+.session-usage-detail-row.is-context {
+  grid-template-columns: minmax(0, 1fr) minmax(70px, auto) minmax(44px, auto) minmax(50px, auto);
+}
+
 .session-usage-detail-row .is-number {
   text-align: right;
 }
@@ -727,9 +731,8 @@
   }
   .composer-stats-popover .session-health-card { grid-column: 1 / -1; grid-row: 1; }
   .composer-stats-popover .session-overview-wrap { grid-column: 1; grid-row: 2; }
-  .composer-stats-popover .session-context-wrap { grid-column: 2; grid-row: 2 / span 2; }
-  .composer-stats-popover .session-usage-metrics { grid-column: 1; grid-row: 3; }
-  .composer-stats-popover .session-usage-table-wrap { grid-column: 1 / -1; grid-row: 4; }
+  .composer-stats-popover .session-usage-metrics { grid-column: 2; grid-row: 2; }
+  .composer-stats-popover .session-usage-table-wrap { grid-column: 1 / -1; grid-row: 3; }
 }
 
 .session-usage-matrix-wrap {

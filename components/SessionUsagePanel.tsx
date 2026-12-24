@@ -82,7 +82,7 @@ function sourceText(
  */
 export function SessionUsagePanel({ stats, context, livePrice = null, priceRefreshing = false, priceStale = false, onRefreshPrice, hideHeader = false, contextBreakdown = null }: Props) {
   const { t, locale } = useI18n();
-  const [expandedLine, setExpandedLine] = useState<SessionCostLineKey | null>(null);
+  const [expandedLine, setExpandedLine] = useState<"context" | SessionCostLineKey | null>(null);
   const streamSpeed = useStreamSpeedSummary(stats.sessionId);
   const tokens = stats.tokens;
   const estimate = estimateSessionCost({
@@ -141,7 +141,19 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
     });
   const contextTotal = matrix.totals.context;
   const contextRows = matrix.rows.filter((row) => !row.key.startsWith("output"));
-  const detailRows = (key: SessionCostLineKey) => {
+  const detailRows = (key: "context" | SessionCostLineKey) => {
+    if (key === "context") {
+      return contextRows
+        .filter((row) => row.cells.context.tokens > 0)
+        .map((row) => ({
+          key: row.key,
+          label: t(row.labelKey),
+          tokens: row.cells.context.tokens,
+          singleTokens: row.cells.context.singleTokens ?? row.cells.context.tokens,
+          times: row.cells.context.times,
+          share: contextTotal && contextTotal > 0 ? (row.cells.context.tokens / contextTotal) * 100 : null,
+        }));
+    }
     if (key === "input" || key === "cacheRead") {
       const column = key === "input" ? "input" : "cacheRead";
       const total = matrix.totals[column];
@@ -315,43 +327,6 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
         </div>
       </div>
 
-      {contextBreakdown && (
-      <div className="session-context-wrap">
-        <div className="session-usage-section-title">{t("session.context.title")}</div>
-        <div className="session-context-table" role="table" aria-label={t("session.context.title")}>
-          <div className="session-context-row is-header" role="row">
-            <span role="columnheader">{t("session.usageItem")}</span>
-            <span role="columnheader" className="is-number">{t("session.usageTokens")}</span>
-            <span role="columnheader" className="is-number">{t("session.context.times")}</span>
-            <span role="columnheader" className="is-number">{t("session.context.share")}</span>
-          </div>
-          {contextRows.map((row) => {
-            const cell = row.cells.context;
-            const share = contextTotal && contextTotal > 0 ? (cell.tokens / contextTotal) * 100 : null;
-            return (
-              <div key={row.key} className="session-context-row" role="row">
-                <span role="cell" className="session-context-label">{t(row.labelKey)}</span>
-                <span role="cell" className="is-number">{cell.tokens > 0 ? cell.tokens.toLocaleString(locale) : "0"}</span>
-                <span role="cell" className="is-number session-context-times">{timeCell(cell.times)}</span>
-                <span role="cell" className="is-number session-context-share">
-                  <span className="session-context-track" aria-hidden="true">
-                    <span style={{ width: `${Math.max(0, Math.min(100, share ?? 0))}%`, background: "var(--accent)" }} />
-                  </span>
-                  <b>{formatSharePercent(share, 1) ?? "—"}</b>
-                </span>
-              </div>
-            );
-          })}
-          <div className="session-context-row session-usage-total" role="row">
-            <span role="cell">{t("session.context.total")}</span>
-            <span role="cell" className="is-number">{contextTotal !== null ? contextTotal.toLocaleString(locale) : "—"}</span>
-            <span role="cell" className="is-number session-context-times">{timeCell(stats.assistantMessages)}</span>
-            <span role="cell" className="is-number">{contextTotal && contextTotal > 0 ? "100%" : "—"}</span>
-          </div>
-        </div>
-      </div>
-      )}
-
       <div className="session-usage-table-wrap">
         <div className={`session-usage-table${hasCost ? "" : " is-no-cost"}`} role="table" aria-label={t("session.usageTitle")}>
           <div className="session-usage-row is-header" role="row">
@@ -362,6 +337,63 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             {hasCost && <span role="columnheader" className="is-number">{t("session.usageItemCost")}</span>}
             {hasCost && <span role="columnheader" className="is-number">{t("session.usageCostShare")}</span>}
           </div>
+          {contextBreakdown && (() => {
+            const expanded = expandedLine === "context";
+            const details = expanded ? detailRows("context") : [];
+            return (
+              <Fragment>
+                <div className="session-usage-row is-expandable" role="row">
+                  <span role="cell" className="session-usage-item">
+                    <button
+                      type="button"
+                      className={`session-usage-item-toggle${expanded ? " is-open" : ""}`}
+                      aria-expanded={expanded}
+                      onClick={() => setExpandedLine((current) => (current === "context" ? null : "context"))}
+                    >
+                      <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <polyline points="3 2 7 5 3 8" />
+                      </svg>
+                      <span>{t("session.context.title")}</span>
+                    </button>
+                  </span>
+                  <span role="cell" className="is-number">{contextTotal !== null ? contextTotal.toLocaleString(locale) : "—"}</span>
+                  <span role="cell" className="is-number session-usage-token-share">—</span>
+                  {hasCost && <span role="cell" className="is-number session-usage-rate">—</span>}
+                  {hasCost && <span role="cell" className="is-number session-usage-cost">—</span>}
+                  {hasCost && <span role="cell" className="is-number session-usage-share">—</span>}
+                </div>
+                {expanded && (
+                  <div className="session-usage-detail" role="row">
+                    <div role="cell" className="session-usage-detail-cell">
+                      <div className="session-usage-detail-title">
+                        {t("session.breakdown.title", { item: t("session.context.title") })}
+                      </div>
+                      {details.length > 0 ? (
+                        <div className="session-usage-detail-rows">
+                          <div className="session-usage-detail-row is-context is-header">
+                            <span>{t("session.usageItem")}</span>
+                            <span className="is-number">{t("session.usageTokens")}</span>
+                            <span className="is-number">{t("session.context.times")}</span>
+                            <span className="is-number">{t("session.context.share")}</span>
+                          </div>
+                          {details.map((detail) => (
+                            <div key={detail.key} className="session-usage-detail-row is-context">
+                              <span>{detail.label}</span>
+                              <span className="is-number">{detail.tokens.toLocaleString(locale)}</span>
+                              <span className="is-number">{timeCell(detail.times)}</span>
+                              <span className="is-number">{formatSharePercent(detail.share, 1) ?? "—"}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="session-usage-detail-empty">—</div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </Fragment>
+            );
+          })()}
           {billRows.map((row) => {
             const expandable = row.key === "input" || row.key === "cacheRead" || row.key === "output";
             const expanded = expandable && expandedLine === row.key;
