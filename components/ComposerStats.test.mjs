@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -70,7 +71,30 @@ test("clicking the stats opens a compact adaptive popover above the composer, wi
   assert.match(popover, /max-width: min\(700px, calc\(100vw - 24px\)\);/);
   assert.doesNotMatch(popover, /max-height:|overflow: auto;/);
   assert.match(popover, /overflow: visible;/);
-  assert.match(sessionInfoCss, /@media \(max-width: 640px\) \{\s*\.composer-stats-popover \{\s*left: auto;\s*right: 0;\s*transform: none;/);
+  assert.match(sessionInfoCss, /\.composer-stats-popover\.is-mobile \{[\s\S]*?padding: 10px;/);
+});
+
+test("on a phone the usage popover is portaled to the body, fixed to the visible viewport and scrolls inside", () => {
+  assert.match(statsSource, /createPortal\(popover, document\.body\)/);
+  assert.match(statsSource, /position: "fixed"/);
+  assert.match(statsSource, /maxHeight: mobilePopoverPos\.maxHeight/);
+  assert.match(statsSource, /overflowY: "auto"/);
+  assert.match(statsSource, /popoverRef\.current && path\.includes\(popoverRef\.current\)/);
+  assert.match(sessionInfoCss, /\.composer-stats-popover\.is-mobile \.session-usage \{\s*width: 100%;/);
+});
+
+test("the phone composer shows the stats strip directly in its bottom row and collapses the model name", () => {
+  const controls = chatInput.slice(chatInput.indexOf('className="chat-input-controls"'));
+  assert.match(controls, /gridTemplateColumns: isMobile \? "auto minmax\(0, 1fr\) auto"/);
+  assert.match(chatInput, /className="composer-stats-mobile"/);
+  const menuStart = controls.indexOf("{isMobile && controlsMenuOpen &&");
+  const statsAt = controls.indexOf("<ComposerStats");
+  assert.ok(statsAt !== -1 && (menuStart === -1 || statsAt < menuStart), "stats renders outside the More menu");
+  assert.match(sessionInfoCss, /\.composer-stats-mobile \{\s*container-type: inline-size;/);
+  assert.match(sessionInfoCss, /@container \(max-width: 175px\) \{[\s\S]*?\.composer-stats-cache \{\s*display: none !important;/);
+  const modelSelector = readFileSync(new URL("./ModelSelector.tsx", import.meta.url), "utf8");
+  assert.match(modelSelector, /const iconOnlyMobile = isMobile && variant === "toolbar";/);
+  assert.match(modelSelector, /\{!iconOnlyMobile && <span[^>]*>\{currentName\}<\/span>\}/);
 });
 
 test("zone C sits between the model selector and the reasoning control under the composer", () => {

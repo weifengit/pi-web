@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useI18n } from "@/hooks/useI18n";
+import { useIsMobile } from "@/hooks/useIsMobile";
 import { useModelPrice } from "@/hooks/useModelPrice";
 import type { ChatContextUsage } from "@/lib/chat-toolbar-feed";
 import type { SessionStatsInfo } from "@/lib/pi-types";
@@ -29,8 +31,16 @@ interface Props {
  */
 export function ComposerStats({ stats, contextUsage, contextBreakdown = null, open = false, onToggle, onClose }: Props) {
   const { t } = useI18n();
+  const isMobile = useIsMobile();
   const price = useModelPrice(stats?.model ?? null);
   const rootRef = useRef<HTMLSpanElement>(null);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const [mobilePopoverPos, setMobilePopoverPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    maxHeight: number;
+  } | null>(null);
 
   const costEstimate = useMemo(() => stats
     ? estimateSessionCost({
@@ -43,11 +53,51 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
       })
     : null, [stats, price.price]);
 
+  // On a phone the popover is portaled to the body and anchored to the visible
+  // viewport above the stats strip, so no overflow-hidden / backdrop-filter
+  // ancestor can clip it and the tall usage panel scrolls instead of running
+  // off the top or left edge.
+  useLayoutEffect(() => {
+    if (!open || !isMobile || !stats) {
+      setMobilePopoverPos(null);
+      return;
+    }
+    const update = () => {
+      const rect = rootRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      const viewport = window.visualViewport;
+      const viewportTop = viewport?.offsetTop ?? 0;
+      const viewportLeft = viewport?.offsetLeft ?? 0;
+      const viewportWidth = viewport?.width ?? window.innerWidth;
+      const viewportHeight = viewport?.height ?? window.innerHeight;
+      const margin = 8;
+      const gap = 10;
+      const top = Math.min(rect.top - gap, viewportTop + viewportHeight - margin);
+      setMobilePopoverPos({
+        top,
+        left: viewportLeft + margin,
+        width: Math.max(0, viewportWidth - margin * 2),
+        maxHeight: Math.max(120, top - viewportTop - margin),
+      });
+    };
+    update();
+    window.addEventListener("resize", update);
+    const viewport = window.visualViewport;
+    viewport?.addEventListener("resize", update);
+    viewport?.addEventListener("scroll", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      viewport?.removeEventListener("resize", update);
+      viewport?.removeEventListener("scroll", update);
+    };
+  }, [open, isMobile, stats]);
+
   useEffect(() => {
     if (!open || !onClose) return;
     const onPointerDown = (event: PointerEvent) => {
-      const root = rootRef.current;
-      if (root && event.composedPath().includes(root)) return;
+      const path = event.composedPath();
+      if (rootRef.current && path.includes(rootRef.current)) return;
+      if (popoverRef.current && path.includes(popoverRef.current)) return;
       onClose();
     };
     const onKeyDown = (event: KeyboardEvent) => {
@@ -107,7 +157,7 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
   const content = (
     <>
       {cacheHitRate && (
-        <span title={`${t("session.cacheHitRate")}: ${cacheHitRate}`} style={{ display: "flex", alignItems: "center", gap: 4 }}>
+        <span className="composer-stats-cache" title={`${t("session.cacheHitRate")}: ${cacheHitRate}`} style={{ display: "flex", alignItems: "center", gap: 4 }}>
           <svg width="12" height="12" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M8.5 5a3.5 3.5 0 1 1-1-2.45" /><polyline points="6.5 1.5 8.5 2.5 7.5 4.5" />
           </svg>
@@ -142,10 +192,10 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
   const style = {
     display: "inline-flex",
     alignItems: "center",
-    gap: 10,
+    gap: isMobile ? 4 : 10,
     height: "100%",
     minWidth: 0,
-    padding: "4px 8px",
+    padding: isMobile ? "0 2px" : "4px 8px",
     overflow: "hidden",
     whiteSpace: "nowrap",
     fontVariantNumeric: "tabular-nums",
@@ -156,11 +206,28 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
     borderRadius: 8,
   } as const;
 
-  const popover = open && stats ? (
+  const popover = open && stats && (!isMobile || mobilePopoverPos) ? (
     <div
-      className="composer-stats-popover motion-open-up"
+      ref={popoverRef}
+      className={`composer-stats-popover motion-open-up${isMobile ? " is-mobile" : ""}`}
       role="dialog"
       aria-label={t("session.usageTitle")}
+      style={isMobile && mobilePopoverPos ? {
+        position: "fixed",
+        top: mobilePopoverPos.top,
+        bottom: "auto",
+        left: mobilePopoverPos.left,
+        right: "auto",
+        width: mobilePopoverPos.width,
+        maxWidth: "none",
+        maxHeight: mobilePopoverPos.maxHeight,
+        transform: "translateY(-100%)",
+        overflowX: "hidden",
+        overflowY: "auto",
+        overscrollBehavior: "contain",
+        WebkitOverflowScrolling: "touch",
+        zIndex: 500,
+      } : undefined}
     >
       <SessionUsagePanel
         stats={stats}
@@ -173,6 +240,9 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
       />
     </div>
   ) : null;
+  const portaledPopover = popover && isMobile && typeof document !== "undefined"
+    ? createPortal(popover, document.body)
+    : popover;
 
   return (
     <span
@@ -198,7 +268,7 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
       ) : (
         <span className="composer-stats" style={style}>{content}</span>
       )}
-      {popover}
+      {portaledPopover}
     </span>
   );
 }

@@ -2761,13 +2761,13 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         {!compact && !dockCompact && <div className="chat-input-controls" style={{
           marginTop: isMobile ? 4 : 8,
           display: isMobile ? "grid" : "flex",
-          gridTemplateColumns: isMobile ? "minmax(0, 1fr) auto" : undefined,
+          gridTemplateColumns: isMobile ? "auto minmax(0, 1fr) auto" : undefined,
           alignItems: "center",
-          gap: 6,
+          gap: isMobile ? 2 : 6,
         }}>
 
           {/* LEFT: attach + model selector (idle) or steer/followup toggle (streaming) */}
-          <div style={{ flex: isMobile ? "1 1 auto" : "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
+          <div style={{ flex: "0 0 auto", minWidth: 0, display: "flex", alignItems: "center", gap: 2 }}>
             <button
               onClick={() => fileInputRef.current?.click()}
              title={t("chat.attachFiles")}
@@ -2812,8 +2812,20 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
             )}
           </div>
 
-          {/* CENTER: usage stats between the model selector and reasoning control */}
-          {!isMobile && (
+          {/* CENTER: usage stats between the model selector and reasoning control.
+              On a phone it stays directly under the chat window, never behind More. */}
+          {isMobile ? (
+            <div className="composer-stats-mobile" style={{ minWidth: 0, height: controlSize, display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden" }}>
+              <ComposerStats
+                stats={sessionStats ?? null}
+                contextUsage={contextUsage ?? null}
+                contextBreakdown={contextBreakdown ?? null}
+                open={sessionStatsOpen}
+                onToggle={onSessionStatsPanelToggle}
+                onClose={onSessionStatsPanelClose}
+              />
+            </div>
+          ) : (
             <div style={{ flex: "1 1 auto", minWidth: 0, height: controlSize, display: "flex", alignItems: "center", justifyContent: "center" }}>
               <ComposerStats
                 stats={sessionStats ?? null}
@@ -2898,16 +2910,6 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
                 backdropFilter: "blur(10px)",
               } : null),
             }}>
-            {isMobile && controlsMenuOpen && (
-              <ComposerStats
-                stats={sessionStats ?? null}
-                contextUsage={contextUsage ?? null}
-                contextBreakdown={contextBreakdown ?? null}
-                open={sessionStatsOpen}
-                onToggle={onSessionStatsPanelToggle}
-                onClose={onSessionStatsPanelClose}
-              />
-            )}
             {onThinkingLevelChange && (
               <div ref={thinkingDropdownRef} style={{ position: "relative" }}>
                 <button

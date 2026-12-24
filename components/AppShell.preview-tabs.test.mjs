@@ -33,6 +33,16 @@ test("the floating dock has return-to-center controls on the ball, small window 
   assert.match(dock, /title=\{t\("chat\.floatingReturnToCenter"\)\}/);
 });
 
+test("the collapsed ball handles touch pointer moves and releases so its drag shield cannot stick", () => {
+  const ball = dock.slice(dock.indexOf("onPointerDown={handleBallPointerDown}"), dock.indexOf("data-floating-chat-return", dock.indexOf("onPointerDown={handleBallPointerDown}")));
+  assert.match(ball, /onPointerMove={handleDragMove}/);
+  assert.match(ball, /onPointerUp={handleDragEnd}/);
+  assert.match(ball, /onPointerCancel={handleDragCancel}/);
+  assert.match(ball, /touchAction: "none"/);
+  assert.match(dock, /window\.addEventListener\("pointerup", finish\)/);
+  assert.match(dock, /window\.addEventListener\("pointercancel", cancel\)/);
+});
+
 test("the maximized chat window can dock on the left or right and remembers the choice", () => {
   assert.match(dock, /data-floating-chat-side=\{floating && maximized \? largeSide : undefined\}/);
   assert.match(dock, /data-floating-chat-side-toggle="true"/);

@@ -926,6 +926,17 @@
 
 /* The composer usage popover: opens from the stats strip above the input,
    adaptive to its content and never the whole window width. */
+.composer-stats-root {
+  max-width: 100%;
+}
+.composer-stats-mobile {
+  container-type: inline-size;
+}
+@container (max-width: 175px) {
+  .composer-stats-cache {
+    display: none !important;
+  }
+}
 .composer-stats-popover {
   position: absolute;
   bottom: calc(100% + 10px);
@@ -1067,13 +1078,14 @@
     font-size: 8px;
   }
 }
-@media (max-width: 640px) {
-  .composer-stats-popover {
-    left: auto;
-    right: 0;
-    transform: none;
-    max-width: calc(100vw - 16px);
-  }
+/* On a phone ComposerStats portals the popover to the body and pins it above the
+   stats strip across the visible viewport, scrolling the tall panel inside. */
+.composer-stats-popover.is-mobile {
+  padding: 10px;
+  border-radius: 12px;
+}
+.composer-stats-popover.is-mobile .session-usage {
+  width: 100%;
 }
 
 

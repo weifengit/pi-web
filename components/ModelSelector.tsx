@@ -126,6 +126,7 @@ export function ModelSelector({
   // pi's /model starts on the scope; Tab on the filter or a tap switches.
   const [showAll, setShowAll] = useState(false);
   const locked = disabled || busy;
+  const iconOnlyMobile = isMobile && variant === "toolbar";
   const listed = showAll ? allOptions : options;
   // Options arrive in pi's /model order (orderSelectorModels()); never re-sort
   // them, or a models.json provider loses the order its file gives (#783).
@@ -210,13 +211,13 @@ export function ModelSelector({
     : {
         display: "flex",
         alignItems: "center",
-        justifyContent: isMobile ? "flex-start" : undefined,
+        justifyContent: iconOnlyMobile ? "center" : isMobile ? "flex-start" : undefined,
         gap: 6,
-        width: isMobile ? "100%" : undefined,
-        maxWidth: isMobile ? "100%" : 220,
+        width: iconOnlyMobile ? 44 : isMobile ? "100%" : undefined,
+        maxWidth: iconOnlyMobile ? 44 : isMobile ? "100%" : 220,
         // As tall as ChatInput's other controls: 44px on a phone.
         height: isMobile ? 44 : 32,
-        padding: isMobile ? "8px 10px" : "8px 12px",
+        padding: iconOnlyMobile ? 0 : isMobile ? "8px 10px" : "8px 12px",
         overflow: "hidden",
         border: "none",
         borderRadius: 9,
@@ -241,7 +242,7 @@ export function ModelSelector({
     <div
       ref={rootRef}
       className={`model-selector is-${variant}${locked ? " is-disabled" : ""}`}
-      style={{ position: "relative", width: variant === "field" || isMobile ? "100%" : undefined, minWidth: 0, flex: variant === "toolbar" && isMobile ? "1 1 auto" : undefined }}
+      style={{ position: "relative", width: variant === "field" || (isMobile && !iconOnlyMobile) ? "100%" : undefined, minWidth: 0, flex: iconOnlyMobile ? "0 0 auto" : undefined }}
       onKeyDown={(event) => {
         if (event.key !== "Escape" || !open) return;
         event.preventDefault();
@@ -252,7 +253,7 @@ export function ModelSelector({
     >
       <button
         type="button"
-        aria-label={ariaLabel}
+        aria-label={ariaLabel ?? (iconOnlyMobile ? currentName : undefined)}
         aria-haspopup="listbox"
         aria-expanded={open}
         aria-busy={busy || undefined}
@@ -297,7 +298,7 @@ export function ModelSelector({
             <line x1="1" y1="9" x2="4" y2="9" /><line x1="1" y1="14" x2="4" y2="14" />
           </svg>
         )}
-        <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentName}</span>
+        {!iconOnlyMobile && <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{currentName}</span>}
         {variant === "field" && (
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-dim)" }}>
             <polyline points="6 9 12 15 18 9" />

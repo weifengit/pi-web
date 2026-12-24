@@ -61,6 +61,7 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
   const { t } = useI18n();
   const dockRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const endDragRef = useRef<(activateBall: boolean) => void>(() => {});
   const positionRef = useRef<FloatingChatPosition>({ x: null, y: null });
   const [position, setPosition] = useState<FloatingChatPosition>({ x: null, y: null });
   // Where the ball sits while collapsed: the window's bottom-right corner at the
@@ -156,8 +157,8 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     setDragging(true);
   };
 
-  const handleDragStart = (event: ReactPointerEvent<HTMLDivElement>) => beginDrag(event, false);
-  const handleBallPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => beginDrag(event, true);
+  const handleDragStart = (event: ReactPointerEvent<HTMLElement>) => beginDrag(event, false);
+  const handleBallPointerDown = (event: ReactPointerEvent<HTMLElement>) => beginDrag(event, true);
 
   const expandFromBall = () => {
     const ball = ballPositionRef.current;
@@ -222,10 +223,34 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     }
     if (drag.moved && !drag.ball) rememberPosition();
   };
+  endDragRef.current = endDrag;
+
+  // Touch pointers keep their capture on the button they started on, even once
+  // the full-window shield is mounted, so a release outside the shield still has
+  // to end the drag; otherwise the shield would stay over the whole page.
+  useEffect(() => {
+    if (!dragging) return;
+    const finish = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      endDragRef.current(true);
+    };
+    const cancel = (event: PointerEvent) => {
+      const drag = dragRef.current;
+      if (!drag || drag.pointerId !== event.pointerId) return;
+      endDragRef.current(false);
+    };
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    return () => {
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+    };
+  }, [dragging]);
 
   // Pointer capture does not survive crossing the preview iframe, so a
   // full-window shield receives the moves until the button is released.
-  const handleDragMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleDragMove = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     if ((event.buttons & 1) === 0) {
@@ -252,13 +277,13 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     }
   };
 
-  const handleDragEnd = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleDragEnd = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     endDrag(true);
   };
 
-  const handleDragCancel = (event: ReactPointerEvent<HTMLDivElement>) => {
+  const handleDragCancel = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag || drag.pointerId !== event.pointerId) return;
     endDrag(false);
@@ -434,6 +459,9 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
           <button
             type="button"
             onPointerDown={handleBallPointerDown}
+            onPointerMove={handleDragMove}
+            onPointerUp={handleDragEnd}
+            onPointerCancel={handleDragCancel}
             onClick={expandFromBall}
             title={t("chat.floatingExpand")}
             aria-label={t("chat.floatingExpand")}
@@ -450,6 +478,8 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
               color: "var(--text)",
               cursor: "pointer",
               boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+              touchAction: "none",
+              userSelect: "none",
             }}
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
