@@ -30,14 +30,20 @@ test("the title takes the free space and cuts itself, never pushing the cells af
   // padding and the cut, so a bar with no room for text costs the cells after it nothing.
   assert.match(title, /flex: 1, minWidth: 0/);
   assert.match(title, /alignSelf: "stretch", display: "flex", alignItems: "center", overflow: "hidden"/);
-  assert.match(title, /minWidth: 0,\s*padding: "0 12px",/);
+  assert.match(title, /padding: hasPreview \? "0 12px 0 4px" : "0 12px",/);
   assert.match(title, /overflow: "hidden",/);
   assert.match(title, /textOverflow: "ellipsis",/);
   assert.match(title, /whiteSpace: "nowrap",/);
   // The whole title stays readable where the cut hides it.
   assert.match(title, /title=\{title\}/);
-  // It is text, not a control: nothing to click, nothing to focus.
-  assert.doesNotMatch(title, /<button|onClick|role=|tabIndex/);
+  // The title text stays plain; only the preview-mode return button is a control.
+  assert.match(title, /const hasPreview = activePreviewTab !== null;/);
+  assert.match(title, /\{hasPreview && \(\s*<button/);
+  assert.match(title, /data-top-bar-return-to-chat="true"/);
+  assert.match(title, /onClick=\{returnToChatCenter\}/);
+  assert.match(title, /title=\{translate\("chat\.floatingReturnToCenter"\)\}/);
+  assert.match(title, /aria-label=\{translate\("chat\.floatingReturnToCenter"\)\}/);
+  assert.match(title, /<span\s+className="top-bar-session-title"/);
 });
 
 test("the desktop bar shows A, B, D then E in that order", () => {

@@ -2624,15 +2624,53 @@ export function AppShell() {
   const renderTopBarSessionTitle = () => {
     if (isMobile) return null;
     const title = selectedSession ? sessionRowTitle(selectedSession) : "";
+    const hasPreview = activePreviewTab !== null;
     return (
       <span style={{ flex: 1, minWidth: 0, alignSelf: "stretch", display: "flex", alignItems: "center", overflow: "hidden" }}>
+        {hasPreview && (
+          <button
+            type="button"
+            data-top-bar-return-to-chat="true"
+            onClick={returnToChatCenter}
+            title={translate("chat.floatingReturnToCenter")}
+            aria-label={translate("chat.floatingReturnToCenter")}
+            style={{
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center",
+              flexShrink: 0,
+              width: 24,
+              height: 24,
+              marginLeft: 6,
+              padding: 0,
+              border: "none",
+              borderRadius: 6,
+              background: "none",
+              color: "var(--text-muted)",
+              cursor: "pointer",
+            }}
+            onMouseEnter={(event) => {
+              event.currentTarget.style.background = "var(--bg-hover)";
+              event.currentTarget.style.color = "var(--text)";
+            }}
+            onMouseLeave={(event) => {
+              event.currentTarget.style.background = "none";
+              event.currentTarget.style.color = "var(--text-muted)";
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <line x1="19" y1="12" x2="5" y2="12" />
+              <polyline points="12 19 5 12 12 5" />
+            </svg>
+          </button>
+        )}
         {title && (
           <span
             className="top-bar-session-title"
             title={title}
             style={{
               minWidth: 0,
-              padding: "0 12px",
+              padding: hasPreview ? "0 12px 0 4px" : "0 12px",
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
