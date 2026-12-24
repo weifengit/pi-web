@@ -2554,7 +2554,6 @@ pre, code {
 
 .file-diff-split-side {
   min-width: 0;
-  overflow: hidden;
   will-change: transform;
 }
 
