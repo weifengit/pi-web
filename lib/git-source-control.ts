@@ -2,6 +2,8 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { projectGitEnvironment, readOnlyGitEnvironment } from "./git-environment";
+import { commitFileStatus, parseGitNameStatusZ, parseGitNumstatZ } from "./git-status";
+import type { GitCommitDetail, GitCommitFile } from "./git-types";
 import { resolveExistingPath } from "./paths";
 
 const execFileAsync = promisify(execFile);
@@ -30,6 +32,11 @@ export interface GitOverview {
   ahead: number;
   behind: number;
   commits: GitCommitSummary[];
+}
+
+/** Git SHA-1/SHA-256 hex prefix; the range keeps `rev-parse` from seeing an option or revision suffix. */
+export function isValidCommitHash(hash: string): boolean {
+  return /^[0-9a-f]{4,64}$/i.test(hash);
 }
 
 export type GitOpAction = "stage" | "unstage" | "commit" | "switchBranch" | "createBranch" | "fetch" | "pull" | "push" | "sync";
@@ -159,6 +166,38 @@ async function requireRepo(cwd: string): Promise<string> {
   const root = await repositoryRoot(cwd);
   if (!root) throw new GitOperationError("Not a git repository");
   return root;
+}
+
+/** Files changed by one commit (its first parent), with per-file line counts when git reports them. */
+export async function getGitCommit(cwd: string, hash: string): Promise<GitCommitDetail> {
+  const candidate = hash.trim();
+  if (!isValidCommitHash(candidate)) throw new GitOperationError("Invalid commit hash");
+  const root = await requireRepo(cwd);
+  let fullHash: string;
+  try {
+    fullHash = (await git(root, ["rev-parse", "--verify", `${candidate}^{commit}`])).trim();
+  } catch {
+    throw new GitOperationError("Unknown commit");
+  }
+  const [statusRaw, numstatRaw] = await Promise.all([
+    git(root, ["show", "--no-ext-diff", "--format=", "--name-status", "-z", "-M", fullHash]),
+    git(root, ["show", "--no-ext-diff", "--format=", "--numstat", "-z", "-M", fullHash]),
+  ]);
+  const numstat = parseGitNumstatZ(numstatRaw);
+  const files: GitCommitFile[] = parseGitNameStatusZ(statusRaw).map((entry) => {
+    const stats = numstat.get(entry.path);
+    return {
+      filePath: path.join(root, entry.path),
+      ...(entry.originalPath ? { oldFilePath: path.join(root, entry.originalPath) } : {}),
+      path: entry.path,
+      status: commitFileStatus(entry.code),
+      code: entry.code,
+      ...(stats?.additions === undefined ? {} : { additions: stats.additions }),
+      ...(stats?.deletions === undefined ? {} : { deletions: stats.deletions }),
+      ...(stats?.binary ? { binary: true } : {}),
+    };
+  });
+  return { hash: fullHash, shortHash: fullHash.slice(0, 7), files };
 }
 
 async function statusPaths(root: string, repositoryRootDir: string, paths: readonly string[] | undefined): Promise<string[]> {

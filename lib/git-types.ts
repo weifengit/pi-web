@@ -27,3 +27,23 @@ export interface GitFileDiffResponse {
   status?: GitFileStatusKind;
   patch?: string;
 }
+
+export interface GitCommitFile {
+  /** Absolute path of the file's new name in the repository. */
+  filePath: string;
+  /** Absolute path of the old name when the commit renamed or copied the file. */
+  oldFilePath?: string;
+  /** Repo-relative path of the file's new name, as git printed it. */
+  path: string;
+  status: GitFileStatusKind;
+  code: "M" | "A" | "D" | "R" | "C";
+  additions?: number;
+  deletions?: number;
+  binary?: boolean;
+}
+
+export interface GitCommitDetail {
+  hash: string;
+  shortHash: string;
+  files: GitCommitFile[];
+}

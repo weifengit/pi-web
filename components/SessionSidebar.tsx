@@ -271,7 +271,7 @@ interface Props {
     projectRoot?: string | null,
     projectKey?: string | null,
   ) => void;
-  onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget }) => void;
+  onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget; commit?: string }) => void;
   /** The explorer moved or renamed an entry (lexical paths, as tabs hold them). */
   onFileEntryMoved?: (from: string, to: string) => void;
   onFileEntryDeleted?: (path: string) => void;
@@ -3005,7 +3005,7 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           <GitPanel
             cwd={explorerCwd}
             refreshKey={explorerKey}
-            onOpenFile={(filePath) => onOpenFile?.(filePath, filePath.split(/[\\/]/).pop() ?? filePath, { modeHint: "diff" })}
+            onOpenFile={(filePath, options) => onOpenFile?.(filePath, filePath.split(/[\\/]/).pop() ?? filePath, { modeHint: "diff", ...(options?.commit ? { commit: options.commit } : {}) })}
           />
         </div>
       )}

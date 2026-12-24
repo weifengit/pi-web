@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { lstatSync } from "fs";
 import path from "path";
 import { getAllowedFileRoots, isExistingFilePathAllowed, isFilePathAllowed, isWindowsAbsolutePath } from "@/lib/file-access";
-import { getGitFileDiff } from "@/lib/git-changes";
+import { getGitCommitFileDiff, getGitFileDiff } from "@/lib/git-changes";
+import { isValidCommitHash } from "@/lib/git-source-control";
 import { hasParentDirectorySegment } from "@/lib/path-security";
 import { errorMessage } from "@/lib/errors";
 
@@ -46,6 +47,11 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Access denied" }, { status: 403 });
     }
 
+    const commit = request.nextUrl.searchParams.get("commit") ?? "";
+    if (commit) {
+      if (!isValidCommitHash(commit)) return NextResponse.json({ error: "Invalid commit hash" }, { status: 400 });
+      return NextResponse.json(await getGitCommitFileDiff(cwd, filePath, commit));
+    }
     return NextResponse.json(await getGitFileDiff(cwd, filePath));
   } catch (error) {
     return NextResponse.json({ error: errorMessage(error) }, { status: 500 });

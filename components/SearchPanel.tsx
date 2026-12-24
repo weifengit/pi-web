@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { errorMessage } from "@/lib/errors";
 import { getFileName, joinFilePath, normalizeFilePathSlashes } from "@/lib/file-paths";
@@ -37,36 +37,8 @@ interface Props {
   refreshKey?: number;
 }
 
-const inputStyle: CSSProperties = {
-  width: "100%",
-  boxSizing: "border-box",
-  height: 28,
-  padding: "0 8px",
-  border: "1px solid var(--border)",
-  borderRadius: 5,
-  outline: "none",
-  background: "var(--bg)",
-  color: "var(--text)",
-  fontSize: 12,
-  fontFamily: "inherit",
-};
-
-const toggleStyle = (active: boolean): CSSProperties => ({
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  minWidth: 24,
-  height: 24,
-  padding: "0 5px",
-  border: "1px solid transparent",
-  borderRadius: 4,
-  background: active ? "var(--bg-selected)" : "transparent",
-  color: active ? "var(--accent)" : "var(--text-muted)",
-  cursor: "pointer",
-  fontSize: 11,
-  fontFamily: "var(--font-mono)",
-  lineHeight: 1,
-});
+const SEARCH_HISTORY_KEY = "pi-web-workspace-search-history";
+const SEARCH_HISTORY_LIMIT = 12;
 
 function HighlightedLine({ text, ranges }: { text: string; ranges: SearchRange[] }) {
   const parts: Array<{ text: string; highlight: boolean }> = [];
@@ -104,6 +76,7 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
   const [matchCase, setMatchCase] = useState(false);
   const [wholeWord, setWholeWord] = useState(false);
   const [regexMode, setRegexMode] = useState(false);
+  const [showReplace, setShowReplace] = useState(false);
   const [showFilters, setShowFilters] = useState(false);
   const [include, setInclude] = useState("");
   const [exclude, setExclude] = useState("");
@@ -115,6 +88,58 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
   const [replaceMessage, setReplaceMessage] = useState<string | null>(null);
   const [replaceError, setReplaceError] = useState<string | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
+  const [history, setHistory] = useState<string[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const replaceInputRef = useRef<HTMLInputElement>(null);
+  const queryRowRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      const stored = window.localStorage.getItem(SEARCH_HISTORY_KEY);
+      if (!stored) return;
+      const parsed: unknown = JSON.parse(stored);
+      if (!Array.isArray(parsed)) return;
+      setHistory(parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0).slice(0, SEARCH_HISTORY_LIMIT));
+    } catch {
+      // A blocked or damaged storage only disables recent searches.
+    }
+  }, []);
+
+  const rememberQuery = useCallback((text: string) => {
+    const term = text.trim();
+    if (!term) return;
+    setHistory((previous) => {
+      const next = [term, ...previous.filter((item) => item !== term)].slice(0, SEARCH_HISTORY_LIMIT);
+      try {
+        window.localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // Storage may be unavailable in private mode; the in-memory list still works.
+      }
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    if (!showReplace) return;
+    replaceInputRef.current?.focus();
+  }, [showReplace]);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onPointer = (event: PointerEvent) => {
+      if (queryRowRef.current?.contains(event.target as Node)) return;
+      setHistoryOpen(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setHistoryOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer, true);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("pointerdown", onPointer, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [historyOpen]);
 
   useEffect(() => {
     if (!cwd || !query) {
@@ -181,6 +206,7 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
       });
       const data = await response.json().catch(() => ({})) as { replacedFiles?: string[]; replacedMatches?: number; error?: string };
       if (!response.ok) throw new Error(data.error ?? `HTTP ${response.status}`);
+      rememberQuery(query);
       setReplaceMessage(t("search.replacedCount", {
         files: data.replacedFiles?.length ?? 0,
         matches: data.replacedMatches ?? 0,
@@ -191,7 +217,7 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
     } finally {
       setReplacing(false);
     }
-  }, [cwd, query, replacement, matchCase, wholeWord, regexMode, include, exclude, replacing, t]);
+  }, [cwd, query, replacement, matchCase, wholeWord, regexMode, include, exclude, replacing, t, rememberQuery]);
 
   const toggleFile = useCallback((filePath: string) => {
     setCollapsed((prev) => {
@@ -203,9 +229,10 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
   }, []);
 
   const openMatch = useCallback((filePath: string, line: number) => {
+    rememberQuery(query);
     const fullPath = normalizeFilePathSlashes(joinFilePath(cwd ?? "", filePath));
     onOpenFile?.(fullPath, getFileName(fullPath), { target: { lines: { start: line, end: line } } });
-  }, [cwd, onOpenFile]);
+  }, [cwd, onOpenFile, query, rememberQuery]);
 
   const files = useMemo(() => results?.files ?? [], [results]);
   const displayError = error === "Invalid regular expression" ? t("search.invalidRegex") : error;
@@ -216,107 +243,151 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0, fontSize: 12 }}>
-      <div style={{ padding: "8px 8px 6px", borderBottom: "1px solid var(--border)", flexShrink: 0 }}>
-        {/* Search query */}
-        <div style={{ position: "relative" }}>
-          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-dim)", pointerEvents: "none" }}>
-            <circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" />
-          </svg>
-          <input
-            id="workspace-search-input"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter" && !event.shiftKey) setReloadTick((tick) => tick + 1);
-            }}
-            placeholder={t("search.placeholder")}
-            aria-label={t("search.placeholder")}
-            spellCheck={false}
-            style={{ ...inputStyle, padding: "0 24px 0 26px", fontFamily: "var(--font-mono)", fontSize: 11 }}
-          />
-          {query && (
+      <div className="workspace-search-header">
+        <div ref={queryRowRef} className="workspace-search-query-row">
+          <div className="workspace-search-box">
             <button
               type="button"
-              onClick={() => setQuery("")}
-              title={t("sidebar.clearSearch")}
-              aria-label={t("sidebar.clearSearch")}
-              style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", display: "flex", alignItems: "center", justifyContent: "center", width: 18, height: 18, padding: 0, border: "none", borderRadius: 4, background: "none", color: "var(--text-dim)", cursor: "pointer" }}
+              className="workspace-search-icon-button"
+              onClick={() => setShowReplace((value) => !value)}
+              aria-expanded={showReplace}
+              aria-controls="workspace-search-replace"
+              title={t("search.toggleReplace")}
+              aria-label={t("search.toggleReplace")}
             >
-              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+              <svg className={`workspace-search-chevron${showReplace ? " is-open" : ""}`} width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="m9 6 6 6-6 6" />
               </svg>
             </button>
+            <button
+              type="button"
+              className="workspace-search-icon-button"
+              onClick={() => setHistoryOpen((value) => !value)}
+              disabled={history.length === 0}
+              aria-haspopup="listbox"
+              aria-expanded={historyOpen}
+              title={t("search.history")}
+              aria-label={t("search.history")}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 2.6-6.4" /><polyline points="3 4 3 9 8 9" /><path d="M12 7v5l3 2" />
+              </svg>
+            </button>
+            <input
+              id="workspace-search-input"
+              className="workspace-search-input"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  rememberQuery(query);
+                  setReloadTick((tick) => tick + 1);
+                }
+              }}
+              placeholder={t("search.placeholder")}
+              aria-label={t("search.placeholder")}
+              spellCheck={false}
+            />
+            {query && (
+              <button
+                type="button"
+                className="workspace-search-clear"
+                onClick={() => setQuery("")}
+                title={t("sidebar.clearSearch")}
+                aria-label={t("sidebar.clearSearch")}
+              >
+                <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+                </svg>
+              </button>
+            )}
+            <div className="workspace-search-options">
+              <button type="button" className={`workspace-search-toggle${matchCase ? " is-active" : ""}`} onClick={() => setMatchCase((value) => !value)} aria-pressed={matchCase} title={t("search.matchCase")} aria-label={t("search.matchCase")}>Aa</button>
+              <button type="button" className={`workspace-search-toggle${wholeWord ? " is-active" : ""}`} onClick={() => setWholeWord((value) => !value)} aria-pressed={wholeWord} title={t("search.wholeWord")} aria-label={t("search.wholeWord")}><span className="workspace-search-toggle-underline">ab</span></button>
+              <button type="button" className={`workspace-search-toggle${regexMode ? " is-active" : ""}`} onClick={() => setRegexMode((value) => !value)} aria-pressed={regexMode} title={t("search.regex")} aria-label={t("search.regex")}>.*</button>
+              <button
+                type="button"
+                className={`workspace-search-toggle${showFilters ? " is-active" : ""}`}
+                onClick={() => setShowFilters((value) => !value)}
+                aria-pressed={showFilters}
+                aria-expanded={showFilters}
+                title={t("search.filters")}
+                aria-label={t("search.filters")}
+              >
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <polygon points="3 4 21 4 14 12.5 14 20 10 18 10 12.5 3 4" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          {historyOpen && history.length > 0 && (
+            <div className="workspace-search-history-menu" role="listbox" aria-label={t("search.history")}>
+              {history.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  className="workspace-search-history-item"
+                  onClick={() => {
+                    setQuery(item);
+                    setHistoryOpen(false);
+                  }}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
           )}
         </div>
 
-        {/* Replace */}
-        <div style={{ display: "flex", alignItems: "center", gap: 4, marginTop: 6 }}>
-          <input
-            value={replacement}
-            onChange={(event) => setReplacement(event.target.value)}
-            placeholder={t("search.replacePlaceholder")}
-            aria-label={t("search.replacePlaceholder")}
-            spellCheck={false}
-            style={{ ...inputStyle, flex: 1, minWidth: 0, fontFamily: "var(--font-mono)", fontSize: 11 }}
-          />
-          <button
-            type="button"
-            onClick={() => void replaceAll()}
-            disabled={!query.trim() || replacing}
-            title={t("search.replaceAll")}
-            aria-label={t("search.replaceAll")}
-            style={{
-              display: "flex", alignItems: "center", justifyContent: "center", width: 30, height: 28,
-              flexShrink: 0, padding: 0, border: "1px solid var(--border)", borderRadius: 5,
-              background: "var(--bg)", color: "var(--text)", cursor: !query.trim() || replacing ? "default" : "pointer",
-              opacity: !query.trim() || replacing ? 0.5 : 1,
-            }}
-          >
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M4 7h11a4 4 0 0 1 0 8H9" /><polyline points="12 12 9 15 12 18" />
-              <path d="M6 21h13" />
-            </svg>
-          </button>
-        </div>
-
-        {/* Match options */}
-        <div style={{ display: "flex", alignItems: "center", gap: 2, marginTop: 6 }}>
-          <button type="button" onClick={() => setMatchCase((value) => !value)} aria-pressed={matchCase} title={t("search.matchCase")} aria-label={t("search.matchCase")} style={toggleStyle(matchCase)}>Aa</button>
-          <button type="button" onClick={() => setWholeWord((value) => !value)} aria-pressed={wholeWord} title={t("search.wholeWord")} aria-label={t("search.wholeWord")} style={{ ...toggleStyle(wholeWord), textDecoration: wholeWord ? "underline" : "underline", textUnderlineOffset: 2 }}>ab</button>
-          <button type="button" onClick={() => setRegexMode((value) => !value)} aria-pressed={regexMode} title={t("search.regex")} aria-label={t("search.regex")} style={toggleStyle(regexMode)}>.*</button>
-          <span style={{ flex: 1 }} />
-          <button
-            type="button"
-            onClick={() => setShowFilters((value) => !value)}
-            aria-pressed={showFilters}
-            aria-expanded={showFilters}
-            title={t("search.filters")}
-            aria-label={t("search.filters")}
-            style={toggleStyle(showFilters)}
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <polygon points="3 4 21 4 14 12.5 14 20 10 18 10 12.5 3 4" />
-            </svg>
-          </button>
-        </div>
+        {/* Replace appears when the arrow left of the search box is opened. */}
+        {showReplace && (
+          <div id="workspace-search-replace" className="workspace-search-replace-row">
+            <div className="workspace-search-box">
+              <input
+                ref={replaceInputRef}
+                className="workspace-search-input"
+                value={replacement}
+                onChange={(event) => setReplacement(event.target.value)}
+                placeholder={t("search.replacePlaceholder")}
+                aria-label={t("search.replacePlaceholder")}
+                spellCheck={false}
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => void replaceAll()}
+              disabled={!query.trim() || replacing}
+              title={t("search.replaceAll")}
+              aria-label={t("search.replaceAll")}
+              className="workspace-search-replace-all"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M4 7h11a4 4 0 0 1 0 8H9" /><polyline points="12 12 9 15 12 18" />
+                <path d="M6 21h13" />
+              </svg>
+            </button>
+          </div>
+        )}
 
         {showFilters && (
-          <div style={{ display: "flex", flexDirection: "column", gap: 4, marginTop: 6 }}>
+          <div className="workspace-search-filters">
             <input
+              className="workspace-search-field"
               value={include}
               onChange={(event) => setInclude(event.target.value)}
               placeholder={t("search.includePlaceholder")}
               aria-label={t("search.includePlaceholder")}
               spellCheck={false}
-              style={{ ...inputStyle, fontFamily: "var(--font-mono)", fontSize: 11 }}
             />
             <input
+              className="workspace-search-field"
               value={exclude}
               onChange={(event) => setExclude(event.target.value)}
               placeholder={t("search.excludePlaceholder")}
               aria-label={t("search.excludePlaceholder")}
               spellCheck={false}
-              style={{ ...inputStyle, fontFamily: "var(--font-mono)", fontSize: 11 }}
             />
           </div>
         )}
@@ -364,7 +435,7 @@ export function SearchPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
                     title={file.path}
                     style={{
                       display: "flex", alignItems: "center", gap: 5, width: "100%",
-                      padding: "4px 8px 4px 6px", border: "none", background: "transparent",
+                      padding: "4px 9px 4px 8px", border: "none", background: "transparent",
                       color: "var(--text)", cursor: "pointer", fontSize: 12, textAlign: "left",
                     }}
                     onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; }}

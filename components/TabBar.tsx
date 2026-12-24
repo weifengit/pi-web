@@ -15,6 +15,8 @@ export interface Tab {
   kind?: "terminal" | "agent" | "side" | "extension" | "preview" | "chat-search";
   closing?: boolean;
   sourceSessionId?: string | null;
+  /** Historical commit whose file diff this tab shows instead of the working tree's. */
+  commit?: string;
   initialDisplayMode?: FileViewerDisplayMode;
   /** PDF page requested by the link that opened this tab (`#page=N`). */
   page?: number;

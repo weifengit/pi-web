@@ -3,13 +3,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { formatRelativeTime } from "@/lib/i18n/format";
-import type { GitFileStatus, GitStatusResponse } from "@/lib/git-types";
+import type { GitCommitDetail, GitCommitFile, GitFileStatus, GitStatusResponse } from "@/lib/git-types";
 import type { GitOverview, GitOpAction } from "@/lib/git-source-control";
 
 interface Props {
   cwd: string | null;
   /** Opens a changed file's diff in the right panel (existing file tab with diff mode). */
-  onOpenFile: (filePath: string) => void;
+  onOpenFile: (filePath: string, options?: { commit?: string }) => void;
   refreshKey?: number;
 }
 
@@ -89,10 +89,42 @@ export function GitPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
   const [newBranchOpen, setNewBranchOpen] = useState(false);
   const [newBranchName, setNewBranchName] = useState("");
   const [reloadTick, setReloadTick] = useState(0);
+  const [expandedCommits, setExpandedCommits] = useState<Set<string>>(() => new Set());
+  const [commitFiles, setCommitFiles] = useState<Record<string, { loading: boolean; files: GitCommitFile[]; error?: string }>>({});
   const branchBoxRef = useRef<HTMLDivElement>(null);
   const messageRef = useRef<HTMLTextAreaElement>(null);
 
   const refresh = useCallback(() => setReloadTick((tick) => tick + 1), []);
+
+  useEffect(() => {
+    setExpandedCommits(new Set());
+    setCommitFiles({});
+  }, [cwd]);
+
+  const toggleCommit = useCallback((hash: string) => {
+    const opening = !expandedCommits.has(hash);
+    setExpandedCommits((prev) => {
+      const next = new Set(prev);
+      if (next.has(hash)) next.delete(hash);
+      else next.add(hash);
+      return next;
+    });
+    const cached = commitFiles[hash];
+    if (!opening || !cwd || (cached && !cached.error)) return;
+    setCommitFiles((prev) => ({ ...prev, [hash]: { loading: true, files: [] } }));
+    const params = new URLSearchParams({ cwd, hash });
+    fetch(`/api/git/commit?${params.toString()}`, { cache: "no-store" })
+      .then(async (response) => {
+        const body = await response.json().catch(() => ({})) as Partial<GitCommitDetail> & { error?: string };
+        if (!response.ok) throw new Error(body.error ?? `HTTP ${response.status}`);
+        return body as GitCommitDetail;
+      })
+      .then((detail) => setCommitFiles((prev) => ({ ...prev, [hash]: { loading: false, files: detail.files ?? [] } })))
+      .catch((failure) => setCommitFiles((prev) => ({
+        ...prev,
+        [hash]: { loading: false, files: [], error: failure instanceof Error ? failure.message : String(failure) },
+      })));
+  }, [commitFiles, cwd, expandedCommits]);
 
   useEffect(() => {
     if (!cwd) {
@@ -417,31 +449,101 @@ export function GitPanel({ cwd, onOpenFile, refreshKey = 0 }: Props) {
             {overview.commits.length === 0 ? (
               <div style={{ padding: "6px 10px", color: "var(--text-dim)", fontSize: 11 }}>{t("git.noCommits")}</div>
             ) : (
-              overview.commits.map((commit, index) => (
-                <div key={commit.hash} title={`${commit.shortHash} · ${commit.author}\n${commit.subject}`} style={{ display: "flex", alignItems: "flex-start", gap: 6, padding: "3px 10px 3px 12px" }}>
-                  <span aria-hidden="true" style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 10, flexShrink: 0, alignSelf: "stretch" }}>
-                    <span style={{ width: 2, flex: 1, background: index === 0 ? "transparent" : "var(--border)", minHeight: 4 }} />
-                    <span style={{ width: index === 0 ? 8 : 6, height: index === 0 ? 8 : 6, borderRadius: "50%", border: `1.5px solid ${index === 0 ? "var(--accent)" : "var(--text-dim)"}`, background: index === 0 ? "var(--accent)" : "var(--bg)", flexShrink: 0 }} />
-                    <span style={{ width: 2, flex: 1, background: "var(--border)", minHeight: 4 }} />
-                  </span>
-                  <span style={{ minWidth: 0, flex: 1 }}>
-                    <span style={{ display: "block", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)", fontSize: 11.5 }}>{commit.subject}</span>
-                    <span style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", marginTop: 1 }}>
-                      {commit.refs.map((ref) => (
-                        <span key={ref} style={{ padding: "0 5px", borderRadius: 999, fontSize: 10, lineHeight: "15px", background: "var(--bg-hover)", color: "var(--text-muted)", whiteSpace: "nowrap" }}>
-                          {ref.replace(/^HEAD -> /, "")}
+              overview.commits.map((commit, index) => {
+                const expanded = expandedCommits.has(commit.hash);
+                const detail = commitFiles[commit.hash];
+                return (
+                  <div key={commit.hash}>
+                    <button
+                      type="button"
+                      onClick={() => toggleCommit(commit.hash)}
+                      aria-expanded={expanded}
+                      aria-label={`${commit.subject} (${commit.shortHash})`}
+                      title={`${commit.shortHash} · ${commit.author}\n${commit.subject}`}
+                      style={{
+                        display: "flex", alignItems: "flex-start", gap: 6, width: "100%",
+                        padding: "3px 10px 3px 8px", border: "none", background: "transparent",
+                        color: "var(--text)", cursor: "pointer", fontSize: 12, textAlign: "left",
+                      }}
+                      onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; }}
+                      onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
+                    >
+                      <span aria-hidden="true" style={{ display: "flex", flexDirection: "column", alignItems: "center", width: 10, flexShrink: 0, alignSelf: "stretch" }}>
+                        <span style={{ width: 2, flex: 1, background: index === 0 ? "transparent" : "var(--border)", minHeight: 4 }} />
+                        <span style={{ width: index === 0 ? 8 : 6, height: index === 0 ? 8 : 6, borderRadius: "50%", border: `1.5px solid ${index === 0 ? "var(--accent)" : "var(--text-dim)"}`, background: index === 0 ? "var(--accent)" : "var(--bg)", flexShrink: 0 }} />
+                        <span style={{ width: 2, flex: 1, background: "var(--border)", minHeight: 4 }} />
+                      </span>
+                      <span style={{ minWidth: 0, flex: 1 }}>
+                        <span style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                          <svg width="9" height="9" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, color: "var(--text-dim)", transform: expanded ? "rotate(90deg)" : "none", transition: "transform 120ms ease-out" }}>
+                            <path d="m9 6 6 6-6 6" />
+                          </svg>
+                          <span style={{ minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", color: "var(--text)", fontSize: 11.5 }}>{commit.subject}</span>
                         </span>
-                      ))}
-                      <span style={{ color: "var(--text-dim)", fontSize: 10.5 }}>{formatRelativeTime(commit.date, locale)}</span>
-                    </span>
-                  </span>
-                </div>
-              ))
+                        <span style={{ display: "flex", alignItems: "center", gap: 4, flexWrap: "wrap", marginTop: 1 }}>
+                          {commit.refs.map((ref) => (
+                            <span key={ref} style={{ padding: "0 5px", borderRadius: 999, fontSize: 10, lineHeight: "15px", background: "var(--bg-hover)", color: "var(--text-muted)", whiteSpace: "nowrap" }}>
+                              {ref.replace(/^HEAD -> /, "")}
+                            </span>
+                          ))}
+                          <span style={{ color: "var(--text-dim)", fontSize: 10.5 }}>{formatRelativeTime(commit.date, locale)}</span>
+                        </span>
+                      </span>
+                    </button>
+                    {expanded && (
+                      <div style={{ display: "flex", flexDirection: "column", gap: 1, padding: "1px 8px 6px 26px" }}>
+                        {detail?.loading && (
+                          <div role="status" style={{ padding: "2px 4px", color: "var(--text-dim)", fontSize: 11 }}>{t("i18n.loading")}</div>
+                        )}
+                        {detail?.error && (
+                          <div role="alert" style={{ padding: "2px 4px", color: "var(--danger)", fontSize: 11, lineHeight: 1.4, wordBreak: "break-word" }}>{detail.error}</div>
+                        )}
+                        {detail && !detail.loading && !detail.error && detail.files.length === 0 && (
+                          <div style={{ padding: "2px 4px", color: "var(--text-dim)", fontSize: 11 }}>{t("git.noCommitFiles")}</div>
+                        )}
+                        {detail?.files.map((file) => (
+                          <CommitFileRow key={`${file.code}:${file.filePath}`} file={file} label={relativeLabel(file.filePath, base)} onOpen={() => onOpenFile(file.filePath, { commit: commit.hash })} />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
           </div>
         )}
       </div>
     </div>
+  );
+}
+
+function CommitFileRow({ file, label, onOpen }: { file: GitCommitFile; label: string; onOpen: () => void }) {
+  const hasStats = !file.binary && (file.additions !== undefined || file.deletions !== undefined);
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      title={file.oldFilePath ? `${file.oldFilePath} → ${file.filePath}` : file.path}
+      aria-label={`${label} (${file.code})`}
+      style={{
+        display: "flex", alignItems: "center", gap: 5, width: "100%", minWidth: 0,
+        padding: "3px 5px", border: "none", borderRadius: 4, background: "transparent",
+        color: "var(--text)", cursor: "pointer", fontSize: 11.5, textAlign: "left",
+      }}
+      onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; }}
+      onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
+    >
+      <span style={{ width: 12, textAlign: "center", flexShrink: 0, color: STATUS_COLORS[file.code], fontWeight: 700, fontSize: 11 }}>
+        {STATUS_LETTERS[file.code]}
+      </span>
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
+      {hasStats && (
+        <span style={{ display: "flex", gap: 4, flexShrink: 0, fontSize: 10.5, fontVariantNumeric: "tabular-nums" }}>
+          {file.additions !== undefined && <span style={{ color: "var(--success)" }}>+{file.additions}</span>}
+          {file.deletions !== undefined && <span style={{ color: "var(--danger)" }}>-{file.deletions}</span>}
+        </span>
+      )}
+    </button>
   );
 }
 

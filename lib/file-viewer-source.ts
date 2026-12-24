@@ -1,7 +1,8 @@
 import type { CSSProperties } from "react";
 import { isDelimitedTablePath } from "./delimited-table";
 import type { FileLineRange } from "./file-links";
-import { HTML_PREVIEW_MAX_BYTES } from "./file-types";
+import { EXT_TO_LANGUAGE } from "./file-languages";
+import { getFileExt, HTML_PREVIEW_MAX_BYTES } from "./file-types";
 import type { FileViewerDisplayMode } from "./file-viewer-state";
 
 // What the text file viewer (components/FileViewer.tsx) shows for a loaded
@@ -109,7 +110,7 @@ export function fileSourceView({ data, filePath, displayMode, hasGitDiff, isDele
 }) {
   const isBinary = data?.binary === true;
   const isDelimitedTable = !isBinary && isDelimitedTablePath(filePath);
-  const language = data?.language ?? "text";
+  const language = data?.language ?? EXT_TO_LANGUAGE[getFileExt(filePath)] ?? "text";
   const isHtml = !isBinary && language === "html";
   const isMarkdown = !isBinary && language === "markdown";
   const hasPreview = fileHasPreview(data, isHtml, isMarkdown, isDelimitedTable);

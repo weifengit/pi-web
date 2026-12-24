@@ -520,3 +520,53 @@ test("a tracked file turned into a link is not shown as its target's diff", asyn
 
   assert.deepEqual(await diffOf(root, path.join(root, "turned.txt")), { supported: false });
 });
+
+function commitRequest(cwd, filePath, hash) {
+  const url = new URL("http://localhost/api/git/diff");
+  url.searchParams.set("cwd", cwd);
+  url.searchParams.set("path", filePath);
+  url.searchParams.set("commit", hash);
+  return GET(new NextRequest(url));
+}
+
+test("a historical commit's file diff reads that commit, including renames and deleted files", async () => {
+  const root = fixture();
+  const filePath = path.join(root, "app.txt");
+  const renamedFrom = path.join(root, "old.txt");
+  const renamedTo = path.join(root, "new.txt");
+  fs.writeFileSync(filePath, "one\ntwo\n");
+  fs.writeFileSync(renamedFrom, "moved\n");
+  git(root, "add", "-A");
+  commit(root, "base");
+  fs.writeFileSync(filePath, "one\nchanged\n");
+  git(root, "mv", "old.txt", "new.txt");
+  fs.appendFileSync(renamedTo, "extra\n");
+  fs.writeFileSync(path.join(root, "gone.txt"), "temporary\n");
+  git(root, "add", "-A");
+  commit(root, "second");
+  const hash = git(root, "rev-parse", "HEAD").trim();
+
+  const modified = await commitRequest(root, filePath, hash).then((response) => response.json());
+  assert.equal(modified.supported, true);
+  assert.equal(modified.status, "modified");
+  assert.ok(modified.patch.includes("+changed"), modified.patch);
+
+  const renamed = await commitRequest(root, renamedTo, hash).then((response) => response.json());
+  assert.equal(renamed.supported, true);
+  assert.equal(renamed.status, "renamed");
+  assert.ok(renamed.patch.includes("rename from old.txt"), renamed.patch);
+  assert.ok(renamed.patch.includes("+extra"), renamed.patch);
+
+  // The file is gone from the work tree but still present in that commit.
+  fs.rmSync(path.join(root, "gone.txt"));
+  git(root, "add", "-A");
+  commit(root, "third");
+  const addedInSecond = await commitRequest(root, path.join(root, "gone.txt"), hash).then((response) => response.json());
+  assert.equal(addedInSecond.supported, true);
+  assert.equal(addedInSecond.status, "added");
+  assert.ok(addedInSecond.patch.includes("+temporary"), addedInSecond.patch);
+
+  const invalid = await commitRequest(root, filePath, "not-a-hash");
+  assert.equal(invalid.status, 400);
+  assert.deepEqual(await invalid.json(), { error: "Invalid commit hash" });
+});

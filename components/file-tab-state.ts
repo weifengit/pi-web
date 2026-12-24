@@ -35,6 +35,7 @@ interface OpenFileTabInput {
   fileName: string;
   filePath: string;
   modeHint?: "diff";
+  commit?: string;
   page?: number;
   lines?: FileLineRange;
   sourceSessionId?: string | null;
@@ -60,11 +61,12 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
       label: input.fileName,
       filePath: input.filePath,
       sourceSessionId: input.sourceSessionId,
-      initialDisplayMode: input.modeHint,
+      ...(input.commit ? { commit: input.commit } : {}),
+      initialDisplayMode: input.commit ? "diff" : input.modeHint,
       page: input.page,
       lines: input.lines,
-      viewerState: input.lines ? lineLinkViewerState() : input.modeHint ? {
-        displayMode: input.modeHint,
+      viewerState: input.lines ? lineLinkViewerState() : input.commit || input.modeHint ? {
+        displayMode: input.commit ? "diff" : input.modeHint ?? "source",
         scrollTop: 0,
         scrollLeft: 0,
       } : undefined,
@@ -77,8 +79,9 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
   );
   const sourceUnchanged = !sourceChanged;
   const pageChanged = existing.page !== input.page;
+  const commitChanged = (existing.commit ?? undefined) !== (input.commit ?? undefined);
   // Every click on a line link goes to its lines again, even the same ones.
-  if (sourceUnchanged && !input.modeHint && !pageChanged && !input.lines) return tabs;
+  if (sourceUnchanged && !input.modeHint && !pageChanged && !input.lines && !commitChanged) return tabs;
 
   return tabs.map((tab) => {
     if (tab.id !== input.tabId) return tab;
@@ -90,6 +93,31 @@ export function openFileTab(tabs: Tab[], input: OpenFileTabInput): Tab[] {
     }
     if (pageChanged) {
       next.page = input.page;
+      bumpRevision = true;
+    }
+    if (commitChanged) {
+      if (input.commit) next.commit = input.commit;
+      else delete next.commit;
+      bumpRevision = true;
+    }
+    if (input.commit) {
+      next.initialDisplayMode = "diff";
+      next.viewerState = {
+        displayMode: "diff",
+        wrapLines: tab.viewerState?.wrapLines,
+        scrollTop: 0,
+        scrollLeft: 0,
+      };
+      bumpRevision = true;
+    } else if (commitChanged && !input.modeHint) {
+      // Opening the file normally after a commit diff returns to its source.
+      next.initialDisplayMode = undefined;
+      next.viewerState = {
+        displayMode: "source",
+        wrapLines: tab.viewerState?.wrapLines,
+        scrollTop: 0,
+        scrollLeft: 0,
+      };
       bumpRevision = true;
     }
     if (input.modeHint) {

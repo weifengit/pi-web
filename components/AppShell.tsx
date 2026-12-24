@@ -1555,7 +1555,7 @@ export function AppShell() {
   const handleOpenFile = useCallback((
     openedPath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget; commit?: string },
   ) => {
     // One form per file, so every list opens the same tab and a tree move or
     // delete finds it: a Windows path with `/`, as the tree and chat links write
@@ -1563,11 +1563,13 @@ export function AppShell() {
     const filePath = normalizeFilePathSlashes(openedPath);
     const sourceSessionId = options?.sourceSessionId;
     const modeHint = options?.modeHint;
+    const commit = options?.commit;
     const tabId = `file:${filePath}`;
     setFileTabs((prev) => openFileTab(prev, {
       fileName,
       filePath,
       modeHint,
+      ...(commit ? { commit } : {}),
       page: options?.target?.page,
       lines: options?.target?.lines,
       sourceSessionId,
@@ -3258,6 +3260,7 @@ export function AppShell() {
                   filePath={tab.filePath!}
                   cwd={activeCwd ?? undefined}
                   sourceSessionId={tab.sourceSessionId}
+                  commit={tab.commit}
                   gitRefreshKey={explorerRefreshKey}
                   initialDisplayMode={tab.initialDisplayMode}
                   initialPage={tab.page}

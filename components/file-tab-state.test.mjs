@@ -215,6 +215,27 @@ test("tabs follow a moved file or folder and close when it is deleted", () => {
   assert.equal(dropDeletedFileTabs(tabs, "/q"), tabs);
 });
 
+test("a commit diff opens in diff mode and opening the file again clears the commit", () => {
+  const hash = "0123456789abcdef0123456789abcdef01234567";
+  const [opened] = openFileTab([], { ...openA, modeHint: "diff", commit: hash });
+  assert.equal(opened.commit, hash);
+  assert.equal(opened.initialDisplayMode, "diff");
+  assert.equal(opened.viewerState?.displayMode, "diff");
+
+  // Switching to another commit of the same file remounts the viewer.
+  const otherHash = "fedcba9876543210fedcba9876543210fedcba98";
+  const [switched] = openFileTab([opened], { ...openA, modeHint: "diff", commit: otherHash });
+  assert.equal(switched.commit, otherHash);
+  assert.equal(switched.viewerRevision, 1);
+
+  // Opening it as a normal file drops the commit and goes back to source.
+  const [cleared] = openFileTab([switched], openA);
+  assert.equal("commit" in cleared, false);
+  assert.equal(cleared.initialDisplayMode, undefined);
+  assert.equal(cleared.viewerState?.displayMode, "source");
+  assert.equal(cleared.viewerRevision, 2);
+});
+
 test("updateKeptFileTabIds keeps at most MAX_KEPT_FILE_TABS in MRU order and drops closed tabs", () => {
   assert.equal(MAX_KEPT_FILE_TABS, 3);
   const tabC = { id: "file:/repo/c.ts", label: "c.ts", filePath: "/repo/c.ts", viewerRevision: 0 };

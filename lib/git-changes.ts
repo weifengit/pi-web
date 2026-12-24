@@ -10,6 +10,8 @@ import type {
 } from "./git-types";
 import {
   classifyGitStatus,
+  commitFileStatus,
+  parseGitNameStatusZ,
   parseGitPorcelainV1,
   type GitPorcelainEntry,
 } from "./git-status";
@@ -351,6 +353,44 @@ async function hasHeadBlob(
     return type.trim() === "blob";
   } catch {
     return false;
+  }
+}
+
+/** One file's patch inside a historical commit, with renames resolved from that commit's name status. */
+export async function getGitCommitFileDiff(cwd: string, filePath: string, commit: string): Promise<GitFileDiffResponse> {
+  if (!/^[0-9a-f]{4,64}$/i.test(commit)) return { supported: false };
+  const repositoryRoot = await findFileRepositoryRoot(cwd, filePath);
+  if (!repositoryRoot) return { supported: false };
+  const realRoot = resolveExistingPath(repositoryRoot);
+  const realFilePath = resolveExistingPath(filePath);
+  if (!isWithinPath(realRoot, realFilePath)) return { supported: false };
+  const gitConfig = isWithinPath(realRoot, resolveExistingPath(cwd)) ? [] : ["-c", "core.fsmonitor=false"];
+  const relativePath = toGitPath(path.relative(realRoot, realFilePath));
+  let entry;
+  try {
+    const status = await git(repositoryRoot, [
+      ...gitConfig,
+      "show", "--no-ext-diff", "--format=", "--name-status", "-z", "-M", commit,
+    ]);
+    entry = parseGitNameStatusZ(status).find((candidate) => candidate.path === relativePath);
+  } catch {
+    return { supported: false };
+  }
+  if (!entry) return { supported: false };
+  const paths = entry.originalPath && entry.originalPath !== relativePath
+    ? [entry.originalPath, relativePath]
+    : [relativePath];
+  try {
+    const patch = await git(repositoryRoot, [
+      ...gitConfig,
+      "--literal-pathspecs",
+      "show", "--no-ext-diff", "--no-color", "--format=", "--unified=3", "--find-renames",
+      commit, "--", ...paths,
+    ], { maxBuffer: GIT_DIFF_MAX_BYTES });
+    if (!patch.includes("\n@@ ")) return { supported: false };
+    return { supported: true, status: commitFileStatus(entry.code), patch };
+  } catch {
+    return { supported: false };
   }
 }
 

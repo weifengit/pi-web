@@ -86,6 +86,8 @@ interface Props {
   filePath: string;
   cwd?: string;
   sourceSessionId?: string | null;
+  /** Show this historical commit's diff for the file instead of the working tree's. */
+  commit?: string;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
   /** Insert this file's relative path into the chat input (@ mention). */
@@ -390,6 +392,22 @@ function diffLines(patch: string): Array<DiffLine | DiffGap> {
   return files.flatMap(unifiedDiffLines);
 }
 
+function diffLineCounts(patch: string | undefined): { additions: number; deletions: number } | null {
+  if (!patch) return null;
+  const files = parseUnifiedPatch(patch);
+  if (!files) return null;
+  let additions = 0;
+  let deletions = 0;
+  for (const file of files) {
+    for (const row of file.rows) {
+      if (row.type !== "line") continue;
+      if (row.left.type === "removed") deletions++;
+      if (row.right.type === "added") additions++;
+    }
+  }
+  return { additions, deletions };
+}
+
 // Renders one diff line's text through the same Prism pipeline the source view
 // uses. The red/green row background, gutter and +/- marker are drawn by the
 // row itself; this only colors the code tokens, with no <pre> wrapper so the
@@ -538,17 +556,15 @@ function diffChangeBackground(type: SplitDiffCellType): string {
     ? DIFF_ADDED_BACKGROUND
     : type === "removed"
     ? DIFF_REMOVED_BACKGROUND
-    : type === "empty"
-    ? "var(--bg-subtle)"
     : "transparent";
 }
 
 function diffChangeBorder(type: SplitDiffCellType): string {
   return type === "added"
-    ? "3px solid var(--success)"
+    ? "1px solid var(--success)"
     : type === "removed"
-    ? "3px solid var(--danger)"
-    : "3px solid transparent";
+    ? "1px solid var(--danger)"
+    : "1px solid transparent";
 }
 
 function DiffGapMarker({ count }: { count: number | null }) {
@@ -557,7 +573,10 @@ function DiffGapMarker({ count }: { count: number | null }) {
     <div
       style={{
         gridColumn: "1 / -1",
-        padding: "2px 16px",
+        display: "flex",
+        alignItems: "center",
+        gap: 6,
+        padding: "3px 12px",
         color: "var(--text-dim)",
         background: "var(--bg-panel)",
         fontSize: 11,
@@ -565,7 +584,8 @@ function DiffGapMarker({ count }: { count: number | null }) {
         borderBottom: "1px solid var(--border)",
       }}
     >
-      {count === null ? "⋯" : `⋯ ${diffGapLabel(count, t)}`}
+      <span aria-hidden="true" style={{ fontFamily: "var(--font-mono)", color: "var(--text-muted)", letterSpacing: -2 }}>»</span>
+      <span>{count === null ? "⋯" : diffGapLabel(count, t)}</span>
     </div>
   );
 }
@@ -634,8 +654,8 @@ export function DiffView({
               style={{
                 display: "flex",
                 minWidth: "100%",
-                background: diffChangeBackground(line.type),
-                borderLeft: diffChangeBorder(line.type),
+                background: "transparent",
+                margin: line.type === "context" ? 0 : "1px 3px",
               }}
             >
               <span
@@ -650,7 +670,7 @@ export function DiffView({
                   color: prefixColor,
                   userSelect: "none",
                   flexShrink: 0,
-                  fontWeight: 600,
+                  fontWeight: 700,
                 }}
               >
                 {prefix}
@@ -660,7 +680,10 @@ export function DiffView({
                 style={{
                   flexShrink: wrapLines ? 1 : 0,
                   minWidth: 0,
-                  padding: "0 8px 0 0",
+                  padding: "0 8px",
+                  background: diffChangeBackground(line.type),
+                  borderRadius: line.type === "context" ? 0 : 5,
+                  border: line.type === "context" ? "1px solid transparent" : diffChangeBorder(line.type),
                   whiteSpace: wrapLines ? "pre-wrap" : "pre",
                   overflowWrap: wrapLines ? "anywhere" : "normal",
                   color: "var(--text)",
@@ -726,30 +749,40 @@ export function SplitDiffView({
       style={{
         display: "flex",
         minWidth: 0,
-        background: diffChangeBackground(cell.type),
-        borderLeft: diffChangeBorder(cell.type),
+        alignItems: "stretch",
+        background: "transparent",
         borderRight: side === "left" ? "1px solid var(--border)" : undefined,
       }}
     >
-      <span style={FILE_LINE_NUMBER_STYLE}>{cell.lineNo ?? ""}</span>
+      <span style={{ ...FILE_LINE_NUMBER_STYLE, width: 40, minWidth: 40, padding: "0 8px", background: "transparent", borderRight: "none", opacity: cell.type === "context" ? 0.75 : 1 }}>{cell.lineNo ?? ""}</span>
       <span
         style={{
           minWidth: 16,
-          padding: "0 6px",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: "center",
+          padding: "0 4px",
           color: cell.type === "added" ? "var(--success)" : cell.type === "removed" ? "var(--danger)" : "var(--text-dim)",
           userSelect: "none",
           flexShrink: 0,
-          fontWeight: 600,
+          fontWeight: 700,
+          fontSize: 11,
         }}
       >
-        {cell.type === "added" ? "+" : cell.type === "removed" ? "-" : " "}
+        {cell.type === "added" ? (
+          <span aria-hidden="true" style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 12, height: 12, borderRadius: 3, border: "1px solid var(--accent)", color: "var(--accent)", fontSize: 9, lineHeight: 1 }}>✓</span>
+        ) : cell.type === "removed" ? "-" : " "}
       </span>
       <span
         className="file-diff-line-content"
         style={{
           flex: "1 1 auto",
           minWidth: 0,
-          padding: "0 8px 0 0",
+          margin: cell.type === "context" ? 0 : "1px 4px 1px 0",
+          padding: "0 8px",
+          background: diffChangeBackground(cell.type),
+          borderRadius: cell.type === "context" || cell.type === "empty" ? 0 : 5,
+          border: cell.type === "context" || cell.type === "empty" ? "1px solid transparent" : diffChangeBorder(cell.type),
           whiteSpace: "pre-wrap",
           overflowWrap: "anywhere",
           color: "var(--text)",
@@ -1132,6 +1165,7 @@ export function FileViewer({
   filePath,
   cwd,
   sourceSessionId,
+  commit,
   onOpenFile,
   onMentionLines,
   onAtMention,
@@ -1148,16 +1182,16 @@ export function FileViewer({
   // changed meanwhile.
   const pageHidden = usePageHiddenFor(HIDDEN_PAGE_GRACE_MS);
   const watchEnabled = watchRequested && !pageHidden;
-  if (isImagePath(filePath)) {
+  if (!commit && isImagePath(filePath)) {
     return <ImageViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
   }
-  if (isAudioPath(filePath)) {
+  if (!commit && isAudioPath(filePath)) {
     return <AudioViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
   }
-  if (isVideoPath(filePath)) {
+  if (!commit && isVideoPath(filePath)) {
     return <VideoViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} watchEnabled={watchEnabled} />;
   }
-  if (isDocumentPreviewPath(filePath)) {
+  if (!commit && isDocumentPreviewPath(filePath)) {
     return <DocumentViewer filePath={filePath} cwd={cwd} sourceSessionId={sourceSessionId} initialPage={initialPage} watchEnabled={watchEnabled} />;
   }
   return (
@@ -1165,6 +1199,7 @@ export function FileViewer({
       filePath={filePath}
       cwd={cwd}
       sourceSessionId={sourceSessionId}
+      commit={commit}
       onOpenFile={onOpenFile}
       onMentionLines={onMentionLines}
       onAtMention={onAtMention}
@@ -1182,6 +1217,7 @@ function TextFileViewer({
   filePath,
   cwd,
   sourceSessionId,
+  commit,
   onOpenFile,
   onMentionLines,
   onAtMention,
@@ -1201,7 +1237,8 @@ function TextFileViewer({
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const requestedInitialDisplayMode = resolveInitialFileDisplayMode(initialState, initialDisplayMode);
+  const isCommitDiff = Boolean(commit);
+  const requestedInitialDisplayMode = isCommitDiff ? "diff" : resolveInitialFileDisplayMode(initialState, initialDisplayMode);
   const initialWrapLines = resolveInitialWrapLines(initialState, filePath);
   const initialScrollTop = initialState?.scrollTop ?? 0;
   const initialScrollLeft = initialState?.scrollLeft ?? 0;
@@ -1324,7 +1361,7 @@ function TextFileViewer({
     }
 
     try {
-      const params = new URLSearchParams({ cwd, path: targetPath });
+      const params = new URLSearchParams({ cwd, path: targetPath, ...(commit ? { commit } : {}) });
       const response = await fetch(`/api/git/diff?${params.toString()}`);
       const next = await response.json() as GitFileDiffResponse & { error?: string };
       if (requestId !== gitDiffRequestRef.current) return;
@@ -1337,7 +1374,7 @@ function TextFileViewer({
         setGitDiffResolved(true);
       }
     }
-  }, [cwd]);
+  }, [commit, cwd]);
 
   // In-place editing (ADR 0009). The draft lives in a page-wide store, so a
   // remount (an evicted tab, a workspace switched back) finds it again.
@@ -1475,14 +1512,18 @@ function TextFileViewer({
     setWatching(false);
     shownVersionRef.current = null;
 
-    fetchContent(filePath).finally(() => {
-      if (active) setLoading(false);
-    });
+    if (!isCommitDiff) {
+      fetchContent(filePath).finally(() => {
+        if (active) setLoading(false);
+      });
+    } else {
+      setLoading(false);
+    }
 
     return () => {
       active = false;
     };
-  }, [filePath, fetchContent, sourceSessionId]);
+  }, [filePath, isCommitDiff, fetchContent, sourceSessionId]);
 
   useEffect(() => {
     setWatching(false);
@@ -1492,7 +1533,7 @@ function TextFileViewer({
       esRef.current = null;
     }
 
-    if (!watchEnabled) return;
+    if (!watchEnabled || isCommitDiff) return;
 
     let active = true;
     const synchronize = () => {
@@ -1541,21 +1582,24 @@ function TextFileViewer({
       stopSupervising();
       if (esRef.current === es) esRef.current = null;
     };
-  }, [filePath, fetchContent, fetchGitDiff, sourceSessionId, watchEnabled, watchAttempt, superviseWatch]);
+  }, [filePath, isCommitDiff, fetchContent, fetchGitDiff, sourceSessionId, watchEnabled, watchAttempt, superviseWatch]);
 
   // A hidden tab (or a closed panel) skips git refreshes: its watch's
-  // `connected` reads the diff again when it is shown.
+  // `connected` reads the diff again when it is shown. A historical commit
+  // diff does not watch the working tree and is read once per commit.
   const diffReadForRef = useRef<{ key: unknown; read: typeof fetchGitDiff; path: string } | null>(null);
   useEffect(() => {
-    if (!watchEnabled) return;
+    if (!watchEnabled && !isCommitDiff) return;
+    const key = isCommitDiff ? `commit:${commit}:${gitRefreshKey}` : gitRefreshKey;
     const seen = diffReadForRef.current;
-    if (seen && seen.key === gitRefreshKey && seen.read === fetchGitDiff && seen.path === filePath) return;
-    diffReadForRef.current = { key: gitRefreshKey, read: fetchGitDiff, path: filePath };
+    if (seen && seen.key === key && seen.read === fetchGitDiff && seen.path === filePath) return;
+    diffReadForRef.current = { key, read: fetchGitDiff, path: filePath };
     void fetchGitDiff(filePath);
-  }, [fetchGitDiff, filePath, gitRefreshKey, watchEnabled]);
+  }, [commit, fetchGitDiff, filePath, gitRefreshKey, isCommitDiff, watchEnabled]);
 
   const hasGitDiff = gitDiff?.supported === true && typeof gitDiff.patch === "string";
   const isDeletedDiff = hasGitDiff && gitDiff.status === "deleted";
+  const diffOnly = isDeletedDiff || isCommitDiff;
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
   const {
@@ -1567,7 +1611,7 @@ function TextFileViewer({
     hasPreview,
     effectiveDisplayMode,
     useLightweightSource,
-  } = fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff, lineCount: sourceLines.length });
+  } = fileSourceView({ data, filePath, displayMode, hasGitDiff, isDeletedDiff: diffOnly, lineCount: sourceLines.length });
 
   useEffect(() => {
     // HTML gets the same rendered-first treatment as markdown: a generated page
@@ -1645,8 +1689,8 @@ function TextFileViewer({
   }, [needsHtmlFull, data, filePath, sourceSessionId]);
 
   useEffect(() => {
-    if (gitDiffResolved && !hasGitDiff && displayMode === "diff") updateDisplayMode("source");
-  }, [displayMode, gitDiffResolved, hasGitDiff, updateDisplayMode]);
+    if (gitDiffResolved && !hasGitDiff && displayMode === "diff" && !diffOnly) updateDisplayMode("source");
+  }, [diffOnly, displayMode, gitDiffResolved, hasGitDiff, updateDisplayMode]);
 
   // Wait for the git request before restoring diff mode so the unresolved
   // placeholder cannot immediately demote it back to source.
@@ -1668,7 +1712,7 @@ function TextFileViewer({
   );
 
   // Plain text needs no Prism language; any other file loads its own once.
-  const prismReady = usePrismLanguage(language, Boolean(data) && language !== "text");
+  const prismReady = usePrismLanguage(language, language !== "text");
   const rawHtml = data?.truncated ? htmlFull?.text : viewerContent;
   const htmlPreview = useMemo(
     () => htmlPreviewActive && htmlFallback ? injectSandboxedHtmlPolyfill(rawHtml ?? "") : "",
@@ -1800,7 +1844,7 @@ function TextFileViewer({
 
   useEffect(() => {
     if (!scrollRestorePendingRef.current || loading) return;
-    if (error && !isDeletedDiff) return;
+    if (error && !diffOnly) return;
     if (requestedInitialDisplayMode === "diff" && !gitDiffResolved) return;
     if (requestedInitialDisplayMode === "diff" && hasGitDiff && displayMode !== "diff") return;
 
@@ -1830,7 +1874,7 @@ function TextFileViewer({
     gitDiffResolved,
     hasGitDiff,
     isBinary,
-    isDeletedDiff,
+    diffOnly,
     loading,
     requestedInitialDisplayMode,
     targetLines,
@@ -1912,7 +1956,7 @@ function TextFileViewer({
     };
   }, [cwd, filePath, hasOpenFile, sourceSessionId]);
 
-  if (loading || (requestedInitialDisplayMode === "diff" && gitDiffLoading && !data)) {
+  if (loading || (requestedInitialDisplayMode === "diff" && (!data && (gitDiffLoading || !gitDiffResolved)))) {
     return (
       <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-muted)", fontSize: 13 }}>
         {t("i18n.loading")}
@@ -1920,7 +1964,7 @@ function TextFileViewer({
     );
   }
 
-  if (error && !isDeletedDiff && !editing) {
+  if (error && !diffOnly && !editing) {
     return (
       <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--danger)", fontSize: 13 }}>
         {error}
@@ -1928,24 +1972,31 @@ function TextFileViewer({
     );
   }
 
-  if (!data && !isDeletedDiff && !editing) return null;
+  if (!data && !diffOnly && !editing) return null;
 
   const content = viewerContent;
   const lines = sourceLines;
-  const displayModes: DisplayMode[] = isDeletedDiff
+  const displayModes: DisplayMode[] = diffOnly
     ? ["diff"]
     : [
         "source",
         ...(hasPreview ? ["preview" as const] : []),
         ...(hasGitDiff ? ["diff" as const] : []),
       ];
-  const metadata = isDeletedDiff
+  const patchCounts = diffLineCounts(hasGitDiff ? gitDiff?.patch : undefined);
+  const commitShort = commit ? commit.slice(0, 8) : "";
+  const metadataBase = isDeletedDiff
     ? t("files.deleted")
-    : !data
-      ? language
-      : isBinary
-        ? `${t("files.binary")} · ${formatSize(data.size)}`
-        : `${language} · ${lines.length} lines · ${formatSize(data.size)}`;
+    : isCommitDiff
+      ? commitShort
+      : !data
+        ? language
+        : isBinary
+          ? `${t("files.binary")} · ${formatSize(data.size)}`
+          : `${language} · ${lines.length} lines · ${formatSize(data.size)}`;
+  const metadata = patchCounts && effectiveDisplayMode === "diff"
+    ? `${metadataBase} · +${patchCounts.additions} -${patchCounts.deletions}`
+    : metadataBase;
   const draftDirty = isFileDraftDirty(draft);
 
   return (
@@ -1969,7 +2020,7 @@ function TextFileViewer({
         </span>
 
         <span className="file-viewer-meta" title={metadata}>{metadata}</span>
-        {!isDeletedDiff && (
+        {!diffOnly && (
           <span
             title={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
             aria-label={watching ? t("i18n.liveSync") : t("i18n.notWatching")}
@@ -2035,7 +2086,7 @@ function TextFileViewer({
           )}
 
           <div className="file-viewer-actions">
-            {!editing && !isBinary && !isDeletedDiff && data?.edit && (
+            {!editing && !isBinary && !diffOnly && data?.edit && (
               <button
                 type="button"
                 onClick={startEditing}
@@ -2070,7 +2121,7 @@ function TextFileViewer({
                 </svg>
               </button>
             )}
-            {(onAtMention || onMentionLines) && !editing && (
+            {(onAtMention || onMentionLines) && !editing && !diffOnly && (
               <button
                 type="button"
                 onPointerDown={(event) => event.preventDefault()}
@@ -2122,7 +2173,7 @@ function TextFileViewer({
             )}
           </div>
 
-          {!isDeletedDiff && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
+          {!diffOnly && <DownloadLink filePath={filePath} sourceSessionId={sourceSessionId} />}
         </div>
       </div>
 
@@ -2203,6 +2254,10 @@ function TextFileViewer({
             isDark={isDark}
             layout={diffLayout}
           />
+        ) : isCommitDiff ? (
+          <div style={{ padding: 24, color: "var(--text-dim)", fontSize: 12, fontFamily: "var(--font-mono)" }}>
+            {t("i18n.noChanges")}
+          </div>
         ) : htmlPreviewActive && htmlFrameUrl ? (
           <iframe
             key={`${htmlFrameUrl}|${htmlFrame?.version ?? ""}`}

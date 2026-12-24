@@ -1521,6 +1521,251 @@ a.session-tree-main {
   outline: 2px solid var(--accent);
 }
 
+/* Workspace search header: one VS Code-like search box carrying the replace
+   arrow, history, clear and the inline option toggles; replace and filters
+   reveal only when their buttons are pressed. */
+.workspace-search-header {
+  flex: none;
+  padding: 8px 8px 6px;
+}
+
+.workspace-search-query-row {
+  position: relative;
+}
+
+.workspace-search-box {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  min-height: 28px;
+  box-sizing: border-box;
+  padding: 2px 3px 2px 2px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+}
+
+.workspace-search-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.workspace-search-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 22px;
+  padding: 0 2px;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.workspace-search-input::placeholder {
+  color: var(--text-dim);
+}
+
+.workspace-search-icon-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.workspace-search-icon-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-icon-button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.workspace-search-chevron {
+  transition: transform var(--motion-hover-out) ease-out;
+}
+
+.workspace-search-chevron.is-open {
+  transform: rotate(90deg);
+}
+
+.workspace-search-clear {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.workspace-search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-options {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+}
+
+.workspace-search-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 21px;
+  height: 22px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.workspace-search-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.workspace-search-toggle.is-active {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.workspace-search-toggle-underline {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.workspace-search-replace-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.workspace-search-replace-row .workspace-search-box {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.workspace-search-replace-all {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 28px;
+  flex-shrink: 0;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.workspace-search-replace-all:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.workspace-search-replace-all:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.workspace-search-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.workspace-search-field {
+  width: 100%;
+  box-sizing: border-box;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  outline: none;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.workspace-search-field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.workspace-search-history-menu {
+  position: absolute;
+  top: calc(100% + 3px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg-panel);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+}
+
+.workspace-search-history-item {
+  display: block;
+  width: 100%;
+  padding: 4px 8px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text);
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workspace-search-history-item:hover {
+  background: var(--bg-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-search-chevron {
+    transition: none;
+  }
+}
+
 /* The tree and the archive view under the search, in one cell: the archive
    slides in over the tree, which stays mounted under it (hidden once the
    archive is in), and away again. SessionTree fills each. */
