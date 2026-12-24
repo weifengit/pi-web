@@ -57,8 +57,10 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /Healthy/);
   assert.doesNotMatch(html, /Switch recommended/);
   assert.match(html, /<span>Peak cost<\/span><b>¥5\.41<\/b>/);
-  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 4);
+  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 6);
   assert.match(html, /<div class="session-usage-metric"><span>Avg cache hit rate<\/span><b>98\.3%<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric"><span>Total cost<\/span><b>¥5\.41<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric"><span>Billed tokens<\/span><b>51,710,165<\/b><\/div>/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Uncached input share/);
   assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Output share/);
   assert.doesNotMatch(html, /session-usage-rate-row/);

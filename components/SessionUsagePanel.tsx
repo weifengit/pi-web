@@ -188,6 +188,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   const metrics: [string, string][] = [];
   const hit = cacheHitRatePercent(tokens);
   if (hit) metrics.push([t("session.cacheHitRate"), hit]);
+  if (totalCost) metrics.push([t("session.totalCost"), totalCost]);
   if (estimate) {
     if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
       metrics.push([t("session.costPeakOffPeak"), `${costCell(estimate.peakCost)} / ${costCell(estimate.offPeakCost)}`]);
@@ -201,6 +202,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   } else if (stats.cost > 0) {
     metrics.push([t("session.cost"), `$${stats.cost.toFixed(4)}`]);
   }
+  if (totalTokens > 0) metrics.push([t("session.billedTokens"), totalTokens.toLocaleString(locale)]);
   if (context?.contextWindow) {
     metrics.push([
       t("session.context"),

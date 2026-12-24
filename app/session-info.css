@@ -433,10 +433,10 @@
 
 .session-usage-row {
   display: grid;
-  grid-template-columns: minmax(100px, 1.4fr) minmax(82px, 1fr) minmax(62px, 0.75fr) minmax(58px, 0.7fr) minmax(58px, 0.7fr) minmax(52px, 0.65fr);
+  grid-template-columns: minmax(88px, 1.4fr) minmax(72px, 1fr) minmax(54px, 0.75fr) minmax(52px, 0.7fr) minmax(52px, 0.7fr) minmax(48px, 0.65fr);
   align-items: center;
-  gap: 6px;
-  padding: 6px 9px;
+  gap: 5px;
+  padding: 5px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   color: var(--text);
   font-size: 11px;
@@ -544,11 +544,11 @@
 
 .session-usage-detail-row {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(54px, auto) minmax(38px, auto) minmax(58px, auto) minmax(42px, auto);
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) minmax(50px, auto) minmax(34px, auto) minmax(54px, auto) minmax(38px, auto);
+  gap: 6px;
   align-items: baseline;
   color: var(--text);
-  font-size: 10.5px;
+  font-size: 9.5px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -559,7 +559,7 @@
 }
 
 .session-usage-detail-row.is-context {
-  grid-template-columns: minmax(0, 1fr) minmax(70px, auto) minmax(44px, auto) minmax(50px, auto);
+  grid-template-columns: minmax(0, 1fr) minmax(64px, auto) minmax(40px, auto) minmax(46px, auto);
 }
 
 .session-usage-detail-row .is-number {
@@ -604,7 +604,8 @@
 
 .session-usage-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: 6px;
 }
 
@@ -613,10 +614,11 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 6px 8px;
-  border: 1px solid var(--border);
+  min-height: 46px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
   border-radius: 6px;
-  background: transparent;
+  background: color-mix(in srgb, var(--accent) 5%, var(--bg-panel));
 }
 
 .session-usage-metric span {
@@ -656,9 +658,7 @@
   .session-health-score strong {
     font-size: 21px;
   }
-  .session-usage-metrics {
-    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
-  }
+
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -703,7 +703,7 @@
   z-index: 240;
   width: fit-content;
   min-width: 0;
-  max-width: min(920px, calc(100vw - 24px));
+  max-width: min(700px, calc(100vw - 24px));
   /* Every section is shown whole: no inner scrollbars, neither vertical nor horizontal. */
   overflow: visible;
   padding: 12px;
@@ -721,18 +721,11 @@
 }
 @media (min-width: 860px) {
   .composer-stats-popover {
-    width: min(920px, calc(100vw - 24px));
+    width: min(700px, calc(100vw - 24px));
   }
   .composer-stats-popover .session-usage {
     width: 100%;
-    display: grid;
-    grid-template-columns: minmax(0, 1.08fr) minmax(0, 0.92fr);
-    align-items: start;
   }
-  .composer-stats-popover .session-health-card { grid-column: 1 / -1; grid-row: 1; }
-  .composer-stats-popover .session-overview-wrap { grid-column: 1; grid-row: 2; }
-  .composer-stats-popover .session-usage-metrics { grid-column: 2; grid-row: 2; }
-  .composer-stats-popover .session-usage-table-wrap { grid-column: 1 / -1; grid-row: 3; }
 }
 
 .session-usage-matrix-wrap {
@@ -865,6 +858,7 @@
 .session-overview-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: 1fr;
   gap: 6px;
 }
 
@@ -873,7 +867,8 @@
   flex-direction: column;
   gap: 2px;
   min-width: 0;
-  padding: 6px 8px;
+  min-height: 46px;
+  padding: 5px 8px;
   border: 1px solid var(--border);
   border-radius: 6px;
   background: color-mix(in srgb, var(--bg) 45%, transparent);
@@ -904,10 +899,10 @@
 
 .session-context-row {
   display: grid;
-  grid-template-columns: minmax(120px, 1.2fr) minmax(76px, 0.8fr) minmax(38px, 0.35fr) minmax(110px, 1fr);
+  grid-template-columns: minmax(110px, 1.2fr) minmax(68px, 0.8fr) minmax(34px, 0.35fr) minmax(100px, 1fr);
   align-items: center;
-  gap: 8px;
-  padding: 6px 10px;
+  gap: 6px;
+  padding: 5px 8px;
   border-bottom: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
   color: var(--text);
   font-size: 11px;
@@ -974,7 +969,8 @@
 }
 
 @media (max-width: 640px) {
-  .session-overview-grid {
+  .session-overview-grid,
+  .session-usage-metrics {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .session-context-row {
