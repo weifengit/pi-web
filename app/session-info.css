@@ -504,6 +504,27 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
 }
 
+.session-health-history-tooltip {
+  position: absolute;
+  top: calc(100% + 6px);
+  z-index: 4;
+  width: min(280px, calc(100% - 16px));
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.18);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+
+.session-health-history-tooltip.is-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
 .session-health-history-detail {
   display: flex;
   flex-direction: column;
@@ -854,6 +875,9 @@
 
 @media (prefers-reduced-motion: reduce) {
   .session-health-bar span {
+    transition: none;
+  }
+  .session-health-history-tooltip {
     transition: none;
   }
   .session-usage-refresh.is-spinning svg {

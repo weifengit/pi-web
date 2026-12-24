@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -7,6 +8,8 @@ const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { SessionHealthHistory } = await jiti.import("./SessionHealthHistory.tsx");
+const source = await readFile(new URL("./SessionHealthHistory.tsx", import.meta.url), "utf8");
+const css = await readFile(new URL("../app/session-info.css", import.meta.url), "utf8");
 
 const h = React.createElement;
 
@@ -71,7 +74,8 @@ test("renders a line chart with a point per change and the selected point's stat
   assert.match(html, /Health change/);
   assert.match(html, /session-health-history-line/);
   assert.equal(html.match(/class="session-health-history-point/g)?.length, 2);
-  assert.match(html, /aria-pressed="true"/);
+  assert.match(html, /class="session-health-history-tooltip" role="tooltip" aria-hidden="true"/);
+  assert.doesNotMatch(html, /session-health-history-tooltip is-visible/);
   assert.match(html, /Turn 3 · Step 2/);
   assert.match(html, /session-health-history-delta is-down">-18</);
   assert.match(html, /Context is over 70%/, "the newly added reason explains the drop");
@@ -86,4 +90,21 @@ test("the first point is labelled initial and shows its component state", () => 
   assert.match(html, /Cache efficiency/);
   assert.match(html, /30\/35/);
   assert.doesNotMatch(html, /session-health-history-delta/);
+});
+
+test("hover selects the nearest chart point and floats the detail without changing layout", () => {
+  assert.match(source, /onPointerMove=\{handleChartPointerMove\}/);
+  assert.match(source, /onPointerLeave=\{\(\) => setHoveredIndex\(null\)\}/);
+  assert.match(source, /onPointerEnter=\{\(\) => setHoveredIndex\(index\)\}/);
+  assert.match(source, /nearestPointIndex\(xPercent, coords\)/);
+  assert.match(source, /session-health-history-tooltip\$\{hoveredIndex === null \? "" : " is-visible"\}/);
+  assert.doesNotMatch(source, /pinnedIndex/);
+  // The detail is absolutely positioned inside the chart, so showing or hiding it never changes the card height.
+  const tooltip = css.slice(css.indexOf(".session-health-history-tooltip {"), css.indexOf("}", css.indexOf(".session-health-history-tooltip {")));
+  assert.match(tooltip, /position: absolute;/);
+  assert.match(tooltip, /top: calc\(100% \+ 6px\);/);
+  assert.match(tooltip, /opacity: 0;/);
+  assert.match(tooltip, /visibility: hidden;/);
+  assert.match(tooltip, /pointer-events: none;/);
+  assert.match(css, /\.session-health-history-tooltip\.is-visible \{\s*opacity: 1;\s*visibility: visible;/);
 });
