@@ -2417,38 +2417,43 @@ pre, code {
 
 /* Diff rendering following Winc's split view: full-side hunk bands, line
    numbers in gutters next to the center ribbon, checks on the new side and
-   quiet fold rows. */
+   quiet fold rows. The split body scrolls each side independently in shared
+   coordinates (component code applies the Winc row_at/side_scroll mapping). */
 .file-diff-view {
   background: var(--bg);
 }
 
-.file-diff-view[data-kind],
 .file-diff-cell[data-kind],
-.file-diff-row[data-kind] {
+.file-diff-row[data-kind],
+.file-diff-split-row[data-kind],
+.file-diff-ribbon-shape[data-kind] {
   --diff-mark: var(--text-muted);
   --diff-line: color-mix(in srgb, var(--diff-mark) 18%, var(--bg));
   --diff-edge: color-mix(in srgb, var(--diff-mark) 46%, var(--bg));
 }
 
 .file-diff-cell[data-kind="added"],
-.file-diff-row[data-kind="added"] {
+.file-diff-row[data-kind="added"],
+.file-diff-split-row[data-kind="added"],
+.file-diff-ribbon-shape[data-kind="added"] {
   --diff-mark: var(--success);
 }
 
 .file-diff-cell[data-kind="modified"],
-.file-diff-row[data-kind="modified"] {
+.file-diff-row[data-kind="modified"],
+.file-diff-split-row[data-kind="modified"],
+.file-diff-ribbon-shape[data-kind="modified"] {
   --diff-mark: var(--accent);
 }
 
 .file-diff-cell[data-kind="deleted"],
-.file-diff-row[data-kind="deleted"] {
+.file-diff-row[data-kind="deleted"],
+.file-diff-split-row[data-kind="deleted"],
+.file-diff-ribbon-shape[data-kind="deleted"] {
   --diff-mark: var(--text-muted);
 }
 
-.file-diff-row-unified[data-kind] {
-  background: var(--diff-line);
-}
-
+.file-diff-row-unified[data-kind],
 .file-diff-cell[data-kind] {
   background: var(--diff-line);
 }
@@ -2477,43 +2482,6 @@ pre, code {
   align-items: flex-start;
 }
 
-.file-diff-code .file-diff-line-content {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: 0 8px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  color: var(--text);
-}
-
-.file-diff-left-code .file-diff-line-content {
-  padding-left: 10px;
-}
-
-.file-diff-right-code .file-diff-line-content {
-  padding-right: 10px;
-}
-
-.file-diff-left-actions {
-  justify-content: center;
-}
-
-.file-diff-left-gutter {
-  justify-content: flex-end;
-  padding: 0 8px 0 0;
-}
-
-.file-diff-right-gutter {
-  justify-content: flex-start;
-  padding: 0 0 0 8px;
-}
-
-.file-diff-right-checks {
-  justify-content: center;
-  align-items: center;
-  color: var(--accent);
-}
-
 .file-diff-number {
   color: var(--text-muted);
   font-size: 11px;
@@ -2540,13 +2508,7 @@ pre, code {
   border-color: transparent;
 }
 
-.file-diff-check {
-  display: block;
-  flex: 0 0 auto;
-}
-
 .file-diff-gap {
-  grid-column: 1 / -1;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -2554,11 +2516,187 @@ pre, code {
   color: var(--text-dim);
   background: color-mix(in srgb, var(--bg-hover) 55%, var(--bg));
   font-size: 11px;
+  grid-column: 1 / -1;
 }
 
 .file-diff-gap-icon {
   flex: 0 0 auto;
   color: var(--text-muted);
+}
+
+/* Split diff: independently translated side columns inside one shared scroller. */
+.file-diff-split-scroll {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+}
+
+.file-diff-split-content {
+  position: relative;
+  width: max-content;
+  min-width: 100%;
+}
+
+.file-diff-split-sticky {
+  position: sticky;
+  top: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+.file-diff-split-layout {
+  display: grid;
+  grid-template-columns: minmax(max-content, 1fr) 22px minmax(max-content, 1fr);
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+}
+
+.file-diff-split-side {
+  min-width: 0;
+  will-change: transform;
+}
+
+.file-diff-split-row {
+  display: grid;
+  height: 20.8px;
+  box-sizing: border-box;
+  align-items: center;
+}
+
+.file-diff-split-row.is-left {
+  grid-template-columns: minmax(max-content, 1fr) 18px 42px;
+}
+
+.file-diff-split-row.is-right {
+  grid-template-columns: 42px 18px minmax(max-content, 1fr);
+}
+
+.file-diff-split-row[data-kind] {
+  background: var(--diff-line);
+}
+
+.file-diff-split-row[data-kind].is-hunk-start > :not(.file-diff-split-code) {
+  box-shadow: inset 0 1px 0 var(--diff-edge);
+}
+
+.file-diff-split-row[data-kind].is-hunk-end > :not(.file-diff-split-code) {
+  box-shadow: inset 0 -1px 0 var(--diff-edge);
+}
+
+.file-diff-split-row[data-kind].is-hunk-start.is-hunk-end > :not(.file-diff-split-code) {
+  box-shadow: inset 0 1px 0 var(--diff-edge), inset 0 -1px 0 var(--diff-edge);
+}
+
+.file-diff-split-row.is-fold {
+  background: color-mix(in srgb, var(--bg-hover) 55%, var(--bg));
+}
+
+.file-diff-split-code {
+  min-width: 0;
+  padding: 0 8px;
+  white-space: pre;
+  overflow-wrap: normal;
+  color: var(--text);
+  line-height: 20.8px;
+}
+
+.file-diff-split-row.is-left .file-diff-split-code {
+  padding-left: 10px;
+}
+
+.file-diff-split-row.is-right .file-diff-split-code {
+  padding-right: 10px;
+}
+
+.file-diff-split-gutter {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.file-diff-split-row.is-left .file-diff-split-gutter {
+  justify-content: flex-end;
+  padding-right: 8px;
+}
+
+.file-diff-split-row.is-right .file-diff-split-gutter {
+  justify-content: flex-start;
+  padding-left: 8px;
+}
+
+.file-diff-checks {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.file-diff-check {
+  display: block;
+  flex: 0 0 auto;
+}
+
+.file-diff-fold-label {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 0 10px;
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 20.8px;
+  white-space: nowrap;
+}
+
+.file-diff-fold-icon {
+  display: block;
+  color: var(--text-muted);
+  flex: 0 0 auto;
+}
+
+.file-diff-ribbon-lane {
+  position: relative;
+  overflow: hidden;
+}
+
+.file-diff-ribbon-lane::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-left: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  pointer-events: none;
+}
+
+.file-diff-fold-ribbon {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 20.8px;
+  background: color-mix(in srgb, var(--bg-hover) 55%, var(--bg));
+}
+
+.file-diff-ribbon-shape {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  overflow: hidden;
+}
+
+.file-diff-ribbon-fill {
+  fill: var(--diff-line);
+  stroke: none;
+}
+
+.file-diff-ribbon-edge {
+  fill: none;
+  stroke: var(--diff-edge);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
 }
 
 .file-diff-header {

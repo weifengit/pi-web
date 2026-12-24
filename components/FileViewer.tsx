@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo, type MouseEvent } from "react";
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
@@ -60,7 +60,7 @@ import type { TextEditBlockReason, TextEditInfo } from "@/lib/text-edit";
 import type { MessageKey } from "@/lib/i18n/types";
 import { editableText } from "@/lib/text-editor";
 import { MentionIcon } from "./SidebarIcons";
-import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffGap, type UnifiedDiffLine } from "@/lib/patch";
+import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
 import type { GitFileDiffResponse } from "@/lib/git-types";
 import { useI18n } from "@/hooks/useI18n";
 import {
@@ -491,37 +491,106 @@ function useDiffLayout(box: HTMLElement | null): DiffLayout {
   return layout;
 }
 
-// A row of the two-column diff: the old line beside the new one. Consecutive
-// changed rows form one hunk, whose kind picks the Winc-like shade (modified
-// blue, pure addition green, pure deletion neutral gray).
+// Winc-style split diff model: each side keeps its own display rows (no
+// placeholders), change hunks occupy the longer side's row count in the shared
+// scroll coordinate, and the shorter side slides proportionally through them.
 type DiffHunkKind = "added" | "modified" | "deleted";
+type SplitSide = "left" | "right";
 
-interface DisplayDiffRow {
+interface SplitLineRow {
   type: "line";
-  left: SplitDiffCell;
-  right: SplitDiffCell;
+  cell: SplitDiffCell;
   kind: DiffHunkKind | null;
   hunkStart: boolean;
   hunkEnd: boolean;
 }
 
-function displayDiffRows(patch: string): Array<DisplayDiffRow | DiffGap> {
+interface SplitFoldRow {
+  type: "fold";
+  count: number | null;
+}
+
+type SplitDisplayRow = SplitLineRow | SplitFoldRow;
+
+interface SplitHunk {
+  id: number;
+  kind: DiffHunkKind;
+  leftStart: number;
+  leftEnd: number;
+  rightStart: number;
+  rightEnd: number;
+}
+
+interface SplitFold {
+  leftRow: number;
+  rightRow: number;
+}
+
+interface SplitKnot {
+  pos: number;
+  left: number;
+  right: number;
+}
+
+interface WincDiffModel {
+  leftRows: SplitDisplayRow[];
+  rightRows: SplitDisplayRow[];
+  hunks: SplitHunk[];
+  folds: SplitFold[];
+  knots: SplitKnot[];
+  scrollRows: number;
+}
+
+const SPLIT_DIFF_LINE_HEIGHT = 20.8;
+const SPLIT_DIFF_RIBBON_WIDTH = 22;
+
+export function buildSplitModel(patch: string): WincDiffModel {
+  const leftRows: SplitDisplayRow[] = [];
+  const rightRows: SplitDisplayRow[] = [];
+  const hunks: SplitHunk[] = [];
+  const folds: SplitFold[] = [];
   const files = parseUnifiedPatch(patch);
-  if (!files) return [];
-  const rows: Array<DisplayDiffRow | DiffGap> = [];
+  if (!files) {
+    return { leftRows, rightRows, hunks, folds, knots: [{ pos: 0, left: 0, right: 0 }], scrollRows: 0 };
+  }
   for (const file of files) {
-    let group: DisplayDiffRow[] = [];
+    let group: Array<Extract<SplitDiffRow, { type: "line" }>> = [];
     const flushGroup = () => {
       if (group.length === 0) return;
-      const hasRemoved = group.some((row) => row.left.type === "removed");
-      const hasAdded = group.some((row) => row.right.type === "added");
+      const leftCells = group.map((row) => row.left).filter((cell) => cell.type !== "empty");
+      const rightCells = group.map((row) => row.right).filter((cell) => cell.type !== "empty");
+      const hasRemoved = leftCells.some((cell) => cell.type === "removed");
+      const hasAdded = rightCells.some((cell) => cell.type === "added");
       const kind: DiffHunkKind = hasRemoved && hasAdded ? "modified" : hasAdded ? "added" : "deleted";
-      group.forEach((row, index) => {
-        row.kind = kind;
-        row.hunkStart = index === 0;
-        row.hunkEnd = index === group.length - 1;
+      const id = hunks.length;
+      const leftStart = leftRows.length;
+      const rightStart = rightRows.length;
+      leftCells.forEach((cell, index) => {
+        leftRows.push({
+          type: "line",
+          cell,
+          kind,
+          hunkStart: index === 0,
+          hunkEnd: index === leftCells.length - 1,
+        });
       });
-      rows.push(...group);
+      rightCells.forEach((cell, index) => {
+        rightRows.push({
+          type: "line",
+          cell,
+          kind,
+          hunkStart: index === 0,
+          hunkEnd: index === rightCells.length - 1,
+        });
+      });
+      hunks.push({
+        id,
+        kind,
+        leftStart,
+        leftEnd: leftRows.length,
+        rightStart,
+        rightEnd: rightRows.length,
+      });
       group = [];
     };
     for (const row of file.rows) {
@@ -531,27 +600,88 @@ function displayDiffRows(patch: string): Array<DisplayDiffRow | DiffGap> {
       }
       if (row.type === "gap") {
         flushGroup();
-        rows.push(row);
+        leftRows.push({ type: "fold", count: row.count });
+        rightRows.push({ type: "fold", count: row.count });
+        folds.push({ leftRow: leftRows.length - 1, rightRow: rightRows.length - 1 });
         continue;
       }
-      const display: DisplayDiffRow = {
-        type: "line",
-        left: row.left,
-        right: row.right,
-        kind: null,
-        hunkStart: false,
-        hunkEnd: false,
-      };
       if (row.left.type === "context" && row.right.type === "context") {
         flushGroup();
-        rows.push(display);
+        leftRows.push({ type: "line", cell: row.left, kind: null, hunkStart: false, hunkEnd: false });
+        rightRows.push({ type: "line", cell: row.right, kind: null, hunkStart: false, hunkEnd: false });
       } else {
-        group.push(display);
+        group.push(row);
       }
     }
     flushGroup();
   }
-  return rows;
+
+  // Shared scroll knots, following Winc's layout(): each hunk spans the longer
+  // side's row count; unchanged gaps advance both sides one row at a time.
+  const knots: SplitKnot[] = [{ pos: 0, left: 0, right: 0 }];
+  let li = 0;
+  let ri = 0;
+  let pos = 0;
+  for (const hunk of hunks) {
+    const gap = Math.max(hunk.leftStart - li, hunk.rightStart - ri);
+    if (gap > 0) {
+      pos += gap;
+      li += gap;
+      ri += gap;
+    }
+    knots.push({ pos, left: hunk.leftStart, right: hunk.rightStart });
+    const length = Math.max(hunk.leftEnd - hunk.leftStart, hunk.rightEnd - hunk.rightStart);
+    pos += length;
+    li = hunk.leftEnd;
+    ri = hunk.rightEnd;
+    knots.push({ pos, left: hunk.leftEnd, right: hunk.rightEnd });
+  }
+  const tail = Math.max(leftRows.length - li, rightRows.length - ri);
+  if (tail > 0) pos += tail;
+  knots.push({ pos, left: leftRows.length, right: rightRows.length });
+  return { leftRows, rightRows, hunks, folds, knots, scrollRows: pos };
+}
+
+export function splitRowAt(knots: SplitKnot[], side: SplitSide, position: number): number {
+  if (knots.length === 0) return 0;
+  let low = 0;
+  let high = knots.length;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (knots[mid].pos <= position) low = mid + 1;
+    else high = mid;
+  }
+  const index = low - 1;
+  if (index < 0) return 0;
+  const from = knots[index];
+  const next = knots[index + 1];
+  if (!next) return from[side] + (position - from.pos);
+  if (next.pos <= from.pos) return next[side];
+  return from[side] + ((next[side] - from[side]) * (position - from.pos)) / (next.pos - from.pos);
+}
+
+/** Winc's side_scroll(): the two sides align on an anchor at the viewport center after half a screen. */
+export function splitSideScroll(
+  knots: SplitKnot[],
+  side: SplitSide,
+  rowCount: number,
+  position: number,
+  visibleRows: number,
+): number {
+  const anchor = Math.max(0, Math.min(position, visibleRows / 2));
+  const center = splitRowAt(knots, side, position + anchor);
+  return Math.max(0, Math.min(center - anchor, rowCount));
+}
+
+function ribbonPaths(leftTop: number, leftBottom: number, rightTop: number, rightBottom: number): { fill: string; edge: string } {
+  const half = SPLIT_DIFF_RIBBON_WIDTH / 2;
+  const width = SPLIT_DIFF_RIBBON_WIDTH;
+  const top = `M 0 ${leftTop} C ${half} ${leftTop} ${half} ${rightTop} ${width} ${rightTop}`;
+  const bottom = `M 0 ${leftBottom} C ${half} ${leftBottom} ${half} ${rightBottom} ${width} ${rightBottom}`;
+  return {
+    fill: `${top} L ${width} ${rightBottom} C ${half} ${rightBottom} ${half} ${leftBottom} 0 ${leftBottom} Z`,
+    edge: `${top} ${bottom}`,
+  };
 }
 
 type DiffSegment<T> = { hidden: true; count: number | null } | { hidden: false; items: T[] };
@@ -743,10 +873,11 @@ export function DiffView({
 }
 
 /**
- * The old file beside the new one in Winc's split layout: code text on the
- * outside, line-number gutters flanking a center ribbon, hunk bands that run
- * across the whole side (text and gutter alike), and a small check box for the
- * new side of every change.
+ * Winc-style split diff: each side scrolls through its own rows while the
+ * shared scroll position maps between them (unchanged rows pair 1:1, a hunk
+ * takes its longer side's height and slides the shorter side proportionally),
+ * anchored at the viewport center. Curved center ribbons follow the two sides
+ * as the position changes.
  */
 export function SplitDiffView({
   patch,
@@ -760,9 +891,84 @@ export function SplitDiffView({
   isDark: boolean;
 }) {
   const { t } = useI18n();
-  const rows = displayDiffRows(patch);
-  const isChange = (row: DisplayDiffRow) => row.kind !== null;
-  if (!rows.some((row) => row.type !== "gap" && isChange(row))) {
+  const model = useMemo(() => buildSplitModel(patch), [patch]);
+  const { leftRows, rightRows, hunks, folds, knots, scrollRows } = model;
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const leftColRef = useRef<HTMLDivElement>(null);
+  const rightColRef = useRef<HTMLDivElement>(null);
+  const ribbonFillRefs = useRef<Array<SVGPathElement | null>>([]);
+  const ribbonEdgeRefs = useRef<Array<SVGPathElement | null>>([]);
+  const foldRibbonRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const [viewportHeight, setViewportHeight] = useState(0);
+
+  const applyScroll = useCallback(() => {
+    const scroller = scrollRef.current;
+    const height = scroller?.clientHeight ?? 0;
+    if (!scroller || height <= 0) return;
+    const visibleRows = height / SPLIT_DIFF_LINE_HEIGHT;
+    const position = scroller.scrollTop / SPLIT_DIFF_LINE_HEIGHT;
+    const leftScroll = splitSideScroll(knots, "left", leftRows.length, position, visibleRows);
+    const rightScroll = splitSideScroll(knots, "right", rightRows.length, position, visibleRows);
+    if (leftColRef.current) leftColRef.current.style.transform = `translate3d(0, ${-leftScroll * SPLIT_DIFF_LINE_HEIGHT}px, 0)`;
+    if (rightColRef.current) rightColRef.current.style.transform = `translate3d(0, ${-rightScroll * SPLIT_DIFF_LINE_HEIGHT}px, 0)`;
+    hunks.forEach((hunk, index) => {
+      const leftTop = (hunk.leftStart - leftScroll) * SPLIT_DIFF_LINE_HEIGHT;
+      const leftBottom = (hunk.leftEnd - leftScroll) * SPLIT_DIFF_LINE_HEIGHT;
+      const rightTop = (hunk.rightStart - rightScroll) * SPLIT_DIFF_LINE_HEIGHT;
+      const rightBottom = (hunk.rightEnd - rightScroll) * SPLIT_DIFF_LINE_HEIGHT;
+      const paths = ribbonPaths(leftTop, leftBottom, rightTop, rightBottom);
+      ribbonFillRefs.current[index]?.setAttribute("d", paths.fill);
+      ribbonEdgeRefs.current[index]?.setAttribute("d", paths.edge);
+    });
+    folds.forEach((fold, index) => {
+      const element = foldRibbonRefs.current[index];
+      if (element) element.style.transform = `translate3d(0, ${(fold.leftRow - leftScroll) * SPLIT_DIFF_LINE_HEIGHT}px, 0)`;
+    });
+  }, [folds, hunks, knots, leftRows.length, rightRows.length]);
+
+  useLayoutEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    const measure = () => {
+      const height = scroller.clientHeight;
+      setViewportHeight((previous) => (previous === height ? previous : height));
+      applyScroll();
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [applyScroll]);
+
+  useLayoutEffect(() => {
+    applyScroll();
+  }, [applyScroll, viewportHeight]);
+
+  const highlight = language !== "text" && prismReady && (leftRows.length + rightRows.length) <= SOURCE_HIGHLIGHT_MAX_LINES;
+  const lineText = (cell: SplitDiffCell) => (
+    highlight
+      ? <DiffLineCode text={cell.text} language={language} prismReady={prismReady} isDark={isDark} wrapLines={false} />
+      : (cell.text || "\u00a0")
+  );
+  const foldIcon = (
+    <svg className="file-diff-fold-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <polyline points="7 9 12 4 17 9" />
+      <polyline points="7 15 12 20 17 15" />
+    </svg>
+  );
+  const foldLabel = (row: SplitFoldRow) => (
+    <span className="file-diff-fold-label">{row.count === null ? "⋯" : diffGapLabel(row.count, t)}</span>
+  );
+  const checkIcon = (
+    <svg className="file-diff-check" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="3" y="3" width="18" height="18" rx="4" />
+      <polyline points="7.5 12.5 10.5 15.5 16.5 8.5" />
+    </svg>
+  );
+  const rowClass = (row: SplitLineRow, side: SplitSide) =>
+    `file-diff-split-row is-${side}${row.kind ? " is-changed" : ""}${row.hunkStart ? " is-hunk-start" : ""}${row.hunkEnd ? " is-hunk-end" : ""}`;
+
+  if (hunks.length === 0) {
     return (
       <div style={{ padding: "12px 16px", fontSize: 12, color: "var(--text-dim)", fontFamily: "var(--font-mono)" }}>
         {t("i18n.noChanges")}
@@ -770,65 +976,67 @@ export function SplitDiffView({
     );
   }
 
-  const { segments, shown } = collapseDiff(rows, isChange);
-  // Each row is two highlighted lines: the same budget of lines as one column.
-  const highlight = language !== "text" && prismReady && shown * 2 <= SOURCE_HIGHLIGHT_MAX_LINES;
-  const lineText = (cell: SplitDiffCell) => {
-    if (cell.type === "empty") return null;
-    return highlight
-      ? <DiffLineCode text={cell.text} language={language} prismReady={prismReady} isDark={isDark} wrapLines />
-      : (cell.text || "\u00a0");
-  };
-  const cell = (
-    role: "left-code" | "left-actions" | "left-gutter" | "ribbon" | "right-gutter" | "right-checks" | "right-code",
-    row: DisplayDiffRow,
-    key: string,
-    children: ReactNode,
-    empty = false,
-  ) => (
-    <div
-      key={key}
-      className={`file-diff-cell file-diff-${role}${row.hunkStart ? " is-hunk-start" : ""}${row.hunkEnd ? " is-hunk-end" : ""}${empty ? " is-empty" : ""}`}
-      data-kind={row.kind ?? undefined}
-    >
-      {children}
-    </div>
-  );
-  const number = (cellValue: SplitDiffCell) => (
-    <span className="file-diff-number">{cellValue.type === "empty" ? "" : cellValue.lineNo ?? ""}</span>
-  );
-  const check = (cellValue: SplitDiffCell) => (
-    cellValue.type === "added" ? (
-      <svg className="file-diff-check" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <rect x="3" y="3" width="18" height="18" rx="4" />
-        <polyline points="7.5 12.5 10.5 15.5 16.5 8.5" />
-      </svg>
-    ) : null
-  );
-  const content = (cellValue: SplitDiffCell) => (
-    <span className="file-diff-line-content">{lineText(cellValue)}</span>
-  );
-
+  const contentHeight = Math.max(scrollRows * SPLIT_DIFF_LINE_HEIGHT, viewportHeight);
   return (
-    <div
-      className="file-diff-view is-split"
-      style={{
-        display: "grid",
-        gridTemplateColumns: "minmax(0, 1fr) 18px 42px 22px 42px 18px minmax(0, 1fr)",
-        ...FILE_CODE_STYLE,
-      }}
-    >
-      {segments.flatMap((seg, si) => seg.hidden
-        ? [<DiffGapMarker key={si} count={seg.count} />]
-        : seg.items.flatMap((row, ri) => [
-          cell("left-code", row, `${si}-${ri}-left-code`, content(row.left), row.left.type === "empty"),
-          cell("left-actions", row, `${si}-${ri}-left-actions`, null, row.left.type === "empty"),
-          cell("left-gutter", row, `${si}-${ri}-left-gutter`, number(row.left), row.left.type === "empty"),
-          cell("ribbon", row, `${si}-${ri}-ribbon`, null),
-          cell("right-gutter", row, `${si}-${ri}-right-gutter`, number(row.right), row.right.type === "empty"),
-          cell("right-checks", row, `${si}-${ri}-right-checks`, check(row.right), row.right.type === "empty"),
-          cell("right-code", row, `${si}-${ri}-right-code`, content(row.right), row.right.type === "empty"),
-        ]))}
+    <div ref={scrollRef} className="file-diff-split-scroll" onScroll={applyScroll}>
+      <div className="file-diff-split-content" style={{ height: contentHeight }}>
+        <div className="file-diff-split-sticky" style={{ height: Math.max(viewportHeight, 1) }}>
+          <div className="file-diff-split-layout">
+            <div ref={leftColRef} className="file-diff-split-side is-left">
+              {leftRows.map((row, index) => row.type === "fold" ? (
+                <div key={`left-fold-${index}`} className="file-diff-split-row is-left is-fold">
+                  <span className="file-diff-fold-label">{foldLabel(row)}</span>
+                  <span />
+                  <span className="file-diff-split-gutter">{foldIcon}</span>
+                </div>
+              ) : (
+                <div key={`left-${index}`} className={rowClass(row, "left")} data-kind={row.kind ?? undefined}>
+                  <span className="file-diff-split-code">{lineText(row.cell)}</span>
+                  <span />
+                  <span className="file-diff-split-gutter"><span className="file-diff-number">{row.cell.lineNo ?? ""}</span></span>
+                </div>
+              ))}
+            </div>
+            <div className="file-diff-ribbon-lane" aria-hidden="true">
+              {folds.map((_fold, index) => (
+                <div
+                  key={`fold-ribbon-${index}`}
+                  ref={(element) => { foldRibbonRefs.current[index] = element; }}
+                  className="file-diff-fold-ribbon"
+                />
+              ))}
+              {hunks.map((hunk, index) => (
+                <svg
+                  key={`hunk-ribbon-${hunk.id}`}
+                  className="file-diff-ribbon-shape"
+                  data-kind={hunk.kind}
+                  width={SPLIT_DIFF_RIBBON_WIDTH}
+                  height={Math.max(viewportHeight, 1)}
+                  viewBox={`0 0 ${SPLIT_DIFF_RIBBON_WIDTH} ${Math.max(viewportHeight, 1)}`}
+                >
+                  <path ref={(element) => { ribbonFillRefs.current[index] = element; }} className="file-diff-ribbon-fill" />
+                  <path ref={(element) => { ribbonEdgeRefs.current[index] = element; }} className="file-diff-ribbon-edge" />
+                </svg>
+              ))}
+            </div>
+            <div ref={rightColRef} className="file-diff-split-side is-right">
+              {rightRows.map((row, index) => row.type === "fold" ? (
+                <div key={`right-fold-${index}`} className="file-diff-split-row is-right is-fold">
+                  <span className="file-diff-split-gutter">{foldIcon}</span>
+                  <span />
+                  <span className="file-diff-fold-label">{foldLabel(row)}</span>
+                </div>
+              ) : (
+                <div key={`right-${index}`} className={rowClass(row, "right")} data-kind={row.kind ?? undefined}>
+                  <span className="file-diff-split-gutter"><span className="file-diff-number">{row.cell.lineNo ?? ""}</span></span>
+                  <span className="file-diff-checks">{row.cell.type === "added" ? checkIcon : null}</span>
+                  <span className="file-diff-split-code">{lineText(row.cell)}</span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -2008,6 +2216,7 @@ function TextFileViewer({
     ? gitDiff?.parent ?? "∅"
     : `HEAD${gitDiff?.head ? ` · ${gitDiff.head}` : ""}`;
   const diffTargetLabel = isCommitDiff ? commitShort : t("files.workingTree");
+  const splitDiffActive = diffLayout === "split" && effectiveDisplayMode === "diff" && hasGitDiff;
   const metadata = isDeletedDiff
     ? t("files.deleted")
     : !data
@@ -2253,7 +2462,15 @@ function TextFileViewer({
         }}
         style={editing
           ? { flex: 1, minHeight: 0, display: "flex", flexDirection: "column", overflow: "hidden", background: "var(--bg)" }
-          : { flex: 1, overflow: "auto", background: "var(--bg)", paddingBottom: showLoadMore ? 48 : undefined }}
+          : {
+            flex: 1,
+            minHeight: 0,
+            display: splitDiffActive ? "flex" : undefined,
+            flexDirection: splitDiffActive ? "column" : undefined,
+            overflow: splitDiffActive ? "hidden" : "auto",
+            background: "var(--bg)",
+            paddingBottom: showLoadMore ? 48 : undefined,
+          }}
       >
         {editing ? (
           <>

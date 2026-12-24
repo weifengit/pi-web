@@ -7,7 +7,7 @@ const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconf
 const React = await jiti.import("react");
 const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
-const { DiffView, SplitDiffView, highlightedSourceView, lightweightSourceRows } = await jiti.import("./FileViewer.tsx");
+const { DiffView, SplitDiffView, buildSplitModel, splitRowAt, splitSideScroll, highlightedSourceView, lightweightSourceRows } = await jiti.import("./FileViewer.tsx");
 const {
   FILE_CODE_STYLE,
   FILE_LINE_NUMBER_STYLE,
@@ -194,36 +194,59 @@ test("the split diff sets each old line beside the line that replaced it", () =>
     " end",
   ].join("\n");
   const view = elementOf(SplitDiffView, { patch, language: "text", prismReady: false, isDark: false });
-  const cells = view.props.children;
-  const byRole = (role) => cells.filter((cell) => String(cell.props.className).includes(`file-diff-${role}`));
-  const childrenOf = (cell) => {
-    const out = [];
-    const walk = (node) => {
-      if (Array.isArray(node)) node.forEach(walk);
-      else if (node && typeof node === "object" && node.type === React.Fragment) walk(node.props.children);
-      else out.push(node);
-    };
-    walk(cell.props.children);
-    return out;
+  const elements = [];
+  const walk = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) { node.forEach(walk); return; }
+    elements.push(node);
+    walk(node.props?.children);
   };
-  const textOf = (cell) => childrenOf(cell)
-    .find((child) => child?.props?.className === "file-diff-line-content")?.props?.children;
-  const numberOf = (cell) => childrenOf(cell)
-    .find((child) => child?.props?.className === "file-diff-number")?.props?.children;
-  // The Winc layout: left code | left gutter | center ribbon | right gutter | right code.
-  assert.deepEqual(byRole("left-code").map(textOf), ["keep", "old one", "old two", null, "end"]);
-  assert.deepEqual(byRole("right-code").map(textOf), ["keep", "new one", "new two", "added", "end"]);
-  assert.deepEqual(byRole("left-gutter").map(numberOf), [1, 2, 3, "", 4]);
-  assert.deepEqual(byRole("right-gutter").map(numberOf), [1, 2, 3, 4, 5]);
-  assert.equal(byRole("ribbon").length, 5);
-  assert.equal(byRole("left-actions").length, 5);
-  // Only the new side carries the little check box.
-  const checks = byRole("right-checks").map((cell) => childrenOf(cell).some((child) => child?.props?.className === "file-diff-check"));
-  assert.deepEqual(checks, [false, true, true, true, false]);
+  walk(view);
+  const withClass = (token) => elements.filter((node) => typeof node.props?.className === "string" && node.props.className.split(" ").includes(token));
+  const textOfRow = (row, token) => {
+    const cell = row.props.children.find?.((child) => child?.props?.className === token)
+      ?? (Array.isArray(row.props.children) ? row.props.children.flat().find((child) => child?.props?.className === token) : null);
+    return cell?.props?.children;
+  };
+  const leftRows = withClass("file-diff-split-row").filter((node) => node.props.className.includes("is-left") && !node.props.className.includes("is-fold"));
+  const rightRows = withClass("file-diff-split-row").filter((node) => node.props.className.includes("is-right") && !node.props.className.includes("is-fold"));
+  assert.deepEqual(leftRows.map((row) => textOfRow(row, "file-diff-split-code")), ["keep", "old one", "old two", "end"]);
+  assert.deepEqual(rightRows.map((row) => textOfRow(row, "file-diff-split-code")), ["keep", "new one", "new two", "added", "end"]);
+  // Separate rows per side: the longer new side has no placeholder rows in the old side.
+  assert.equal(leftRows.length, 4);
+  assert.equal(rightRows.length, 5);
+  // One curved ribbon shape per hunk, tagged with the hunk kind.
+  const ribbons = withClass("file-diff-ribbon-shape");
+  assert.equal(ribbons.length, 1);
+  assert.equal(ribbons[0].props["data-kind"], "modified");
+  // The shared scroll box holds a sticky viewport with the two translated columns.
+  assert.equal(withClass("file-diff-split-scroll").length, 1);
+  assert.equal(withClass("file-diff-split-side").length, 2);
+});
 
-  // Two halves around the gutters and ribbon, lines wrapping inside them.
-  assert.equal(view.props.style.gridTemplateColumns, "minmax(0, 1fr) 18px 42px 22px 42px 18px minmax(0, 1fr)");
-  assert.equal(view.props.style.width, undefined);
+test("split scroll maps shared positions across hunks like Winc", () => {
+  const patch = [
+    "--- a/app.ts",
+    "+++ b/app.ts",
+    "@@ -1,2 +1,3 @@",
+    "-old one",
+    "-old two",
+    "+new one",
+    "+new two",
+    "+added",
+  ].join("\n");
+  const model = buildSplitModel(patch);
+  assert.equal(model.hunks.length, 1);
+  assert.equal(model.leftRows.length, 2);
+  assert.equal(model.rightRows.length, 3);
+  // The shorter side moves proportionally through the longer side's span.
+  assert.equal(splitRowAt(model.knots, "left", 1.5), 1);
+  assert.equal(splitRowAt(model.knots, "right", 1.5), 1.5);
+  assert.equal(splitRowAt(model.knots, "left", 3), 2);
+  assert.equal(splitRowAt(model.knots, "right", 3), 3);
+  // At mid-hunk both sides align on the viewport anchor while scrolling at different speeds.
+  assert.equal(splitSideScroll(model.knots, "left", 2, 1.5, 4), 0.5);
+  assert.equal(splitSideScroll(model.knots, "right", 3, 1.5, 4), 1.5);
 });
 
 test("the diff takes two columns only where the viewer's own box has room for them", () => {
