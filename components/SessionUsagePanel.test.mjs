@@ -242,3 +242,37 @@ test("a fresh session is warming up: cache and unit cost do not flag a switch ye
   assert.match(html, /Context pressure/);
   assert.match(html, /Healthy/);
 });
+
+test("health history chart records change points from the session trace", () => {
+  const usage = stats({ input: 500, output: 500, cacheRead: 100_000, cacheWrite: 0, total: 101_000 });
+  usage.userMessages = 3;
+  usage.assistantMessages = 1;
+  usage.healthTrace = [
+    { kind: "user", turns: 1, steps: 0, model: null, contextTokens: null },
+    {
+      kind: "assistant",
+      turns: 1,
+      steps: 1,
+      timeMs: Date.parse("2026-10-01T00:02:00.000Z"),
+      model: { provider: "commandcode", modelId: "deepseek/deepseek-v4.1-flash" },
+      contextTokens: 600_000,
+      usage: {
+        input: 500,
+        output: 500,
+        cacheRead: 100_000,
+        cacheWrite: 0,
+        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      },
+    },
+    { kind: "user", turns: 3, steps: 1, model: { provider: "commandcode", modelId: "deepseek/deepseek-v4.1-flash" }, contextTokens: 600_000 },
+  ];
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(60),
+  })));
+  assert.match(html, /Health change/);
+  assert.match(html, /session-health-history-line/);
+  assert.match(html, /session-health-history-point/);
+  assert.match(html, /Turn 3 · Step 1/);
+  assert.match(html, /Unit cost ratio/);
+});

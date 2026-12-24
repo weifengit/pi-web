@@ -416,6 +416,193 @@
   font-size: 11px;
 }
 
+.session-health-history {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.session-health-history-title {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.session-health-history-chart {
+  position: relative;
+  height: 90px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+}
+
+.session-health-history-chart svg {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.session-health-history-grid {
+  stroke: var(--border);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.session-health-history-line {
+  fill: none;
+  stroke: var(--text-muted);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.session-health-history-point {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  transform: translate(-50%, -50%);
+  cursor: pointer;
+}
+
+.session-health-history-point:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.session-health-history-dot {
+  display: block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--success);
+  box-shadow: 0 0 0 1px var(--bg-panel);
+}
+
+.session-health-history-point.is-fair .session-health-history-dot {
+  background: var(--warning);
+}
+
+.session-health-history-point.is-poor .session-health-history-dot {
+  background: var(--danger);
+}
+
+.session-health-history-point.is-active .session-health-history-dot {
+  width: 9px;
+  height: 9px;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 35%, transparent);
+}
+
+.session-health-history-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.session-health-history-head {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-health-history-at {
+  margin-right: 4px;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.session-health-history-score {
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.session-health-history-score.is-good { color: var(--success); }
+.session-health-history-score.is-fair { color: var(--warning); }
+.session-health-history-score.is-poor { color: var(--danger); }
+
+.session-health-history-max {
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.session-health-history-delta {
+  margin-left: auto;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.session-health-history-delta.is-up { color: var(--success); }
+.session-health-history-delta.is-down { color: var(--danger); }
+
+.session-health-history-initial {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 10px;
+}
+
+.session-health-history-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.session-health-history-chip,
+.session-health-history-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  padding: 1px 5px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-health-history-chip b,
+.session-health-history-metric b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.session-health-history-chip.is-up b { color: var(--success); }
+.session-health-history-chip.is-down b { color: var(--danger); }
+
+.session-health-history-reasons {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
+.session-health-history-reasons li {
+  display: flex;
+  gap: 4px;
+  color: inherit;
+}
+
+.session-health-history-reasons li.is-added { color: var(--warning); }
+.session-health-history-reasons li.is-added.is-danger { color: var(--danger); }
+.session-health-history-reasons li.is-removed { color: var(--success); }
+.session-health-history-reasons.is-current li.is-danger { color: var(--danger); }
+
 .session-usage-table-wrap {
   min-width: 0;
   overflow: visible;

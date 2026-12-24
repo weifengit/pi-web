@@ -379,13 +379,23 @@ function estimateOutputTypes(content: unknown): SessionOutputTypes {
   return types;
 }
 
-export function computeSessionStats(entries: readonly SessionEntry[]): SessionFileStats {
+/** One entry after its usage/counters were applied, for cumulative views like the health trace. */
+export interface SessionStatsProgress {
+  entry: SessionEntry;
+  timeMs?: number;
+}
+
+export function computeSessionStats(
+  entries: readonly SessionEntry[],
+  onEntry?: (progress: SessionStatsProgress, stats: SessionFileStats) => void,
+): SessionFileStats {
   const stats = emptyStats();
   const active = { tokens: emptyContentTokens(), counts: emptyContentTokens() };
   const pending = emptyContentTokens();
   let systemSeen = false;
 
   for (const entry of entries) {
+    const timeMs = entryTime(entry);
     if (entry.type === "compaction" || entry.type === "branch_summary" || entry.type === "usage") {
       if (entry.type === "compaction" || entry.type === "branch_summary") {
         const summaryTokens = estimateContentTokens((entry as { summary?: unknown }).summary);
@@ -395,14 +405,19 @@ export function computeSessionStats(entries: readonly SessionEntry[]): SessionFi
         active.counts.compaction += 1;
         pending.compaction += summaryTokens;
       }
-      addUsage(stats, entry.usage, entryTime(entry));
+      addUsage(stats, entry.usage, timeMs);
+      onEntry?.({ entry, timeMs }, stats);
       continue;
     }
-    if (entry.type !== "message") continue;
+    if (entry.type !== "message") {
+      onEntry?.({ entry, timeMs }, stats);
+      continue;
+    }
     const message = entry.message;
     if (message.role === "system") {
       systemSeen = true;
-      addMessage(stats, message, entryTime(entry));
+      addMessage(stats, message, timeMs);
+      onEntry?.({ entry, timeMs }, stats);
       continue;
     }
     if (message.role === "assistant") {
@@ -434,7 +449,7 @@ export function computeSessionStats(entries: readonly SessionEntry[]): SessionFi
         pending[key] = 0;
       }
     }
-    addMessage(stats, message, entryTime(entry));
+    addMessage(stats, message, timeMs);
     const tokens = estimateContentTokens((message as { content?: unknown }).content);
     if (message.role === "user") {
       active.counts.user += 1;
@@ -453,6 +468,7 @@ export function computeSessionStats(entries: readonly SessionEntry[]): SessionFi
       active.tokens.other += tokens;
       pending.other += tokens;
     }
+    onEntry?.({ entry, timeMs }, stats);
   }
 
   return finishStats(stats);

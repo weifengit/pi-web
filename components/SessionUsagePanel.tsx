@@ -4,7 +4,6 @@ import { Fragment, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useStreamSpeedSummary } from "@/hooks/useStreamSpeedSummary";
 import { formatUpdatedTime } from "@/lib/i18n/format";
-import type { MessageKey } from "@/lib/i18n/types";
 import type { SessionStatsInfo } from "@/lib/pi-types";
 import {
   estimateSessionCost,
@@ -16,28 +15,12 @@ import {
   type SessionCostLineKey,
 } from "@/lib/session-cost";
 import { buildUsageMatrix, sessionTokenLabelKey } from "@/lib/session-cost-display";
-import {
-  assessSessionHealth,
-  type SessionHealthComponentKey,
-  type SessionHealthReasonKey,
-} from "@/lib/session-health";
+import { assessSessionHealth } from "@/lib/session-health";
+import { buildSessionHealthHistory } from "@/lib/session-health-history";
+import { COMPONENT_LABEL_KEYS, REASON_LABEL_KEYS } from "./session-health-labels";
+import { SessionHealthHistory } from "./SessionHealthHistory";
 import { cacheHitRatePercent, formatActiveDuration, formatCompactCount } from "@/lib/session-stats-format";
 import type { ContextBreakdown } from "@/lib/context-breakdown";
-
-const COMPONENT_LABEL_KEYS: Record<SessionHealthComponentKey, MessageKey> = {
-  cache: "sessionHealth.cache",
-  cost: "sessionHealth.cost",
-  context: "sessionHealth.context",
-  uncached: "sessionHealth.uncached",
-};
-
-const REASON_LABEL_KEYS: Record<SessionHealthReasonKey, MessageKey> = {
-  contextCritical: "sessionHealth.reason.contextCritical",
-  contextHigh: "sessionHealth.reason.contextHigh",
-  costAnomaly: "sessionHealth.reason.costAnomaly",
-  unitCostHigh: "sessionHealth.reason.unitCostHigh",
-  lowScore: "sessionHealth.reason.lowScore",
-};
 
 const TABLE_KEYS: readonly SessionCostLineKey[] = ["input", "cacheRead", "output", "cacheWrite"];
 
@@ -184,6 +167,20 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
     return [];
   };
   const totalCost = estimate ? costCell(estimate.total) : null;
+  const healthHistoryPoints = buildSessionHealthHistory(stats.healthTrace, {
+    price: livePrice,
+    model: stats.model ?? null,
+    contextWindow: context?.contextWindow ?? null,
+    live: health
+      ? {
+          health,
+          turns: stats.userMessages,
+          steps: stats.assistantMessages,
+          totalTokens,
+          cost: estimate?.total ?? null,
+        }
+      : null,
+  });
 
   const metrics: [string, string][] = [];
   const hit = cacheHitRatePercent(tokens);
@@ -293,6 +290,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
               </div>
             </div>
           </div>
+          <SessionHealthHistory points={healthHistoryPoints} />
           <div className="session-health-components">
             {health.components.map((component) => (
               <span key={component.key} className="session-health-component">

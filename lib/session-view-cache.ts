@@ -12,6 +12,7 @@
 //   streaming state, queued messages, run state, or SSE objects.
 
 import type { AgentMessage } from "./types";
+import type { SessionHealthTraceStep } from "./session-health-history";
 
 export interface SessionViewSnapshot {
 	sessionId: string;
@@ -30,6 +31,7 @@ export interface SessionViewSnapshot {
 	thinkingLevel: string;
 	model: { provider: string; modelId: string } | null;
 	stats?: unknown;
+	healthTrace?: SessionHealthTraceStep[];
 	totalActiveMs?: number;
 	maxOutputSpeed?: number | null;
 	averageOutputSpeed?: number | null;

@@ -34,6 +34,7 @@ import { getDraft, holdStoredDraft, parkedNewSessionDraftKey, rekeyDraft, restor
 import { getPreferredToolPreset, setPreferredToolPreset } from "@/lib/tool-preset-preference";
 import { CONFIGURED_TOOL_PRESET, getPresetFromToolNames, getToolNamesForPreset, type ToolEntry, type ToolPreset } from "@/lib/tool-presets";
 import type { SessionStatsInfo } from "@/lib/pi-types";
+import type { SessionHealthTraceStep } from "@/lib/session-health-history";
 import { mergeSessionStats, type SessionFileStats } from "@/lib/session-stats";
 import { formatSessionSummary } from "@/lib/session-stats-format";
 import { userMessageKey } from "@/lib/prompt-recovery";
@@ -81,6 +82,8 @@ export interface SessionData {
   };
   /** Cumulative usage over ALL session-file entries (incl. compacted history). */
   stats?: SessionFileStats;
+  /** Input-changing session steps for the health-score history chart. */
+  healthTrace?: SessionHealthTraceStep[];
   /** True when GET ?force=1 dropped a stale live wrapper and rebuilt from disk. */
   wrapperRebuilt?: boolean;
 }
@@ -645,6 +648,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       return {
         ...sessionStatsOverride,
         model: sessionStatsOverride.model ?? model,
+        healthTrace: data?.healthTrace ?? [],
         totalActiveMs,
         maxOutputSpeed,
         averageOutputSpeed,
@@ -659,13 +663,14 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       sessionId: sessionIdRef.current ?? session?.id ?? "",
       sessionName: session?.name,
       model,
+      healthTrace: data?.healthTrace ?? [],
       ...stats,
       totalActiveMs,
       maxOutputSpeed,
       averageOutputSpeed,
       ...(contextUsage ? { contextUsage } : {}),
     } satisfies SessionStatsInfo;
-  }, [messages, sessionStatsOverride, contextUsage, liveTiming, currentModel, data?.context.model, data?.sessionId, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.maxOutputSpeed, data?.averageOutputSpeed, data?.stats, session?.id, session?.name]);
+  }, [messages, sessionStatsOverride, contextUsage, liveTiming, currentModel, data?.context.model, data?.sessionId, data?.context.messages, data?.filePath, data?.totalActiveMs, data?.maxOutputSpeed, data?.averageOutputSpeed, data?.stats, data?.healthTrace, session?.id, session?.name]);
 
   const applyLiveUsage = useCallback((state: AgentStateResponse | undefined, sid: string, runId: number, requestId: number) => {
     if (!sessionHookMountedRef.current || sessionIdRef.current !== sid
@@ -791,6 +796,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
           thinkingLevel: d.context.thinkingLevel,
           model: d.context.model,
           stats: d.stats,
+          ...(d.healthTrace !== undefined ? { healthTrace: d.healthTrace } : {}),
           totalActiveMs: d.totalActiveMs,
           loadedEntryIds: entryIdsRef.current,
         });
@@ -2603,6 +2609,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         model: cached.model,
       },
       stats: cached.stats as SessionData["stats"],
+      ...(cached.healthTrace !== undefined ? { healthTrace: cached.healthTrace } : {}),
     });
     activeLeafIdRef.current = cached.leafId;
     messagesRef.current = cached.messages;
@@ -2661,6 +2668,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             thinkingLevel: currentData.context.thinkingLevel,
             model: currentData.context.model,
             stats: currentData.stats,
+            ...(currentData.healthTrace !== undefined ? { healthTrace: currentData.healthTrace } : {}),
             totalActiveMs: currentData.totalActiveMs,
             maxOutputSpeed: currentData.maxOutputSpeed,
             averageOutputSpeed: currentData.averageOutputSpeed,

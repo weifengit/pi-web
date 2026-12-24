@@ -13,6 +13,7 @@ import { getLiveRpcSession, renameRpcSession, subagentDisplayStatus } from "@/li
 import { projectTreeForResponse, toSummaryTree } from "@/lib/project-tree";
 import { computeSessionTimingStats } from "@/lib/session-timing";
 import { computeSessionStats } from "@/lib/session-stats";
+import { computeSessionHealthTrace } from "@/lib/session-health-trace";
 import { startServerPerf } from "@/lib/perf";
 import { computeSessionRevision } from "@/lib/session-revision";
 import { readSubagentRun, readSubagentSessionResources } from "@/lib/subagents";
@@ -86,6 +87,20 @@ export async function GET(
     // the same aggregation the SDK's getSessionStats() uses. Lets the client
     // keep monotonic token/cost counters across compaction and page reloads.
     const stats = computeSessionStats(ownEntries);
+    const healthTrace = computeSessionHealthTrace(ownEntries, {
+      // An open wrapper's runtime knows each model's window synchronously; a
+      // fresh server on a file has none, and the client falls back to its own.
+      contextWindowFor: (model) => {
+        try {
+          const current = liveRpc?.inner.modelRuntime?.getModel?.(model.provider, model.modelId) as
+            | { contextWindow?: number }
+            | undefined;
+          return current?.contextWindow ?? null;
+        } catch {
+          return null;
+        }
+      },
+    });
     perf?.span("stats");
     // Opaque freshness token for the session view cache. Derived from the
     // disk fingerprint and the actual read source; null tells the client the
@@ -151,6 +166,7 @@ export async function GET(
         snapshotRevision,
         context,
         stats,
+        healthTrace,
         totalActiveMs,
         maxOutputSpeed,
         averageOutputSpeed,
@@ -168,6 +184,7 @@ export async function GET(
         snapshotRevision,
         context,
         stats,
+        healthTrace,
         totalActiveMs,
         maxOutputSpeed,
         averageOutputSpeed,

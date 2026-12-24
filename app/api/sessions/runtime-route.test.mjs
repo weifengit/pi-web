@@ -314,6 +314,9 @@ test("live detail and state routes work without a persisted JSONL file", async (
   assert.equal(detail.info.projectRoot, "/tmp");
   assert.equal(typeof detail.info.projectKey, "string");
   assert.deepEqual(detail.context.messages.map((message) => message.content), ["hello live"]);
+  assert.equal(detail.healthTrace.length, 1);
+  assert.equal(detail.healthTrace[0].kind, "user");
+  assert.equal(detail.healthTrace[0].turns, 1);
   assert.equal(stateResponse.status, 200);
   assert.deepEqual(await stateResponse.json(), {
     running: true,

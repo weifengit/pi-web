@@ -5,6 +5,7 @@
 
 import { peekSessionViewSnapshot, setSessionViewSnapshot, type SessionViewSnapshot } from "./session-view-cache";
 import type { AgentMessage } from "./types";
+import type { SessionHealthTraceStep } from "./session-health-history";
 
 /** Longest a pick keeps the old session on screen while its view is read. */
 export const SELECT_WAIT_MS = 200;
@@ -27,6 +28,7 @@ export interface SessionViewRead {
     model: { provider: string; modelId: string } | null;
   };
   stats?: unknown;
+  healthTrace?: SessionHealthTraceStep[];
   totalActiveMs?: number;
   maxOutputSpeed?: number | null;
   averageOutputSpeed?: number | null;
@@ -56,6 +58,7 @@ export function snapshotOfSessionRead(sessionId: string, read: SessionViewRead):
     thinkingLevel: read.context.thinkingLevel,
     model: read.context.model,
     stats: read.stats,
+    ...(read.healthTrace !== undefined ? { healthTrace: read.healthTrace } : {}),
     totalActiveMs: read.totalActiveMs,
     ...(read.maxOutputSpeed !== undefined ? { maxOutputSpeed: read.maxOutputSpeed } : {}),
     ...(read.averageOutputSpeed !== undefined ? { averageOutputSpeed: read.averageOutputSpeed } : {}),

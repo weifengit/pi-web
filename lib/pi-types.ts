@@ -8,6 +8,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import type { AgentMessage as PiAgentMessage } from "@earendil-works/pi-agent-core";
 import type { ImageContent, TextContent } from "@earendil-works/pi-ai";
+import type { SessionHealthTraceStep } from "./session-health-history";
 
 export interface BashResultLike {
   output: string;
@@ -59,6 +60,8 @@ export interface SessionStatsInfo {
   sessionFile?: string;
   sessionId: string;
   sessionName?: string;
+  /** Cumulative input-changing steps of the session file, for the health history chart. */
+  healthTrace?: SessionHealthTraceStep[];
   userMessages: number;
   assistantMessages: number;
   toolCalls: number;
