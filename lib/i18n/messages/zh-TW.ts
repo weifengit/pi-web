@@ -390,6 +390,7 @@ export const zhTWLocale: LocalePlugin = {
     "session.usageUnitPrice": "單價",
     "session.usageItemCost": "費用",
     "session.usageCostShare": "費用佔比",
+"session.usageExclusive": "互斥展開",
     "session.billedTokens": "計費總 Token",
     "session.totalCost": "總費用",
     "session.output.thinking": "思考",

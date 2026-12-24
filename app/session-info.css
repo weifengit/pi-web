@@ -629,6 +629,16 @@
   overflow: visible;
 }
 
+.session-usage-table-tools {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 0 2px 4px;
+  color: var(--text-muted);
+  font-size: 10px;
+}
+
 .session-usage-table {
   display: flex;
   flex-direction: column;

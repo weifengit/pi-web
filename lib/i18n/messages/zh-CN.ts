@@ -390,6 +390,7 @@ export const zhCNLocale: LocalePlugin = {
     "session.usageUnitPrice": "单价",
     "session.usageItemCost": "费用",
     "session.usageCostShare": "费用占比",
+"session.usageExclusive": "互斥展开",
     "session.billedTokens": "计费总 Token",
     "session.totalCost": "总费用",
     "session.output.thinking": "思考",

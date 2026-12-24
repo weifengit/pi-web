@@ -390,6 +390,7 @@ export const ruLocale: LocalePlugin = {
     "session.usageUnitPrice": "Цена за M",
     "session.usageItemCost": "Стоимость",
     "session.usageCostShare": "Доля стоимости",
+"session.usageExclusive": "Открывать по одному",
     "session.billedTokens": "Всего оплаченных токенов",
     "session.totalCost": "Общая стоимость",
     "session.output.thinking": "Размышления",

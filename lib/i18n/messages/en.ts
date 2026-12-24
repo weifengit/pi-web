@@ -390,6 +390,7 @@ export const enMessages = {
   "session.usageUnitPrice": "Unit price",
   "session.usageItemCost": "Cost",
   "session.usageCostShare": "Cost share",
+"session.usageExclusive": "One open at a time",
   "session.billedTokens": "Billed tokens",
   "session.totalCost": "Total cost",
   "session.output.thinking": "Thinking",

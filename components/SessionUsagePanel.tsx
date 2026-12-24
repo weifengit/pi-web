@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { useI18n } from "@/hooks/useI18n";
 import { useStreamSpeedSummary } from "@/hooks/useStreamSpeedSummary";
 import { formatUpdatedTime } from "@/lib/i18n/format";
@@ -19,10 +19,13 @@ import { assessSessionHealth } from "@/lib/session-health";
 import { buildSessionHealthHistory } from "@/lib/session-health-history";
 import { COMPONENT_LABEL_KEYS, REASON_LABEL_KEYS } from "./session-health-labels";
 import { SessionHealthHistory } from "./SessionHealthHistory";
+import { ConfigSwitch } from "./SettingsUi";
 import { cacheHitRatePercent, formatActiveDuration, formatCompactCount } from "@/lib/session-stats-format";
 import type { ContextBreakdown } from "@/lib/context-breakdown";
 
 const TABLE_KEYS: readonly SessionCostLineKey[] = ["input", "cacheRead", "output", "cacheWrite"];
+const USAGE_EXPAND_EXCLUSIVE_KEY = "pi-web:usage-exclusive-expand";
+type ExpandableUsageKey = "context" | SessionCostLineKey;
 
 interface Props {
   stats: SessionStatsInfo;
@@ -65,8 +68,43 @@ function sourceText(
  */
 export function SessionUsagePanel({ stats, context, livePrice = null, priceRefreshing = false, priceStale = false, onRefreshPrice, hideHeader = false, contextBreakdown = null }: Props) {
   const { t, locale } = useI18n();
-  const [expandedLine, setExpandedLine] = useState<"context" | SessionCostLineKey | null>(null);
+  const [expandedLines, setExpandedLines] = useState<ReadonlySet<ExpandableUsageKey>>(() => new Set());
+  const [exclusiveExpand, setExclusiveExpand] = useState(true);
   const streamSpeed = useStreamSpeedSummary(stats.sessionId);
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(USAGE_EXPAND_EXCLUSIVE_KEY);
+      if (saved !== null) setExclusiveExpand(saved !== "false");
+    } catch {
+      // Storage is optional.
+    }
+  }, []);
+  const toggleExpanded = (key: ExpandableUsageKey) => {
+    setExpandedLines((current) => {
+      const next = new Set(current);
+      if (next.has(key)) {
+        next.delete(key);
+        return next;
+      }
+      if (exclusiveExpand) next.clear();
+      next.add(key);
+      return next;
+    });
+  };
+  const handleExclusiveExpand = (checked: boolean) => {
+    setExclusiveExpand(checked);
+    try {
+      window.localStorage.setItem(USAGE_EXPAND_EXCLUSIVE_KEY, String(checked));
+    } catch {
+      // Storage is optional.
+    }
+    if (!checked) return;
+    setExpandedLines((current) => {
+      if (current.size <= 1) return current;
+      const last = [...current].at(-1);
+      return last ? new Set([last]) : new Set();
+    });
+  };
   const tokens = stats.tokens;
   const estimate = estimateSessionCost({
     tokens,
@@ -325,6 +363,15 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
       </div>
 
       <div className="session-usage-table-wrap">
+        <div className="session-usage-table-tools">
+          <span className="session-usage-exclusive-label">{t("session.usageExclusive")}</span>
+          <ConfigSwitch
+            size="small"
+            checked={exclusiveExpand}
+            label={t("session.usageExclusive")}
+            onChange={handleExclusiveExpand}
+          />
+        </div>
         <div className={`session-usage-table${hasCost ? "" : " is-no-cost"}`} role="table" aria-label={t("session.usageTitle")}>
           <div className="session-usage-row is-header" role="row">
             <span role="columnheader">{t("session.usageItem")}</span>
@@ -335,14 +382,14 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
             {hasCost && <span role="columnheader" className="is-number">{t("session.usageCostShare")}</span>}
           </div>
           {contextBreakdown && (() => {
-            const expanded = expandedLine === "context";
+            const expanded = expandedLines.has("context");
             const details = expanded ? detailRows("context") : [];
             return (
               <Fragment>
                 <div
                   className="session-usage-row is-expandable"
                   role="row"
-                  onClick={() => setExpandedLine((current) => (current === "context" ? null : "context"))}
+                  onClick={() => toggleExpanded("context")}
                 >
                   <span role="cell" className="session-usage-item">
                     <button
@@ -351,7 +398,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
                       aria-expanded={expanded}
                       onClick={(event) => {
                         event.stopPropagation();
-                        setExpandedLine((current) => (current === "context" ? null : "context"));
+                        toggleExpanded("context");
                       }}
                     >
                       <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -400,14 +447,14 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
           })()}
           {billRows.map((row) => {
             const expandable = row.key === "input" || row.key === "cacheRead" || row.key === "output";
-            const expanded = expandable && expandedLine === row.key;
+            const expanded = expandable && expandedLines.has(row.key);
             const details = expanded ? detailRows(row.key) : [];
             return (
               <Fragment key={row.key}>
                 <div
                   className={`session-usage-row${expandable ? " is-expandable" : ""}`}
                   role="row"
-                  onClick={expandable ? () => setExpandedLine((current) => (current === row.key ? null : row.key)) : undefined}
+                  onClick={expandable ? () => toggleExpanded(row.key) : undefined}
                 >
                   <span role="cell" className="session-usage-item">
                     {expandable ? (
@@ -417,7 +464,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
                         aria-expanded={expanded}
                         onClick={(event) => {
                           event.stopPropagation();
-                          setExpandedLine((current) => (current === row.key ? null : row.key));
+                          toggleExpanded(row.key);
                         }}
                       >
                         <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

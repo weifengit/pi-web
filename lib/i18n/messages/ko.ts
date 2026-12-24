@@ -390,6 +390,7 @@ export const koLocale: LocalePlugin = {
     "session.usageUnitPrice": "단가",
     "session.usageItemCost": "비용",
     "session.usageCostShare": "비용 비율",
+"session.usageExclusive": "하나만 펼치기",
     "session.billedTokens": "청구 토큰 합계",
     "session.totalCost": "총 비용",
     "session.output.thinking": "사고",

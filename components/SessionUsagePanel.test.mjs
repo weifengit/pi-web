@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -179,11 +180,11 @@ test("the bill rows fold out the full category breakdown on demand", async () =>
   assert.match(source, /aria-expanded=\{expanded\}/);
   assert.match(source, /session-usage-detail/);
   // The whole row toggles; the label button only stops the click from toggling twice.
-  assert.match(source, /className="session-usage-row is-expandable"[\s\S]*?onClick=\{\(\) => setExpandedLine\(\(current\) => \(current === "context"/);
-  assert.match(source, /className=\{`session-usage-row\$\{expandable \? " is-expandable" : ""\}`\}[\s\S]*?onClick=\{expandable \? \(\) => setExpandedLine/);
+  assert.match(source, /className="session-usage-row is-expandable"[\s\S]*?onClick=\{\(\) => toggleExpanded\("context"\)\}/);
+  assert.match(source, /className=\{`session-usage-row\$\{expandable \? " is-expandable" : ""\}`\}[\s\S]*?onClick=\{expandable \? \(\) => toggleExpanded\(row\.key\)/);
   assert.match(source, /onClick=\{\(event\) => \{\s*event\.stopPropagation\(\);/);
   assert.match(source, /stats\.requestProfile/);
-  assert.match(source, /expandedLine/);
+  assert.match(source, /expandedLines/);
   const usage = {
     ...stats({ input: 1_000, output: 100, cacheRead: 10_000, cacheWrite: 0, total: 11_100 }),
     userMessages: 3,
@@ -209,6 +210,26 @@ test("the bill rows fold out the full category breakdown on demand", async () =>
   assert.match(html, /Context composition/);
   assert.match(source, /detailRows\("context"\)/);
   assert.match(source, /row\.key\.startsWith\("output"\)/); // output sub-categories feed the folded output breakdown
+});
+
+test("the exclusive-expand switch allows multiple rows open when turned off", () => {
+  const source = readFileSync(new URL("./SessionUsagePanel.tsx", import.meta.url), "utf8");
+  // Default is exclusive; turning it on again keeps only the last open row.
+  assert.match(source, /const \[exclusiveExpand, setExclusiveExpand\] = useState\(true\);/);
+  assert.match(source, /if \(exclusiveExpand\) next\.clear\(\);/);
+  assert.match(source, /if \(current\.size <= 1\) return current;/);
+  assert.match(source, /const last = \[\.\.\.current\]\.at\(-1\);/);
+  assert.match(source, /window\.localStorage\.setItem\(USAGE_EXPAND_EXCLUSIVE_KEY, String\(checked\)\)/);
+  assert.match(source, /window\.localStorage\.getItem\(USAGE_EXPAND_EXCLUSIVE_KEY\)/);
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: stats({ input: 1_000, output: 100, cacheRead: 10_000, cacheWrite: 0, total: 11_100 }),
+    context: context(30),
+  })));
+  assert.match(html, /session-usage-table-tools/);
+  assert.match(html, /class="config-switch is-small"/);
+  assert.match(html, /role="switch"/);
+  assert.match(html, /aria-checked="true"/);
+  assert.match(html, /One open at a time/);
 });
 
 test("real peak / off-peak split comes from each usage's timestamp and total is their sum", () => {
