@@ -74,6 +74,9 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
   const [maximized, setMaximized] = useState(false);
   const [largeSide, setLargeSide] = useState<FloatingChatSide>("right");
   const [dragging, setDragging] = useState(false);
+  // Hovering the collapsed ball reveals its other two actions beside it (the
+  // ball itself is the small-window action, so dragging it still works).
+  const [ballActionsOpen, setBallActionsOpen] = useState(false);
 
   const rememberPosition = () => {
     const current = positionRef.current;
@@ -141,7 +144,10 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     if (event.button !== 0 || maximized) return;
     const dock = dockRef.current;
     if (!dock) return;
-    const rect = dock.getBoundingClientRect();
+    // The hovered ball's root box grows to hold the action row, so measure the
+    // ball button itself; the header keeps the whole dock's rect.
+    const rect = (ball ? event.currentTarget : dock).getBoundingClientRect();
+    if (ball) setBallActionsOpen(false);
     dragRef.current = {
       pointerId: event.pointerId,
       originX: event.clientX,
@@ -160,7 +166,7 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
   const handleDragStart = (event: ReactPointerEvent<HTMLElement>) => beginDrag(event, false);
   const handleBallPointerDown = (event: ReactPointerEvent<HTMLElement>) => beginDrag(event, true);
 
-  const expandFromBall = () => {
+  const openWindowFromBall = (large: boolean) => {
     const ball = ballPositionRef.current;
     if (ballDraggedRef.current && ball) {
       const height = Math.min(PANEL_HEIGHT, Math.max(BALL_SIZE, window.innerHeight - EDGE * 2));
@@ -174,8 +180,12 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
       rememberPosition();
       ballDraggedRef.current = false;
     }
+    setMaximized(large);
     setCollapsed(false);
+    setBallActionsOpen(false);
   };
+  const expandFromBall = () => openWindowFromBall(false);
+  const expandLargeFromBall = () => openWindowFromBall(true);
 
   // Minimize to a ball at the window's bottom-right corner, not at its top-left:
   // the ball stays where the chat just was, and re-expanding without dragging it
@@ -195,6 +205,7 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     ballDraggedRef.current = false;
     setMaximized(false);
     setCollapsed(true);
+    setBallActionsOpen(false);
   }, []);
 
   // Every full-width visit (the monitor button or the panel's full-width toggle)
@@ -210,6 +221,7 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     ballPositionRef.current = null;
     ballDraggedRef.current = false;
     setBallPosition(null);
+    setBallActionsOpen(false);
   }, [floating, collapseToBall]);
 
   const endDrag = (activateBall: boolean) => {
@@ -291,6 +303,15 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
 
   const anchored = position.x === null || position.y === null;
   const floatingSmall = floating && !collapsed && !maximized;
+  const ACTION_GAP = 8;
+  const actionSlots = onReturnToCenter ? 3 : 2;
+  const actionRowWidth = actionSlots * BALL_SIZE + (actionSlots - 1) * ACTION_GAP;
+  const actionExtraWidth = actionRowWidth - BALL_SIZE;
+  const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1024;
+  const viewportHeight = typeof window !== "undefined" ? window.innerHeight : 768;
+  const ballX = ballPosition?.x ?? viewportWidth - EDGE - BALL_SIZE;
+  const ballY = ballPosition?.y ?? viewportHeight - EDGE - BALL_SIZE;
+  const expandActionsRight = ballX < actionExtraWidth + EDGE;
   const headerButtonStyle: CSSProperties = {
     display: "grid",
     placeItems: "center",
@@ -303,13 +324,40 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
     cursor: "pointer",
     flexShrink: 0,
   };
+  const ballButtonStyle: CSSProperties = {
+    flexShrink: 0,
+    display: "grid",
+    placeItems: "center",
+    width: BALL_SIZE,
+    height: BALL_SIZE,
+    padding: 0,
+    borderRadius: "50%",
+    border: "1px solid var(--border)",
+    background: "var(--bg-panel)",
+    color: "var(--text)",
+    cursor: "pointer",
+    boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
+    touchAction: "none",
+    userSelect: "none",
+  };
   const rootStyle: CSSProperties = !floating ? {
     flex: 1,
     display: "flex",
     flexDirection: "column",
     overflow: "hidden",
     minWidth: 0,
-  } : collapsed ? {
+  } : collapsed ? ballActionsOpen ? {
+    position: "fixed",
+    zIndex: 300,
+    left: expandActionsRight ? ballX : ballX - actionExtraWidth,
+    top: ballY,
+    width: actionRowWidth,
+    height: BALL_SIZE,
+    display: "flex",
+    alignItems: "center",
+    gap: ACTION_GAP,
+    flexDirection: expandActionsRight ? "row-reverse" : "row",
+  } : {
     position: "fixed",
     zIndex: 300,
     ...(ballPosition
@@ -359,7 +407,24 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
       data-floating-chat-collapsed={floating && collapsed ? "true" : undefined}
       data-floating-chat-maximized={floating && maximized ? "true" : undefined}
       data-floating-chat-side={floating && maximized ? largeSide : undefined}
+      data-floating-chat-ball-actions={floating && collapsed && ballActionsOpen ? "true" : undefined}
       style={rootStyle}
+      onPointerEnter={(event) => {
+        if (floating && collapsed && event.pointerType === "mouse") setBallActionsOpen(true);
+      }}
+      onPointerLeave={(event) => {
+        if (floating && collapsed && event.pointerType === "mouse") setBallActionsOpen(false);
+      }}
+      onFocusCapture={(event) => {
+        if (!floating || !collapsed) return;
+        const target = event.target as HTMLElement;
+        // Keyboard focus opens the actions; a mouse/touch press focuses the
+        // button too and must not leave the expanded row stuck on touch.
+        if (target.matches?.(":focus-visible")) setBallActionsOpen(true);
+      }}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setBallActionsOpen(false);
+      }}
     >
       {floating && !collapsed && (
         <div
@@ -456,31 +521,54 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
       </div>
       {floating && collapsed && (
         <>
+          {ballActionsOpen && onReturnToCenter && (
+            <button
+              type="button"
+              data-floating-chat-return="true"
+              data-floating-chat-action="main"
+              className="motion-open-up"
+              onClick={() => {
+                setBallActionsOpen(false);
+                onReturnToCenter();
+              }}
+              title={t("chat.floatingMainChat")}
+              aria-label={t("chat.floatingMainChat")}
+              style={ballButtonStyle}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="M8 12H3M16 12h5" />
+                <polyline points="10 9 7 12 10 15" />
+                <polyline points="14 9 17 12 14 15" />
+              </svg>
+            </button>
+          )}
+          {ballActionsOpen && (
+            <button
+              type="button"
+              data-floating-chat-action="large"
+              className="motion-open-up"
+              onClick={expandLargeFromBall}
+              title={t("chat.floatingLargeChat")}
+              aria-label={t("chat.floatingLargeChat")}
+              style={ballButtonStyle}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
+            data-floating-chat-action="small"
             onPointerDown={handleBallPointerDown}
             onPointerMove={handleDragMove}
             onPointerUp={handleDragEnd}
             onPointerCancel={handleDragCancel}
-            onClick={expandFromBall}
-            title={t("chat.floatingExpand")}
-            aria-label={t("chat.floatingExpand")}
-            style={{
-              position: "relative",
-              display: "grid",
-              placeItems: "center",
-              width: "100%",
-              height: "100%",
-              padding: 0,
-              borderRadius: "50%",
-              border: "1px solid var(--border)",
-              background: "var(--bg-panel)",
-              color: "var(--text)",
-              cursor: "pointer",
-              boxShadow: "0 8px 24px rgba(0, 0, 0, 0.28)",
-              touchAction: "none",
-              userSelect: "none",
-            }}
+            onClick={() => expandFromBall()}
+            title={t("chat.floatingSmallChat")}
+            aria-label={t("chat.floatingSmallChat")}
+            style={{ ...ballButtonStyle, position: "relative" }}
           >
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
@@ -489,38 +577,6 @@ export function FloatingChatDock({ floating, running, onReturnToCenter, children
               <span aria-hidden="true" style={{ position: "absolute", top: 5, right: 5, width: 9, height: 9, borderRadius: "50%", background: "var(--accent)", border: "2px solid var(--bg-panel)" }} />
             )}
           </button>
-          {onReturnToCenter && (
-            <button
-              type="button"
-              data-floating-chat-return="true"
-              onClick={onReturnToCenter}
-              title={t("chat.floatingReturnToCenter")}
-              aria-label={t("chat.floatingReturnToCenter")}
-              style={{
-                position: "absolute",
-                right: `calc(100% + 8px)`,
-                top: 8,
-                display: "grid",
-                placeItems: "center",
-                width: 32,
-                height: 32,
-                padding: 0,
-                borderRadius: "50%",
-                border: "1px solid var(--border)",
-                background: "var(--bg-panel)",
-                color: "var(--text)",
-                cursor: "pointer",
-                boxShadow: "0 6px 18px rgba(0, 0, 0, 0.22)",
-              }}
-            >
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <rect x="3" y="5" width="18" height="14" rx="2" />
-                <path d="M8 12H3M16 12h5" />
-                <polyline points="10 9 7 12 10 15" />
-                <polyline points="14 9 17 12 14 15" />
-              </svg>
-            </button>
-          )}
         </>
       )}
     </div>

@@ -27,18 +27,36 @@ test("switching project and opening another conversation return to the chat-cent
   assert.doesNotMatch(source, /previewFollowCwdRef|previewTabForProject/);
 });
 
-test("the floating dock has return-to-center controls on the ball, small window and large window", () => {
-  assert.equal(dock.match(/data-floating-chat-return="true"/g)?.length, 2, "ball and window header");
+test("the floating dock has return-to-center controls on the hovered ball and window header", () => {
+  assert.equal(dock.match(/data-floating-chat-return="true"/g)?.length, 2, "ball action and window header");
   assert.match(dock, /onClick=\{onReturnToCenter\}/);
   assert.match(dock, /title=\{t\("chat\.floatingReturnToCenter"\)\}/);
 });
 
+test("the single collapsed ball reveals main, small and large chat actions on hover", () => {
+  assert.match(dock, /const \[ballActionsOpen, setBallActionsOpen\] = useState\(false\)/);
+  assert.match(dock, /event\.pointerType === "mouse"\) setBallActionsOpen\(true\)/);
+  assert.match(dock, /event\.pointerType === "mouse"\) setBallActionsOpen\(false\)/);
+  assert.match(dock, /data-floating-chat-ball-actions=/);
+  assert.match(dock, /data-floating-chat-action="main"[\s\S]*?title=\{t\("chat\.floatingMainChat"\)\}/);
+  assert.match(dock, /data-floating-chat-action="large"[\s\S]*?onClick=\{expandLargeFromBall\}[\s\S]*?title=\{t\("chat\.floatingLargeChat"\)\}/);
+  assert.match(dock, /data-floating-chat-action="small"[\s\S]*?title=\{t\("chat\.floatingSmallChat"\)\}/);
+  assert.match(dock, /const expandLargeFromBall = \(\) => openWindowFromBall\(true\)/);
+  assert.match(dock, /const expandActionsRight = ballX < actionExtraWidth \+ EDGE/);
+  // The idle ball has no separate side button; the actions only render while open.
+  assert.match(dock, /\{ballActionsOpen && onReturnToCenter && \(/);
+  assert.match(dock, /\{ballActionsOpen && \(/);
+});
+
 test("the collapsed ball handles touch pointer moves and releases so its drag shield cannot stick", () => {
-  const ball = dock.slice(dock.indexOf("onPointerDown={handleBallPointerDown}"), dock.indexOf("data-floating-chat-return", dock.indexOf("onPointerDown={handleBallPointerDown}")));
+  const ballStart = dock.indexOf('data-floating-chat-action="small"');
+  const ball = dock.slice(ballStart, dock.indexOf("{running &&", ballStart));
   assert.match(ball, /onPointerMove={handleDragMove}/);
   assert.match(ball, /onPointerUp={handleDragEnd}/);
   assert.match(ball, /onPointerCancel={handleDragCancel}/);
-  assert.match(ball, /touchAction: "none"/);
+  assert.match(dock, /const ballButtonStyle[\s\S]*?touchAction: "none"/);
+  assert.match(dock, /target\.matches\?\.\(":focus-visible"\)/);
+  assert.match(dock, /if \(ball\) setBallActionsOpen\(false\)/);
   assert.match(dock, /window\.addEventListener\("pointerup", finish\)/);
   assert.match(dock, /window\.addEventListener\("pointercancel", cancel\)/);
 });
@@ -57,7 +75,14 @@ test("a preview tab toggles both ways: click enters the preview, clicking the ac
 });
 
 test("new floating chat labels exist in the message catalog", () => {
-  for (const key of ["chat.floatingReturnToCenter", "chat.floatingMoveLeft", "chat.floatingMoveRight"]) {
+  for (const key of [
+    "chat.floatingReturnToCenter",
+    "chat.floatingMainChat",
+    "chat.floatingSmallChat",
+    "chat.floatingLargeChat",
+    "chat.floatingMoveLeft",
+    "chat.floatingMoveRight",
+  ]) {
     assert.equal(typeof enLocale.messages[key], "string", key);
   }
 });
