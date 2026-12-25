@@ -5,7 +5,7 @@ import { useI18n } from "@/hooks/useI18n";
 import type { SkillInfo, SkillToggleResult, SkillsResponse } from "@/lib/api-types";
 import { errorMessage } from "@/lib/errors";
 import { SKILL_PRESETS, type SkillPresetId } from "@/lib/skill-taxonomy";
-import { matchingPreset, presetTargets, PRESET_LABEL_KEYS, skillToggleError } from "@/lib/skill-plans";
+import { activeSkillPresets, presetTargets, PRESET_LABEL_KEYS, skillToggleError } from "@/lib/skill-plans";
 import { notifySkillsChanged, onSkillsChanged } from "@/lib/skills-events";
 
 /**
@@ -50,7 +50,7 @@ export function SkillPresetBar({ cwd, compact = false }: { cwd: string; compact?
     };
   }, [cwd, load]);
 
-  const activePreset = useMemo(() => matchingPreset(skills ?? []), [skills]);
+  const activePresets = useMemo(() => activeSkillPresets(skills ?? []), [skills]);
 
   const applyPreset = useCallback(async (presetId: SkillPresetId) => {
     if (!skills || skills.length === 0 || applying) return;
@@ -94,7 +94,7 @@ export function SkillPresetBar({ cwd, compact = false }: { cwd: string; compact?
       >
         <span className="chat-skill-presets-label">{t("skills.presetBarLabel")}</span>
         {SKILL_PRESETS.map((preset) => {
-          const active = skills !== null && activePreset === preset.id;
+          const active = skills !== null && activePresets.has(preset.id);
           return (
             <button
               key={preset.id}

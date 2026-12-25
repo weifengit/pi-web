@@ -244,8 +244,10 @@ test("real peak / off-peak split comes from each usage's timestamp and total is 
     stats: usage,
     context: context(30),
   })));
-  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥3\.20 \/ ¥1\.60<\/b>/);
-  assert.match(html, /¥4\.80/);
+  assert.match(html, /<span>Peak cost<\/span><b>¥3\.20<\/b>/);
+  assert.match(html, /<span>Off-peak cost<\/span><b>¥1\.60<\/b>/);
+  assert.match(html, /<span>Total cost<\/span><b>¥4\.80<\/b>/);
+  assert.doesNotMatch(html, /Peak \/ off-peak cost/);
   assert.match(html, /¥1\.5\/M/);
   assert.match(html, /¥0\.03\/M/);
   assert.match(html, /¥6\/M/);

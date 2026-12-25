@@ -80,14 +80,13 @@ export function ChatCostPanel({
   const totalCostText = summary.currencies
     .map((currency) => formatSessionCost(currency.total, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`)
     .join(" · ") || "—";
-  const peakOffPeakText = summary.currencies
+  const peakCostText = summary.currencies
     .filter((currency) => currency.peak !== undefined && currency.offPeak !== undefined)
-    .map((currency) => {
-      const symbol = currencySymbol(currency.currency);
-      const peak = formatSessionCost(currency.peak ?? 0, currency.currency) ?? `${symbol}0.00`;
-      const offPeak = formatSessionCost(currency.offPeak ?? 0, currency.currency) ?? `${symbol}0.00`;
-      return `${peak} / ${offPeak}`;
-    })
+    .map((currency) => formatSessionCost(currency.peak ?? 0, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`)
+    .join(" · ");
+  const offPeakCostText = summary.currencies
+    .filter((currency) => currency.peak !== undefined && currency.offPeak !== undefined)
+    .map((currency) => formatSessionCost(currency.offPeak ?? 0, currency.currency) ?? `${currencySymbol(currency.currency)}0.00`)
     .join(" · ");
   const perMillionText = summary.currencies
     .map((currency) => formatCostPerMillion(currency.costPerMillion ?? 0, currency.currency))
@@ -99,7 +98,8 @@ export function ChatCostPanel({
 
   const metrics: [string, string][] = [
     [t("chatCost.totalCost"), totalCostText],
-    ...(peakOffPeakText ? [[t("session.costPeakOffPeak"), peakOffPeakText] as [string, string]] : []),
+    ...(peakCostText ? [[t("session.costPeak"), peakCostText] as [string, string]] : []),
+    ...(offPeakCostText ? [[t("session.costOffPeak"), offPeakCostText] as [string, string]] : []),
     [t("chatCost.conversations"), summary.sessionCount.toLocaleString(locale)],
     [t("chatCost.turns"), summary.turns.toLocaleString(locale)],
     [t("chatCost.tokens"), summary.tokens.total.toLocaleString(locale)],

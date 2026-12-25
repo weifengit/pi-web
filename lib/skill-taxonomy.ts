@@ -179,16 +179,20 @@ export const SKILL_PRESETS: ReadonlyArray<{ id: SkillPresetId; category?: SkillC
   { id: "research", category: "research" },
 ];
 
-/** Whether a preset wants this skill shown to the model. */
+/**
+ * Whether a skill belongs to a preset's own switch group: All on/off cover
+ * every skill, Minimal the essential set and each scene its purpose category.
+ * Scene and Minimal groups are independent, so several switches stay on
+ * together; only All on and All off replace the whole list.
+ */
 export function presetEnablesSkill(
   skill: { name: string; description?: string },
   presetId: SkillPresetId,
 ): boolean {
   if (presetId === "allOn") return true;
   if (presetId === "allOff") return false;
-  const essential = isEssentialSkill(skill.name);
-  if (presetId === "minimal") return essential;
+  if (presetId === "minimal") return isEssentialSkill(skill.name);
   const preset = SKILL_PRESETS.find((entry) => entry.id === presetId);
-  if (!preset?.category) return essential;
-  return essential || classifySkill(skill.name, skill.description ?? "") === preset.category;
+  if (!preset?.category) return false;
+  return classifySkill(skill.name, skill.description ?? "") === preset.category;
 }

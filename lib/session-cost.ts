@@ -176,8 +176,14 @@ export function estimateSessionCost(input: SessionCostInput | null | undefined):
   const liveIsOfficialProvider = Boolean(
     official && live && (live.providerId ?? "").trim().toLowerCase() === "deepseek",
   );
+  // DeepSeek's own models.dev entry has no off-peak metadata: inherit the
+  // built-in half-price window so its live rates still split peak/off-peak by
+  // each usage's timestamp instead of billing every token at peak.
   const list = live && (!official || liveIsOfficialProvider)
-    ? live
+    ? {
+        ...live,
+        ...(live.offPeakFactor === undefined && official ? { offPeakFactor: official.offPeakFactor } : {}),
+      }
     : official
       ? {
           ...official,

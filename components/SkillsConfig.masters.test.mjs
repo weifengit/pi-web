@@ -7,6 +7,7 @@ const jiti = createJiti(import.meta.url, {
   tsconfigPaths: true,
 });
 const {
+  activeSkillPresets,
   applySkillTargetResults,
   categoryTargets,
   presetTargets,
@@ -27,19 +28,17 @@ test("category lookup maps a skill to its purpose", () => {
   assert.equal(skillCategoryOf({ name: "weather", description: "" }), "life");
 });
 
-test("a preset only emits targets for skills not already in the preset state", () => {
+test("a preset toggles only its own group; All on and All off still set every skill", () => {
+  // Everything except weather is already on, so Minimal turns only the essential group off.
   const minimal = presetTargets(skills, "minimal");
-  // Core skill stays on; ppt/report/video go off; weather is already parked off.
   assert.deepEqual(minimal.map((target) => [target.filePath, target.disableModelInvocation]), [
-    ["/d/planners-ppt-hell/SKILL.md", true],
-    ["/d/planners-report-kit/SKILL.md", true],
-    ["/a/video-craft/SKILL.md", true],
+    ["/a/repo-git/SKILL.md", true],
   ]);
 
+  // Clicking an active scene switch turns its category off without touching the others.
   const ppt = presetTargets(skills, "ppt");
   assert.deepEqual(ppt.map((target) => [target.filePath, target.disableModelInvocation]), [
-    ["/d/planners-report-kit/SKILL.md", true],
-    ["/a/video-craft/SKILL.md", true],
+    ["/d/planners-ppt-hell/SKILL.md", true],
   ]);
 
   const allOn = presetTargets(skills, "allOn");
@@ -52,6 +51,27 @@ test("a preset only emits targets for skills not already in the preset state", (
     "/d/planners-report-kit/SKILL.md",
     "/a/video-craft/SKILL.md",
   ]);
+
+  // From all off, enabling PPT adds only its category; enabling Reports as well keeps PPT on.
+  const off = skills.map((skill) => ({ ...skill, disableModelInvocation: true }));
+  const enablePpt = presetTargets(off, "ppt");
+  assert.deepEqual(enablePpt.map((target) => [target.filePath, target.disableModelInvocation]), [
+    ["/d/planners-ppt-hell/SKILL.md", false],
+  ]);
+  const afterPpt = applySkillTargetResults(off, enablePpt, enablePpt.map((target) => ({ filePath: target.filePath })));
+  assert.deepEqual([...activeSkillPresets(afterPpt)].sort(), ["ppt"]);
+  const enableReport = presetTargets(afterPpt, "report");
+  assert.deepEqual(enableReport.map((target) => [target.filePath, target.disableModelInvocation]), [
+    ["/d/planners-report-kit/SKILL.md", false],
+  ]);
+  const afterBoth = applySkillTargetResults(afterPpt, enableReport, enableReport.map((target) => ({ filePath: target.filePath })));
+  assert.deepEqual([...activeSkillPresets(afterBoth)].sort(), ["ppt", "report"]);
+  // All on and All off are exclusive masters: all on highlights All on, all off only All off.
+  const afterAllOn = applySkillTargetResults(afterBoth, presetTargets(afterBoth, "allOn"), skills.map((skill) => ({ filePath: skill.filePath })));
+  assert.equal(activeSkillPresets(afterAllOn).has("allOn"), true);
+  assert.equal(activeSkillPresets(afterAllOn).has("allOff"), false);
+  const afterAllOff = applySkillTargetResults(afterBoth, presetTargets(afterBoth, "allOff"), skills.map((skill) => ({ filePath: skill.filePath })));
+  assert.deepEqual([...activeSkillPresets(afterAllOff)], ["allOff"]);
 });
 
 test("a category switch only targets its own category and leaves the rest alone", () => {

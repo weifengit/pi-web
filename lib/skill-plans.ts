@@ -79,28 +79,45 @@ export function planSkillTargets<T extends PlanSkill>(
   return targets;
 }
 
+/** Whether a preset switch reads as on: its own group is non-empty and fully enabled. */
+export function presetActive(
+  skills: ReadonlyArray<Pick<PlanSkill, "name" | "description" | "disableModelInvocation">>,
+  presetId: SkillPresetId,
+): boolean {
+  if (skills.length === 0) return false;
+  if (presetId === "allOn") return skills.every((skill) => !skill.disableModelInvocation);
+  if (presetId === "allOff") return skills.every((skill) => skill.disableModelInvocation);
+  const group = skills.filter((skill) => presetEnablesSkill(skill, presetId));
+  return group.length > 0 && group.every((skill) => !skill.disableModelInvocation);
+}
+
+/** Every preset switch currently on; any combination of scene/Minimal switches can be on together. */
+export function activeSkillPresets(
+  skills: ReadonlyArray<Pick<PlanSkill, "name" | "description" | "disableModelInvocation">>,
+): Set<SkillPresetId> {
+  const active = new Set<SkillPresetId>();
+  for (const preset of SKILL_PRESETS) {
+    if (presetActive(skills, preset.id)) active.add(preset.id);
+  }
+  return active;
+}
+
 /**
- * The switches a preset needs: all on, all off, minimal (essential skills) or
- * an activity category (essential skills plus that category).
+ * The switches a preset button needs: All on/off set every skill and stay
+ * mutually exclusive; Minimal and each scene toggle only their own group, so
+ * several can be selected at once (one category switch on does not turn the
+ * previous one off).
  */
 export function presetTargets<T extends PlanSkill>(
   skills: T[],
   presetId: SkillPresetId,
 ): SkillPlanTarget[] {
-  return planSkillTargets(skills, (skill) => presetEnablesSkill(skill, presetId));
-}
-
-/** The preset whose state matches the current skills (all on/off, minimal or a scene), if any. */
-export function matchingPreset(
-  skills: ReadonlyArray<Pick<PlanSkill, "name" | "description" | "disableModelInvocation">>,
-): SkillPresetId | null {
-  if (skills.length === 0) return null;
-  for (const preset of SKILL_PRESETS) {
-    if (skills.every((skill) => presetEnablesSkill(skill, preset.id) === !skill.disableModelInvocation)) {
-      return preset.id;
-    }
-  }
-  return null;
+  if (presetId === "allOn") return planSkillTargets(skills, () => true);
+  if (presetId === "allOff") return planSkillTargets(skills, () => false);
+  const group = skills.filter((skill) => presetEnablesSkill(skill, presetId));
+  if (group.length === 0) return [];
+  const enabled = !presetActive(skills, presetId);
+  return planSkillTargets(group, () => enabled);
 }
 
 /** The switches one category's master switch needs (only skills not already in that state). */

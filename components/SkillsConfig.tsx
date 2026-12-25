@@ -50,10 +50,10 @@ import { itemsToSwitch, projectTrustReloadKey } from "./settings-ui-helpers";
 import { MarkdownBody } from "./MarkdownBody";
 import type { MessageKey, Translate } from "@/lib/i18n/types";
 import {
+  activeSkillPresets,
   applySkillTargetResults,
   applySkillToggleResults,
   categoryTargets,
-  matchingPreset,
   packageTargets,
   planSkillTargets,
   PRESET_LABEL_KEYS,
@@ -65,10 +65,10 @@ import {
 import { notifySkillsChanged } from "@/lib/skills-events";
 
 export {
+  activeSkillPresets,
   applySkillTargetResults,
   applySkillToggleResults,
   categoryTargets,
-  matchingPreset,
   packageTargets,
   planSkillTargets,
   presetTargets,
@@ -1083,7 +1083,7 @@ export function SkillsConfig({
   }, [applySkillPlan, skills]);
 
   const selectedSkill = skills.find((s) => s.filePath === selected) ?? null;
-  const activePreset = useMemo(() => matchingPreset(skills), [skills]);
+  const activePresets = useMemo(() => activeSkillPresets(skills), [skills]);
   const bulkBusy = loading || toggling.size > 0 || updatingSkill !== null;
 
   return (
@@ -1107,9 +1107,9 @@ export function SkillsConfig({
                     <button
                       key={preset.id}
                       type="button"
-                      className={`skill-master-button${activePreset === preset.id ? " is-active" : ""}`}
+                      className={`skill-master-button${activePresets.has(preset.id) ? " is-active" : ""}`}
                       data-skill-preset={preset.id}
-                      aria-pressed={activePreset === preset.id}
+                      aria-pressed={activePresets.has(preset.id)}
                       disabled={bulkBusy}
                       onClick={() => void applyPreset(preset.id)}
                     >

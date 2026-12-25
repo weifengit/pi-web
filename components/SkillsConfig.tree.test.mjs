@@ -7,10 +7,10 @@ const jiti = createJiti(import.meta.url, {
   tsconfigPaths: true,
 });
 const {
+  activeSkillPresets,
   buildSkillTree,
   categoryTargets,
   packageTargets,
-  matchingPreset,
   planSkillTargets,
   presetTargets,
 } = await jiti.import("./SkillsConfig.tsx");
@@ -86,7 +86,7 @@ test("an atomic bundle switches through one representative for presets and categ
   assert.deepEqual(planSkillTargets(bundleMembers, () => false), [
     { filePath: "/skills/research-suite/SKILL.md", disableModelInvocation: true },
   ]);
-  assert.deepEqual(presetTargets(bundleMembers, "minimal"), [
+  assert.deepEqual(presetTargets(bundleMembers, "research"), [
     { filePath: "/skills/research-suite/SKILL.md", disableModelInvocation: true },
   ]);
 
@@ -114,31 +114,31 @@ test("an atomic bundle switches through one representative for presets and categ
   ]);
 });
 
-test("the matching preset is the one shown as selected", () => {
+test("every fully-on preset group is shown as selected, and All on/off stay exclusive", () => {
   const items = [
     skill("repo-git", "workflow"),
     skill("planners-ppt-hell", "slides"),
     skill("weather", "everyday"),
   ];
-  assert.equal(matchingPreset(items.map((item) => ({ ...item, disableModelInvocation: false }))), "allOn");
-  assert.equal(matchingPreset(items.map((item) => ({ ...item, disableModelInvocation: true }))), "allOff");
-  assert.equal(matchingPreset([
+  const selected = (list) => [...activeSkillPresets(list)].sort();
+  assert.deepEqual(selected(items.map((item) => ({ ...item, disableModelInvocation: false }))), ["allOn", "minimal", "ppt"]);
+  assert.deepEqual(selected(items.map((item) => ({ ...item, disableModelInvocation: true }))), ["allOff"]);
+  assert.deepEqual(selected([
     { ...items[0], disableModelInvocation: false },
     { ...items[1], disableModelInvocation: true },
     { ...items[2], disableModelInvocation: true },
-  ]), "minimal");
-  assert.equal(matchingPreset([
+  ]), ["minimal"]);
+  assert.deepEqual(selected([
     { ...items[0], disableModelInvocation: false },
     { ...items[1], disableModelInvocation: false },
     { ...items[2], disableModelInvocation: true },
-  ]), "ppt");
-  // A hand-made mix matches no preset.
-  assert.equal(matchingPreset([
+  ]), ["minimal", "ppt"]);
+  assert.deepEqual(selected([
     { ...items[0], disableModelInvocation: true },
     { ...items[1], disableModelInvocation: false },
     { ...items[2], disableModelInvocation: false },
-  ]), null);
-  assert.equal(matchingPreset([]), null);
+  ]), ["ppt"]);
+  assert.deepEqual(selected([]), []);
 });
 
 test("a splittable package still emits one target per member that differs", () => {

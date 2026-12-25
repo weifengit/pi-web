@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createJiti } from "jiti";
+import { readFile } from "node:fs/promises";
 
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
 const React = await jiti.import("react");
@@ -24,6 +25,13 @@ test("the composer preset bar shows every scene preset above the input", () => {
   assert.equal((html.match(/disabled=""/g) ?? []).length >= 7, true);
   assert.match(html, /aria-label="Presets"/);
   assert.match(html, /class="chat-skill-presets-label">Skill suggestions:</);
+});
+
+test("the composer preset switches allow several scene presets together while All on/off stay exclusive", async () => {
+  const source = await readFile(new URL("./SkillPresetBar.tsx", import.meta.url), "utf8");
+  assert.match(source, /activeSkillPresets\(skills \?\? \[\]\)/);
+  assert.match(source, /activePresets\.has\(preset\.id\)/);
+  assert.match(source, /presetTargets\(skills, presetId\)/);
 });
 
 test("the preset bar renders nothing without a project folder", () => {
