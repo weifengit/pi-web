@@ -21,8 +21,7 @@ const PANEL_HEIGHT = 560;
 const LARGE_MARGIN = 12;
 const EDGE = 16;
 const BALL_SIZE = 48;
-const BALL_MENU_WIDTH = 152;
-const BALL_MENU_GAP = 8;
+const ACTION_GAP = 8;
 
 interface Props {
   /** The right panel fills the window: the chat floats above it instead of hiding under it. */
@@ -47,7 +46,7 @@ interface DragState {
   offsetY: number;
   width: number;
   height: number;
-  /** A press on the collapsed ball: below a small move it is a click that opens its options. */
+  /** A press on the ball: below a small move it is a tap that opens/activates its options. */
   ball: boolean;
   moved: boolean;
 }
@@ -59,12 +58,12 @@ const DRAG_THRESHOLD = 4;
  * The chat column, which docks as a floating window while the right panel fills
  * the window: a preview gets the whole screen and the same chat (same session,
  * same draft, same stream) stays one drag away. Collapsed it becomes a ball in
- * the corner. Dragging the header or the ball moves it; the spot is kept in localStorage.
- * The ball stays visible in the centered chat too: hovering it (or focusing it)
- * opens the actions for the current view — Close ball + Project preview in the
- * center chat, Close ball + Main / Small / Large chat over a preview.
- * The chat itself is never mounted twice: collapsing hides it rather than
- * unmounting, so scroll position and the running turn stay put.
+ * the corner; the same ball stays visible in the centered chat too, and hovering
+ * (or focusing) it expands a row of circular actions for the current view:
+ * Close ball + Project preview in the center chat, Close ball + Main / Small /
+ * Large chat over a preview. Dragging the header or the ball moves it; the spot
+ * is kept in localStorage. The chat itself is never mounted twice: collapsing
+ * hides it rather than unmounting, so scroll position and the running turn stay put.
  */
 export function FloatingChatDock({ floating, running, showBall = true, onReturnToCenter, onOpenPreview, children }: Props) {
   const { t } = useI18n();
@@ -85,21 +84,9 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
   const [maximized, setMaximized] = useState(false);
   const [largeSide, setLargeSide] = useState<FloatingChatSide>("right");
   const [dragging, setDragging] = useState(false);
-  const [ballMenuOpen, setBallMenuOpen] = useState(false);
+  const [ballActionsOpen, setBallActionsOpen] = useState(false);
   // Closing the ball hides it until the next main-chat / preview switch.
   const [ballDismissed, setBallDismissed] = useState(false);
-  const closeMenuTimerRef = useRef<number | undefined>(undefined);
-
-  const clearMenuCloseTimer = () => {
-    if (closeMenuTimerRef.current === undefined) return;
-    window.clearTimeout(closeMenuTimerRef.current);
-    closeMenuTimerRef.current = undefined;
-  };
-
-  const closeBallMenu = () => {
-    clearMenuCloseTimer();
-    setBallMenuOpen(false);
-  };
 
   const rememberPosition = () => {
     const current = positionRef.current;
@@ -120,31 +107,23 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
     } catch { /* storage is optional */ }
   }, []);
 
-  useEffect(() => () => {
-    if (closeMenuTimerRef.current !== undefined) window.clearTimeout(closeMenuTimerRef.current);
-  }, []);
-
   // A main-chat / preview switch brings a dismissed ball back.
   useEffect(() => {
     setBallDismissed(false);
-    setBallMenuOpen(false);
-    if (closeMenuTimerRef.current !== undefined) {
-      window.clearTimeout(closeMenuTimerRef.current);
-      closeMenuTimerRef.current = undefined;
-    }
+    setBallActionsOpen(false);
   }, [floating]);
 
-  // An outside pointer press closes the touch-opened menu too.
+  // An outside pointer press closes the touch-opened action row too.
   useEffect(() => {
-    if (!ballMenuOpen) return;
+    if (!ballActionsOpen) return;
     const onPointerDown = (event: PointerEvent) => {
       const layer = ballLayerRef.current;
       if (layer && event.composedPath().includes(layer)) return;
-      setBallMenuOpen(false);
+      setBallActionsOpen(false);
     };
     document.addEventListener("pointerdown", onPointerDown, true);
     return () => document.removeEventListener("pointerdown", onPointerDown, true);
-  }, [ballMenuOpen]);
+  }, [ballActionsOpen]);
 
   const toggleLargeSide = useCallback(() => {
     setLargeSide((side) => {
@@ -230,7 +209,7 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
     }
     setMaximized(large);
     setCollapsed(false);
-    closeBallMenu();
+    setBallActionsOpen(false);
   };
   const expandFromBall = () => openWindowFromBall(false);
   const expandLargeFromBall = () => openWindowFromBall(true);
@@ -253,7 +232,7 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
     ballDraggedRef.current = false;
     setMaximized(false);
     setCollapsed(true);
-    setBallMenuOpen(false);
+    setBallActionsOpen(false);
   }, []);
 
   // Every full-width visit (the monitor button or the panel's full-width toggle)
@@ -269,8 +248,17 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
     ballPositionRef.current = null;
     ballDraggedRef.current = false;
     setBallPosition(null);
-    setBallMenuOpen(false);
+    setBallActionsOpen(false);
   }, [floating, collapseToBall]);
+
+  const activateBallAction = () => {
+    setBallActionsOpen(false);
+    if (floating) {
+      expandFromBall();
+      return;
+    }
+    onOpenPreview?.();
+  };
 
   const endDrag = (activateBall: boolean) => {
     const drag = dragRef.current;
@@ -278,12 +266,11 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
     setDragging(false);
     if (!drag) return;
     if (activateBall && drag.ball && !drag.moved) {
-      if (lastBallPointerTypeRef.current === "touch") {
-        setBallMenuOpen((open) => !open);
-      } else {
-        clearMenuCloseTimer();
-        setBallMenuOpen(true);
+      if (lastBallPointerTypeRef.current === "touch" && !ballActionsOpen) {
+        setBallActionsOpen(true);
+        return;
       }
+      activateBallAction();
       return;
     }
     if (drag.moved && !drag.ball) rememberPosition();
@@ -326,7 +313,7 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
       const distance = Math.hypot(event.clientX - drag.originX, event.clientY - drag.originY);
       if (distance < DRAG_THRESHOLD) return;
       drag.moved = true;
-      if (drag.ball) closeBallMenu();
+      if (drag.ball) setBallActionsOpen(false);
     }
     const next = clampFloatingChatPosition(
       { x: event.clientX - drag.offsetX, y: event.clientY - drag.offsetY },
@@ -362,6 +349,11 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
   const ballX = ballPosition?.x ?? viewportWidth - EDGE - BALL_SIZE;
   const ballY = ballPosition?.y ?? viewportHeight - EDGE - BALL_SIZE;
   const ballVisible = !ballDismissed && showBall && (floating ? collapsed : true);
+  const extraActionCount = floating ? 2 + (onReturnToCenter ? 1 : 0) : 1;
+  const actionSlots = 1 + (ballActionsOpen ? extraActionCount : 0);
+  const actionRowWidth = actionSlots * BALL_SIZE + (actionSlots - 1) * ACTION_GAP;
+  const actionExtraWidth = actionRowWidth - BALL_SIZE;
+  const expandActionsRight = ballX < actionExtraWidth + EDGE;
   const headerButtonStyle: CSSProperties = {
     display: "grid",
     placeItems: "center",
@@ -390,46 +382,6 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
     touchAction: "none",
     userSelect: "none",
   };
-  const menuItemStyle: CSSProperties = {
-    display: "flex",
-    alignItems: "center",
-    gap: 8,
-    width: "100%",
-    padding: "8px 10px",
-    border: "none",
-    borderRadius: 6,
-    background: "transparent",
-    color: "var(--text)",
-    cursor: "pointer",
-    fontSize: 12.5,
-    textAlign: "left",
-    whiteSpace: "nowrap",
-  };
-  const menuOpenRight = ballX - BALL_MENU_GAP - BALL_MENU_WIDTH < EDGE
-    && ballX + BALL_SIZE + BALL_MENU_GAP + BALL_MENU_WIDTH <= viewportWidth - EDGE;
-  const menuRawLeft = menuOpenRight
-    ? ballX + BALL_SIZE + BALL_MENU_GAP
-    : ballX - BALL_MENU_GAP - BALL_MENU_WIDTH;
-  const menuLeft = Math.max(EDGE, Math.min(menuRawLeft, Math.max(EDGE, viewportWidth - EDGE - BALL_MENU_WIDTH)));
-  const menuOpenUp = ballY > viewportHeight / 2;
-  const menuStyle: CSSProperties = {
-    position: "fixed",
-    zIndex: 320,
-    left: menuLeft,
-    width: Math.min(BALL_MENU_WIDTH, Math.max(120, viewportWidth - EDGE * 2)),
-    ...(menuOpenUp
-      ? { bottom: Math.max(EDGE, viewportHeight - (ballY + BALL_SIZE)), maxHeight: Math.max(120, ballY + BALL_SIZE - EDGE) }
-      : { top: Math.max(EDGE, ballY), maxHeight: Math.max(120, viewportHeight - ballY - EDGE) }),
-    display: "flex",
-    flexDirection: "column",
-    gap: 2,
-    padding: 4,
-    overflowY: "auto",
-    border: "1px solid var(--border)",
-    borderRadius: 10,
-    background: "var(--bg-panel)",
-    boxShadow: "0 10px 28px rgba(0, 0, 0, 0.22)",
-  };
   const rootStyle: CSSProperties = !floating ? {
     flex: 1,
     display: "flex",
@@ -444,7 +396,8 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
       : { right: EDGE, bottom: EDGE }),
     width: BALL_SIZE,
     height: BALL_SIZE,
-    ...(!ballVisible ? { pointerEvents: "none" } : {}),
+    // The interactive ball/action row is a fixed child; this placeholder stays click-through.
+    pointerEvents: "none",
   } : maximized ? {
     position: "fixed",
     zIndex: 300,
@@ -480,187 +433,156 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
   };
 
   const dismissBall = () => {
-    closeBallMenu();
+    setBallActionsOpen(false);
     setBallDismissed(true);
   };
 
-  const menuItems: Array<{
-    key: string;
-    label: string;
-    icon: ReactNode;
-    onClick: () => void;
-    returnToCenter?: boolean;
-  }> = [
-    {
-      key: "close",
-      label: t("chat.floatingCloseBall"),
-      icon: (
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
-          <line x1="18" y1="6" x2="6" y2="18" />
-          <line x1="6" y1="6" x2="18" y2="18" />
-        </svg>
-      ),
-      onClick: dismissBall,
-    },
-    ...(floating ? [
-      ...(onReturnToCenter ? [{
-        key: "main",
-        label: t("chat.floatingMainChat"),
-        returnToCenter: true,
-        icon: (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="5" width="18" height="14" rx="2" />
-            <path d="M8 12H3M16 12h5" />
-            <polyline points="10 9 7 12 10 15" />
-            <polyline points="14 9 17 12 14 15" />
-          </svg>
-        ),
-        onClick: () => {
-          closeBallMenu();
-          onReturnToCenter();
-        },
-      }] : []),
-      {
-        key: "small",
-        label: t("chat.floatingSmallChat"),
-        icon: (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-          </svg>
-        ),
-        onClick: () => {
-          closeBallMenu();
-          expandFromBall();
-        },
-      },
-      {
-        key: "large",
-        label: t("chat.floatingLargeChat"),
-        icon: (
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6" />
-          </svg>
-        ),
-        onClick: () => {
-          closeBallMenu();
-          expandLargeFromBall();
-        },
-      },
-    ] : onOpenPreview ? [{
-      key: "preview",
-      label: t("chat.floatingProjectPreview"),
-      icon: (
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <rect x="3" y="5" width="18" height="14" rx="2" />
-          <path d="M10 9.5 15 12l-5 2.5z" fill="currentColor" stroke="none" />
-        </svg>
-      ),
-      onClick: () => {
-        closeBallMenu();
-        onOpenPreview();
-      },
-    }] : []),
-  ];
+  const ballShowsPreview = !floating && ballActionsOpen;
+  const ballShowsSmall = floating && ballActionsOpen;
+  const ballTitle = ballShowsPreview
+    ? t("chat.floatingProjectPreview")
+    : ballShowsSmall
+      ? t("chat.floatingSmallChat")
+      : t("chat.floatingBallMenu");
+  const ballLayerStyle: CSSProperties = ballActionsOpen ? {
+    position: "fixed",
+    zIndex: 300,
+    left: expandActionsRight ? ballX : ballX - actionExtraWidth,
+    top: ballY,
+    width: actionRowWidth,
+    height: BALL_SIZE,
+    display: "flex",
+    alignItems: "center",
+    gap: ACTION_GAP,
+    flexDirection: expandActionsRight ? "row-reverse" : "row",
+    pointerEvents: "auto",
+    touchAction: "none",
+  } : {
+    position: "fixed",
+    zIndex: 300,
+    left: ballX,
+    top: ballY,
+    width: BALL_SIZE,
+    height: BALL_SIZE,
+    pointerEvents: "auto",
+    touchAction: "none",
+  };
 
   const ballLayer = ballVisible ? (
     <div
       ref={ballLayerRef}
       data-floating-chat-ball-layer="true"
-      data-floating-chat-menu-open={ballMenuOpen ? "true" : undefined}
-      style={{
-        position: floating ? "relative" : "fixed",
-        ...(floating ? {} : { left: ballX, top: ballY, zIndex: 300 }),
-        width: BALL_SIZE,
-        height: BALL_SIZE,
-        touchAction: "none",
-      }}
+      data-floating-chat-ball-actions={ballActionsOpen ? "true" : undefined}
+      style={ballLayerStyle}
       onPointerEnter={(event) => {
-        if (event.pointerType !== "mouse") return;
-        clearMenuCloseTimer();
-        setBallMenuOpen(true);
+        if (event.pointerType === "mouse") setBallActionsOpen(true);
       }}
       onPointerLeave={(event) => {
-        if (event.pointerType !== "mouse") return;
-        clearMenuCloseTimer();
-        closeMenuTimerRef.current = window.setTimeout(() => {
-          closeMenuTimerRef.current = undefined;
-          setBallMenuOpen(false);
-        }, 160);
+        if (event.pointerType === "mouse") setBallActionsOpen(false);
       }}
       onFocusCapture={(event) => {
         const target = event.target as HTMLElement;
-        // Keyboard focus opens the menu; a mouse/touch press focuses the button
-        // too and must not leave a hover menu stuck open on touch.
-        if (target.matches?.(":focus-visible")) {
-          clearMenuCloseTimer();
-          setBallMenuOpen(true);
-        }
+        // Keyboard focus opens the actions; a mouse/touch press focuses the
+        // button too and must not leave the row stuck open on touch.
+        if (target.matches?.(":focus-visible")) setBallActionsOpen(true);
       }}
       onBlur={(event) => {
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setBallMenuOpen(false);
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setBallActionsOpen(false);
       }}
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || !ballMenuOpen) return;
+        if (event.key !== "Escape" || !ballActionsOpen) return;
         event.preventDefault();
         event.stopPropagation();
-        closeBallMenu();
+        setBallActionsOpen(false);
       }}
     >
+      {ballActionsOpen && (
+        <button
+          type="button"
+          data-floating-chat-action="close"
+          title={t("chat.floatingCloseBall")}
+          aria-label={t("chat.floatingCloseBall")}
+          onClick={dismissBall}
+          style={ballButtonStyle}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <line x1="18" y1="6" x2="6" y2="18" />
+            <line x1="6" y1="6" x2="18" y2="18" />
+          </svg>
+        </button>
+      )}
+      {ballActionsOpen && floating && onReturnToCenter && (
+        <button
+          type="button"
+          data-floating-chat-return="true"
+          data-floating-chat-action="main"
+          title={t("chat.floatingMainChat")}
+          aria-label={t("chat.floatingMainChat")}
+          onClick={() => {
+            setBallActionsOpen(false);
+            onReturnToCenter();
+          }}
+          style={ballButtonStyle}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M8 12H3M16 12h5" />
+            <polyline points="10 9 7 12 10 15" />
+            <polyline points="14 9 17 12 14 15" />
+          </svg>
+        </button>
+      )}
+      {ballActionsOpen && floating && (
+        <button
+          type="button"
+          data-floating-chat-action="large"
+          title={t("chat.floatingLargeChat")}
+          aria-label={t("chat.floatingLargeChat")}
+          onClick={() => {
+            setBallActionsOpen(false);
+            expandLargeFromBall();
+          }}
+          style={ballButtonStyle}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M8 3H3v5m13-5h5v5M3 16v5h5m13-5v5h-5M3 3l6 6m12-6-6 6M3 21l6-6m12 6-6-6" />
+          </svg>
+        </button>
+      )}
       <button
         type="button"
         data-floating-chat-ball="true"
+        data-floating-chat-action={ballShowsPreview ? "preview" : ballShowsSmall ? "small" : "ball"}
         onPointerDown={handleBallPointerDown}
         onPointerMove={handleDragMove}
         onPointerUp={handleDragEnd}
         onPointerCancel={handleDragCancel}
         onClick={(event) => {
-          // Keyboard activation has no pointerup: open the menu directly.
-          if (event.detail === 0) setBallMenuOpen(true);
+          // Pointer taps go through endDrag; keyboard activation has detail 0.
+          if (event.detail !== 0) return;
+          if (ballActionsOpen) activateBallAction();
+          else setBallActionsOpen(true);
         }}
-        title={t("chat.floatingBallMenu")}
-        aria-label={t("chat.floatingBallMenu")}
-        aria-haspopup="menu"
-        aria-expanded={ballMenuOpen}
+        title={ballTitle}
+        aria-label={ballTitle}
+        aria-haspopup={ballActionsOpen ? undefined : "menu"}
+        aria-expanded={ballActionsOpen}
         style={{ ...ballButtonStyle, position: "relative" }}
       >
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
-        {running && (
+        {ballShowsPreview ? (
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M10 9.5 15 12l-5 2.5z" fill="currentColor" stroke="none" />
+          </svg>
+        ) : (
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        )}
+        {running && !ballShowsPreview && (
           <span aria-hidden="true" style={{ position: "absolute", top: 5, right: 5, width: 9, height: 9, borderRadius: "50%", background: "var(--accent)", border: "2px solid var(--bg-panel)" }} />
         )}
       </button>
-      {ballMenuOpen && (
-        <div
-          data-floating-chat-menu="true"
-          role="menu"
-          aria-label={t("chat.floatingBallMenu")}
-          className={menuOpenUp ? "motion-open-up" : "motion-open-down"}
-          style={menuStyle}
-          onPointerEnter={(event) => {
-            if (event.pointerType === "mouse") clearMenuCloseTimer();
-          }}
-        >
-          {menuItems.map((item) => (
-            <button
-              key={item.key}
-              type="button"
-              role="menuitem"
-              data-floating-chat-action={item.key}
-              data-floating-chat-return={item.returnToCenter ? "true" : undefined}
-              onClick={item.onClick}
-              title={item.label}
-              aria-label={item.label}
-              style={menuItemStyle}
-              onMouseEnter={(event) => { event.currentTarget.style.background = "var(--bg-hover)"; }}
-              onMouseLeave={(event) => { event.currentTarget.style.background = "transparent"; }}
-            >
-              {item.icon}
-              <span>{item.label}</span>
-            </button>
-          ))}
-        </div>
-      )}
     </div>
   ) : null;
 
@@ -767,11 +689,8 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
           {children}
         </FloatingSmallChatContext.Provider>
       </div>
-      {floating && collapsed && ballLayer}
+      {ballLayer}
     </div>
-    {!floating && ballLayer && typeof document !== "undefined"
-      ? createPortal(ballLayer, document.body)
-      : null}
     {floating && dragging && createPortal(
       <div
         data-floating-chat-shield="true"
