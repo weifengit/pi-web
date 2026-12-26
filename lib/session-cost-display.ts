@@ -53,11 +53,12 @@ export function sessionCostItemDetailLines(estimate: SessionCostEstimate, t: Tra
  */
 export function sessionCostMetricRows(estimate: SessionCostEstimate, t: Translate): [string, string][] {
   const rows: [string, string][] = [];
+  const symbol = estimate.currency === "CNY" ? "¥" : "$";
+  const costText = (value: number) => formatSessionCost(value, estimate.currency) ?? `${symbol}0.00`;
   if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
-    const peak = formatSessionCost(estimate.peakCost, estimate.currency);
-    const offPeak = formatSessionCost(estimate.offPeakCost, estimate.currency);
-    if (peak) rows.push([t("session.costPeak"), peak]);
-    if (offPeak) rows.push([t("session.costOffPeak"), offPeak]);
+    rows.push([t("session.totalCost"), costText(estimate.total)]);
+    rows.push([t("session.costPeak"), costText(estimate.peakCost)]);
+    rows.push([t("session.costOffPeak"), costText(estimate.offPeakCost)]);
   } else {
     const total = formatSessionCost(estimate.total, estimate.currency);
     if (total) rows.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), total]);

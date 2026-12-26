@@ -5,6 +5,8 @@
  * show the same numbers.
  */
 
+import { CHINA_PUBLIC_HOLIDAYS } from "./china-public-holidays";
+
 export type SessionCostCurrency = "CNY" | "USD";
 export type SessionCostLineKey = "input" | "cacheRead" | "output" | "cacheWrite";
 
@@ -116,24 +118,45 @@ export interface SessionCostEstimate {
 
 const LINE_KEYS: readonly SessionCostLineKey[] = ["input", "cacheRead", "output", "cacheWrite"];
 
+const BEIJING_OFFSET_MS = 8 * 3_600_000;
+
+function beijingMinuteOfDay(timeMs: number): number {
+  const date = new Date(timeMs + BEIJING_OFFSET_MS);
+  return date.getUTCHours() * 60 + date.getUTCMinutes();
+}
+
+function beijingDateKey(timeMs: number): string {
+  const date = new Date(timeMs + BEIJING_OFFSET_MS);
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${date.getUTCFullYear()}-${month}-${day}`;
+}
+
 /**
- * DeepSeek's off-peak discount window is Beijing time 00:30–08:30 (UTC 16:30–00:30).
- * Usage is priced by the hour it happened, so a conversation spanning both
- * sides of the window pays each request's own rate.
+ * DeepSeek's official peak-hours rule (Beijing time, UTC+8):
+ * Monday–Friday, excluding Chinese public holidays, 09:00–12:00 and 14:00–18:00
+ * are peak; every other time — lunch break, nights, weekends and Chinese public
+ * holidays all day (including 调休 rest dates) — is off-peak, at half the peak
+ * rate. DeepSeek's rule names Monday–Friday and weekends explicitly, so a 调休
+ * make-up workday that falls on a weekend stays off-peak.
  */
 export function isOffPeakUsageTime(timeMs: number | null | undefined): boolean {
   if (typeof timeMs !== "number" || !Number.isFinite(timeMs)) return false;
-  const dayMs = 86_400_000;
-  const beijingOffsetMs = 8 * 3_600_000;
-  const minuteOfDay = Math.floor((((timeMs + beijingOffsetMs) % dayMs) + dayMs) % dayMs / 60_000);
-  return minuteOfDay >= 30 && minuteOfDay < 510; // 00:30 inclusive, 08:30 exclusive
+  const date = new Date(timeMs + BEIJING_OFFSET_MS);
+  const day = date.getUTCDay();
+  if (day === 0 || day === 6) return true;
+  if (CHINA_PUBLIC_HOLIDAYS.has(beijingDateKey(timeMs))) return true;
+  const minuteOfDay = beijingMinuteOfDay(timeMs);
+  const peak = (minuteOfDay >= 9 * 60 && minuteOfDay < 12 * 60)
+    || (minuteOfDay >= 14 * 60 && minuteOfDay < 18 * 60);
+  return !peak;
 }
 
 /** The official price list for a model pi-web knows, or null for another model. */
 export function officialPricingForModel(model?: SessionCostModel | null): OfficialPriceTable | null {
   if (!model) return null;
   const id = `${model.provider ?? ""}/${model.modelId ?? ""}`.toLowerCase().replace(/[\s_]+/g, "-");
-  if (id.includes("deepseek-v4.1-flash")) return DEEPSEEK_V41_FLASH_OFFICIAL;
+  if (id.includes("deepseek-v4.1-flash") || id.includes("deepseek-flash")) return DEEPSEEK_V41_FLASH_OFFICIAL;
   return null;
 }
 

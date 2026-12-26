@@ -253,6 +253,23 @@ test("real peak / off-peak split comes from each usage's timestamp and total is 
   assert.match(html, /¥6\/M/);
 });
 
+test("a session with only off-peak usage still shows Peak cost as ¥0.00 beside Off-peak and Total", () => {
+  const usage = {
+    ...stats({ input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 }),
+    timeTokens: {
+      peak: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+      offPeak: { input: 1_000_000, output: 0, cacheRead: 0, cacheWrite: 0, total: 1_000_000 },
+    },
+  };
+  const html = renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: usage,
+    context: context(30),
+  })));
+  assert.match(html, /<span>Total cost<\/span><b>¥1\.00<\/b>/);
+  assert.match(html, /<span>Peak cost<\/span><b>¥0\.00<\/b>/);
+  assert.match(html, /<span>Off-peak cost<\/span><b>¥1\.00<\/b>/);
+});
+
 test("a fresh session is scored from its first turn, including cache and unit cost", () => {
   const usage = {
     ...stats({ input: 4_396_291, output: 350_592, cacheRead: 74_383_360, cacheWrite: 0, total: 79_130_243 }),
