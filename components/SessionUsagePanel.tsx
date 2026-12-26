@@ -226,8 +226,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   if (totalCost) metrics.push([t("session.totalCost"), totalCost]);
   if (estimate) {
     if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
-      metrics.push([t("session.costPeak"), costCell(estimate.peakCost)]);
-      metrics.push([t("session.costOffPeak"), costCell(estimate.offPeakCost)]);
+      metrics.push([t("session.costPeakOffPeak"), `${costCell(estimate.peakCost)} / ${costCell(estimate.offPeakCost)}`]);
     } else if (totalCost) {
       metrics.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), totalCost]);
     }

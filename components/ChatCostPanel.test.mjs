@@ -55,9 +55,8 @@ test("the cost panel shows totals, cost shares, metrics and conversations by cos
   assert.match(html, /All conversations in this window/);
   assert.match(html, /Total cost/);
   assert.match(html, /¥14\.57/);
-  assert.match(html, /<span>Peak cost<\/span><b>¥10\.00<\/b>/);
-  assert.match(html, /<span>Off-peak cost<\/span><b>¥4\.57<\/b>/);
-  assert.doesNotMatch(html, /Peak \/ off-peak cost/);
+  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥10\.00 \/ ¥4\.57<\/b>/);
+  assert.doesNotMatch(html, /<span>Peak cost<\/span>|<span>Off-peak cost<\/span>/);
   assert.match(html, /Cost breakdown/);
   assert.match(html, /Uncached input/);
   assert.match(html, /60\.3%/);

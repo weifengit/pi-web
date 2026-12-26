@@ -244,10 +244,10 @@ test("real peak / off-peak split comes from each usage's timestamp and total is 
     stats: usage,
     context: context(30),
   })));
-  assert.match(html, /<span>Peak cost<\/span><b>¥3\.20<\/b>/);
-  assert.match(html, /<span>Off-peak cost<\/span><b>¥1\.60<\/b>/);
+  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥3\.20 \/ ¥1\.60<\/b>/);
   assert.match(html, /<span>Total cost<\/span><b>¥4\.80<\/b>/);
-  assert.doesNotMatch(html, /Peak \/ off-peak cost/);
+  assert.doesNotMatch(html, /<span>Peak cost<\/span>|<span>Off-peak cost<\/span>/);
+  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 6, "combined card keeps the 3x2 grid");
   assert.match(html, /¥1\.5\/M/);
   assert.match(html, /¥0\.03\/M/);
   assert.match(html, /¥6\/M/);
@@ -266,8 +266,7 @@ test("a session with only off-peak usage still shows Peak cost as ¥0.00 beside 
     context: context(30),
   })));
   assert.match(html, /<span>Total cost<\/span><b>¥1\.00<\/b>/);
-  assert.match(html, /<span>Peak cost<\/span><b>¥0\.00<\/b>/);
-  assert.match(html, /<span>Off-peak cost<\/span><b>¥1\.00<\/b>/);
+  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥0\.00 \/ ¥1\.00<\/b>/);
 });
 
 test("a fresh session is scored from its first turn, including cache and unit cost", () => {
