@@ -3076,7 +3076,9 @@ export function AppShell() {
           <FloatingChatDock
             floating={rightPanelFullWidth || activePreviewTab !== null}
             running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
+            showBall={showChat}
             onReturnToCenter={returnToChatCenter}
+            onOpenPreview={currentProjectCwd ? () => { void handleOpenPreview(currentProjectCwd); } : undefined}
           >
         {/* Chat content */}
         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>

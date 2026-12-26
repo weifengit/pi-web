@@ -27,36 +27,43 @@ test("switching project and opening another conversation return to the chat-cent
   assert.doesNotMatch(source, /previewFollowCwdRef|previewTabForProject/);
 });
 
-test("the floating dock has return-to-center controls on the hovered ball and window header", () => {
-  assert.equal(dock.match(/data-floating-chat-return="true"/g)?.length, 2, "ball action and window header");
-  assert.match(dock, /onClick=\{onReturnToCenter\}/);
+test("the floating dock has return-to-center controls on the ball menu and window header", () => {
+  assert.match(dock, /data-floating-chat-return="true"/);
+  assert.match(dock, /data-floating-chat-return=\{item\.returnToCenter \? "true" : undefined\}/);
+  assert.match(dock, /returnToCenter: true/);
   assert.match(dock, /title=\{t\("chat\.floatingReturnToCenter"\)\}/);
 });
 
-test("the single collapsed ball reveals main, small and large chat actions on hover", () => {
-  assert.match(dock, /const \[ballActionsOpen, setBallActionsOpen\] = useState\(false\)/);
-  assert.match(dock, /event\.pointerType === "mouse"\) setBallActionsOpen\(true\)/);
-  assert.match(dock, /event\.pointerType === "mouse"\) setBallActionsOpen\(false\)/);
-  assert.match(dock, /data-floating-chat-ball-actions=/);
-  assert.match(dock, /data-floating-chat-action="main"[\s\S]*?title=\{t\("chat\.floatingMainChat"\)\}/);
-  assert.match(dock, /data-floating-chat-action="large"[\s\S]*?onClick=\{expandLargeFromBall\}[\s\S]*?title=\{t\("chat\.floatingLargeChat"\)\}/);
-  assert.match(dock, /data-floating-chat-action="small"[\s\S]*?title=\{t\("chat\.floatingSmallChat"\)\}/);
-  assert.match(dock, /const expandLargeFromBall = \(\) => openWindowFromBall\(true\)/);
-  assert.match(dock, /const expandActionsRight = ballX < actionExtraWidth \+ EDGE/);
-  // The idle ball has no separate side button; the actions only render while open.
-  assert.match(dock, /\{ballActionsOpen && onReturnToCenter && \(/);
-  assert.match(dock, /\{ballActionsOpen && \(/);
+test("the always-visible ball opens a mode-specific menu and closes until the next main/preview switch", () => {
+  assert.match(dock, /showBall = true/);
+  assert.match(dock, /const \[ballDismissed, setBallDismissed\] = useState\(false\)/);
+  assert.match(dock, /const ballVisible = !ballDismissed && showBall && \(floating \? collapsed : true\)/);
+  assert.match(dock, /useEffect\(\(\) => \{\s*setBallDismissed\(false\);\s*setBallMenuOpen\(false\);/);
+  assert.match(dock, /!floating && ballLayer && typeof document !== "undefined"\s*\? createPortal\(ballLayer, document\.body\)/);
+  assert.match(dock, /data-floating-chat-ball="true"/);
+  assert.match(dock, /data-floating-chat-menu="true"/);
+  assert.match(dock, /key: "close"[\s\S]*?label: t\("chat\.floatingCloseBall"\)[\s\S]*?onClick: dismissBall/);
+  // Preview/full-width mode lists Main, Small and Large chat; the centered chat lists Project preview instead.
+  assert.match(dock, /\.\.\.\(floating \? \[[\s\S]*?chat\.floatingMainChat[\s\S]*?chat\.floatingSmallChat[\s\S]*?chat\.floatingLargeChat/);
+  assert.match(dock, /\] : onOpenPreview \? \[\{[\s\S]*?key: "preview"[\s\S]*?label: t\("chat\.floatingProjectPreview"\)[\s\S]*?onOpenPreview\(\)/);
+  assert.match(dock, /data-floating-chat-action=\{item\.key\}/);
+  // Mouse hover opens, leaving waits briefly for the mouse to reach the menu.
+  assert.match(dock, /event\.pointerType !== "mouse"\) return;\s*clearMenuCloseTimer\(\);\s*setBallMenuOpen\(true\)/);
+  assert.match(dock, /closeMenuTimerRef\.current = window\.setTimeout\(\(\) => \{[\s\S]*?setBallMenuOpen\(false\);/);
+  assert.match(source, /showBall=\{showChat\}/);
+  assert.match(source, /onOpenPreview=\{currentProjectCwd \? \(\) => \{ void handleOpenPreview\(currentProjectCwd\); \} : undefined\}/);
 });
 
 test("the collapsed ball handles touch pointer moves and releases so its drag shield cannot stick", () => {
-  const ballStart = dock.indexOf('data-floating-chat-action="small"');
+  const ballStart = dock.indexOf('data-floating-chat-ball="true"');
   const ball = dock.slice(ballStart, dock.indexOf("{running &&", ballStart));
   assert.match(ball, /onPointerMove={handleDragMove}/);
   assert.match(ball, /onPointerUp={handleDragEnd}/);
   assert.match(ball, /onPointerCancel={handleDragCancel}/);
+  assert.match(ball, /event\.detail === 0/);
   assert.match(dock, /const ballButtonStyle[\s\S]*?touchAction: "none"/);
   assert.match(dock, /target\.matches\?\.\(":focus-visible"\)/);
-  assert.match(dock, /if \(ball\) setBallActionsOpen\(false\)/);
+  assert.match(dock, /if \(lastBallPointerTypeRef\.current === "touch"\) \{\s*setBallMenuOpen\(\(open\) => !open\);/);
   assert.match(dock, /window\.addEventListener\("pointerup", finish\)/);
   assert.match(dock, /window\.addEventListener\("pointercancel", cancel\)/);
 });
@@ -80,6 +87,9 @@ test("new floating chat labels exist in the message catalog", () => {
     "chat.floatingMainChat",
     "chat.floatingSmallChat",
     "chat.floatingLargeChat",
+    "chat.floatingCloseBall",
+    "chat.floatingProjectPreview",
+    "chat.floatingBallMenu",
     "chat.floatingMoveLeft",
     "chat.floatingMoveRight",
   ]) {
