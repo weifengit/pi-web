@@ -254,7 +254,7 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
   const activateBallAction = () => {
     setBallActionsOpen(false);
     if (floating) {
-      expandFromBall();
+      onReturnToCenter?.();
       return;
     }
     onOpenPreview?.();
@@ -349,7 +349,9 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
   const ballX = ballPosition?.x ?? viewportWidth - EDGE - BALL_SIZE;
   const ballY = ballPosition?.y ?? viewportHeight - EDGE - BALL_SIZE;
   const ballVisible = !ballDismissed && showBall && (floating ? collapsed : true);
-  const extraActionCount = floating ? 2 + (onReturnToCenter ? 1 : 0) : 1;
+  // Docked: Close, Large and Small circles beside the ball (Main chat stays on the ball);
+  // centered: the Close circle beside the ball (Project preview stays on the ball).
+  const extraActionCount = floating ? 3 : 1;
   const actionSlots = 1 + (ballActionsOpen ? extraActionCount : 0);
   const actionRowWidth = actionSlots * BALL_SIZE + (actionSlots - 1) * ACTION_GAP;
   const actionExtraWidth = actionRowWidth - BALL_SIZE;
@@ -438,11 +440,11 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
   };
 
   const ballShowsPreview = !floating && ballActionsOpen;
-  const ballShowsSmall = floating && ballActionsOpen;
+  const ballShowsMain = floating && ballActionsOpen;
   const ballTitle = ballShowsPreview
     ? t("chat.floatingProjectPreview")
-    : ballShowsSmall
-      ? t("chat.floatingSmallChat")
+    : ballShowsMain
+      ? t("chat.floatingMainChat")
       : t("chat.floatingBallMenu");
   const ballLayerStyle: CSSProperties = ballActionsOpen ? {
     position: "fixed",
@@ -511,27 +513,6 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
           </svg>
         </button>
       )}
-      {ballActionsOpen && floating && onReturnToCenter && (
-        <button
-          type="button"
-          data-floating-chat-return="true"
-          data-floating-chat-action="main"
-          title={t("chat.floatingMainChat")}
-          aria-label={t("chat.floatingMainChat")}
-          onClick={() => {
-            setBallActionsOpen(false);
-            onReturnToCenter();
-          }}
-          style={ballButtonStyle}
-        >
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <rect x="3" y="5" width="18" height="14" rx="2" />
-            <path d="M8 12H3M16 12h5" />
-            <polyline points="10 9 7 12 10 15" />
-            <polyline points="14 9 17 12 14 15" />
-          </svg>
-        </button>
-      )}
       {ballActionsOpen && floating && (
         <button
           type="button"
@@ -549,10 +530,28 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
           </svg>
         </button>
       )}
+      {ballActionsOpen && floating && (
+        <button
+          type="button"
+          data-floating-chat-action="small"
+          title={t("chat.floatingSmallChat")}
+          aria-label={t("chat.floatingSmallChat")}
+          onClick={() => {
+            setBallActionsOpen(false);
+            expandFromBall();
+          }}
+          style={ballButtonStyle}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+          </svg>
+        </button>
+      )}
       <button
         type="button"
         data-floating-chat-ball="true"
-        data-floating-chat-action={ballShowsPreview ? "preview" : ballShowsSmall ? "small" : "ball"}
+        data-floating-chat-return={ballShowsMain ? "true" : undefined}
+        data-floating-chat-action={ballShowsPreview ? "preview" : ballShowsMain ? "main" : "ball"}
         onPointerDown={handleBallPointerDown}
         onPointerMove={handleDragMove}
         onPointerUp={handleDragEnd}
@@ -574,12 +573,19 @@ export function FloatingChatDock({ floating, running, showBall = true, onReturnT
             <rect x="3" y="5" width="18" height="14" rx="2" />
             <path d="M10 9.5 15 12l-5 2.5z" fill="currentColor" stroke="none" />
           </svg>
+        ) : ballShowsMain ? (
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <rect x="3" y="5" width="18" height="14" rx="2" />
+            <path d="M8 12H3M16 12h5" />
+            <polyline points="10 9 7 12 10 15" />
+            <polyline points="14 9 17 12 14 15" />
+          </svg>
         ) : (
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
           </svg>
         )}
-        {running && !ballShowsPreview && (
+        {running && !ballShowsPreview && !ballShowsMain && (
           <span aria-hidden="true" style={{ position: "absolute", top: 5, right: 5, width: 9, height: 9, borderRadius: "50%", background: "var(--accent)", border: "2px solid var(--bg-panel)" }} />
         )}
       </button>

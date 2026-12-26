@@ -27,9 +27,9 @@ test("switching project and opening another conversation return to the chat-cent
   assert.doesNotMatch(source, /previewFollowCwdRef|previewTabForProject/);
 });
 
-test("the floating dock has return-to-center controls on the ball action row and window header", () => {
+test("the floating dock has return-to-center controls on the ball itself and window header", () => {
   assert.match(dock, /data-floating-chat-return="true"/);
-  assert.equal(dock.match(/data-floating-chat-return="true"/g)?.length, 2, "main action and window header");
+  assert.match(dock, /data-floating-chat-return=\{ballShowsMain \? "true" : undefined\}/);
   assert.match(dock, /title=\{t\("chat\.floatingReturnToCenter"\)\}/);
 });
 
@@ -42,14 +42,17 @@ test("the always-visible ball opens a mode-specific row of circular actions and 
   assert.match(dock, /data-floating-chat-ball-layer="true"/);
   assert.match(dock, /data-floating-chat-ball-actions=/);
   assert.match(dock, /const expandActionsRight = ballX < actionExtraWidth \+ EDGE/);
-  // Close, Main, Large are round buttons; the ball itself becomes Small (preview mode) or Preview (main chat).
+  // Close, Large, Small are round buttons beside the ball; the ball itself switches the mode:
+  // Project preview in the centered chat, Main chat when already docked (same spot toggles).
+  assert.match(dock, /const extraActionCount = floating \? 3 : 1;/);
   assert.match(dock, /data-floating-chat-action="close"[\s\S]*?title=\{t\("chat\.floatingCloseBall"\)\}[\s\S]*?onClick=\{dismissBall\}/);
-  assert.match(dock, /data-floating-chat-action="main"[\s\S]*?title=\{t\("chat\.floatingMainChat"\)\}[\s\S]*?onReturnToCenter\(\)/);
   assert.match(dock, /data-floating-chat-action="large"[\s\S]*?title=\{t\("chat\.floatingLargeChat"\)\}[\s\S]*?expandLargeFromBall\(\)/);
+  assert.match(dock, /data-floating-chat-action="small"[\s\S]*?title=\{t\("chat\.floatingSmallChat"\)\}[\s\S]*?expandFromBall\(\)/);
   assert.match(dock, /const ballShowsPreview = !floating && ballActionsOpen;/);
-  assert.match(dock, /const ballShowsSmall = floating && ballActionsOpen;/);
-  assert.match(dock, /data-floating-chat-action=\{ballShowsPreview \? "preview" : ballShowsSmall \? "small" : "ball"\}/);
-  assert.match(dock, /onOpenPreview\?\.\(\)/);
+  assert.match(dock, /const ballShowsMain = floating && ballActionsOpen;/);
+  assert.match(dock, /data-floating-chat-action=\{ballShowsPreview \? "preview" : ballShowsMain \? "main" : "ball"\}/);
+  assert.match(dock, /const activateBallAction = \(\) => \{\s*setBallActionsOpen\(false\);\s*if \(floating\) \{\s*onReturnToCenter\?\.\(\);\s*return;\s*\}\s*onOpenPreview\?\.\(\);/);
+  assert.match(dock, /ballShowsMain\s*\? t\("chat\.floatingMainChat"\)/);
   // Hover opens and leaving collapses the row; outside presses close a touch-opened row.
   assert.match(dock, /event\.pointerType === "mouse"\) setBallActionsOpen\(true\)/);
   assert.match(dock, /event\.pointerType === "mouse"\) setBallActionsOpen\(false\)/);
