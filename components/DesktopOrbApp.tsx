@@ -16,6 +16,7 @@ const ORB_SESSION_KEY = "pi-web:desktop-orb-session";
 const ORB_CWD_KEY = "pi-web:desktop-orb-cwd";
 const REFRESH_RUNNING_MS = 2500;
 const HOVER_EXPAND_DELAY_MS = 120;
+const AUTO_COLLAPSE_DELAY_MS = 3000;
 const DRAG_THRESHOLD = 4;
 
 interface BridgeState {
@@ -246,9 +247,12 @@ export function DesktopOrbApp() {
   const chatInputRef = useRef<ChatInputHandle | null>(null);
   const initialisedRef = useRef(false);
   const hoverTimerRef = useRef<number | null>(null);
+  const collapseTimerRef = useRef<number | null>(null);
   const dragRef = useRef<DragGesture | null>(null);
   const suppressClickRef = useRef(false);
   const newChatRequestRef = useRef(0);
+  const pendingInputFocusRef = useRef(false);
+  const wasExpandedRef = useRef(false);
 
   useEffect(() => {
     const bridge = typeof window !== "undefined" ? window.piWebDesktopOrb : undefined;
@@ -486,7 +490,25 @@ export function DesktopOrbApp() {
 
   useEffect(() => () => {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
+    if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
   }, []);
+
+  // Expanding the orb is an activation: put the caret in the composer as soon
+  // as the chat is ready, so the user can type without clicking the input.
+  useEffect(() => {
+    if (orb.expanded && !wasExpandedRef.current) pendingInputFocusRef.current = true;
+    if (!orb.expanded) pendingInputFocusRef.current = false;
+    wasExpandedRef.current = orb.expanded;
+  }, [orb.expanded]);
+
+  useEffect(() => {
+    if (!orb.expanded || !pendingInputFocusRef.current || (!selected && !newDraft)) return;
+    pendingInputFocusRef.current = false;
+    const timer = window.setTimeout(() => {
+      chatInputRef.current?.focus();
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [orb.expanded, selected, newDraft]);
 
   const applyState = useCallback((next: BridgeState | null) => {
     if (next) setOrb(next);
@@ -527,9 +549,31 @@ export function DesktopOrbApp() {
     void api.hover(active).then(applyState).catch(() => {});
   };
 
+  const clearCollapseTimer = () => {
+    if (collapseTimerRef.current !== null) {
+      window.clearTimeout(collapseTimerRef.current);
+      collapseTimerRef.current = null;
+    }
+  };
+
+  // Leaving the orb collapses after a grace period rather than at once: the
+  // pointer is often already outside after the window resizes (large -> small),
+  // and the user needs time to move back in or finish reading.
+  const scheduleAutoCollapse = (delay = AUTO_COLLAPSE_DELAY_MS) => {
+    clearCollapseTimer();
+    collapseTimerRef.current = window.setTimeout(() => {
+      collapseTimerRef.current = null;
+      if (!api || !orbRef.current.expanded || orbRef.current.pinned || draggingRef.current) return;
+      const root = document.querySelector<HTMLElement>("[data-desktop-orb-root]");
+      if (root?.matches(":hover")) return;
+      requestHover(false);
+    }, delay);
+  };
+
   const onBallPointerEnter = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (!api || event.pointerType !== "mouse") return;
     clearHoverTimer();
+    clearCollapseTimer();
     hoverTimerRef.current = window.setTimeout(() => {
       hoverTimerRef.current = null;
       if (!draggingRef.current) requestHover(true);
@@ -540,9 +584,14 @@ export function DesktopOrbApp() {
     if (!orbRef.current.expanded) clearHoverTimer();
   };
 
+  const onRootPointerEnter = () => {
+    clearCollapseTimer();
+  };
+
   const onRootPointerLeave = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (!api || event.pointerType !== "mouse") return;
-    if (orbRef.current.expanded && !orbRef.current.pinned && !draggingRef.current) requestHover(false);
+    clearCollapseTimer();
+    if (orbRef.current.expanded && !orbRef.current.pinned && !draggingRef.current) scheduleAutoCollapse();
   };
 
   const beginDrag = (event: ReactPointerEvent<HTMLElement>, fromBall = false) => {
@@ -616,17 +665,26 @@ export function DesktopOrbApp() {
 
   const togglePin = () => {
     if (!api) return;
+    clearCollapseTimer();
     void api.pin(!orb.pinned).then(applyState).catch(() => {});
   };
 
   const collapseOrb = () => {
     if (!api) return;
+    clearCollapseTimer();
     void api.collapse().then(applyState).catch(() => {});
   };
 
   const toggleLarge = () => {
     if (!api) return;
-    void api.setLarge(!orb.large).then(applyState).catch(() => {});
+    clearCollapseTimer();
+    const nextLarge = !orb.large;
+    void api.setLarge(nextLarge).then((next) => {
+      applyState(next);
+      // Restoring to the small panel shrinks the window under the cursor; give
+      // the user a few seconds before the normal leave-collapse applies.
+      if (!nextLarge && next && !next.pinned) scheduleAutoCollapse();
+    }).catch(() => {});
   };
 
   const openMain = () => {
@@ -657,6 +715,7 @@ export function DesktopOrbApp() {
     <div
       data-desktop-orb-root="true"
       data-orb-expanded={expanded ? "true" : "false"}
+      onPointerEnter={onRootPointerEnter}
       onPointerLeave={onRootPointerLeave}
     >
       <style>{ORB_CSS}</style>
