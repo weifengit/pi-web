@@ -12,6 +12,19 @@ test("the ball and expanded panel have no drop shadow", () => {
   }
 });
 
+test("hovering the ball waits a couple of seconds before expanding, while pressing to drag still starts at once", () => {
+  const delay = source.match(/const HOVER_EXPAND_DELAY_MS = (\d+);/);
+  assert.ok(delay && Number(delay[1]) >= 2000, "ball hover expansion waits a few seconds");
+  assert.match(source, /const onBallPointerEnter =[\s\S]*?HOVER_EXPAND_DELAY_MS/);
+  assert.match(source, /const beginDrag =[\s\S]*?clearHoverTimer\(\);[\s\S]*?api\.dragPress\(\);/);
+});
+
+test("collapsing hides portaled overlays and closes them via an outside press", () => {
+  assert.match(source, /document\.body\.dataset\.orbCollapsed = orb\.expanded \? "false" : "true";/);
+  assert.match(source, /if \(!orb\.expanded\) replayOutsidePress\(document\);/);
+  assert.match(source, /body\[data-orb-collapsed="true"\] > :not\(\[data-desktop-orb-root\]\):not\(\.orb-tooltip-layer\) \{ display: none !important; \}/);
+});
+
 test("expanding the orb focuses the composer once it is ready", () => {
   assert.match(source, /pendingInputFocusRef/);
   assert.match(source, /chatInputRef\.current\?\.focus\(\)/);

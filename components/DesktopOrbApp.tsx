@@ -1,10 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { ChatWindow } from "./ChatWindow";
 import type { ChatInputHandle } from "./ChatInput";
 import { FloatingSmallChatContext } from "./floating-chat-context";
 import { clearDraft } from "@/lib/draft-store";
+import { replayOutsidePress } from "@/lib/preview-popup-dismiss";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
 import { useTheme } from "@/hooks/useTheme";
@@ -15,7 +16,7 @@ import { useViewportHeight } from "@/hooks/useViewportHeight";
 const ORB_SESSION_KEY = "pi-web:desktop-orb-session";
 const ORB_CWD_KEY = "pi-web:desktop-orb-cwd";
 const REFRESH_RUNNING_MS = 2500;
-const HOVER_EXPAND_DELAY_MS = 120;
+const HOVER_EXPAND_DELAY_MS = 2000;
 const AUTO_COLLAPSE_DELAY_MS = 3000;
 const DRAG_THRESHOLD = 4;
 
@@ -127,6 +128,7 @@ async function defaultOrbCwd(): Promise<string | null> {
 const ORB_CSS = `
 html, body { background: transparent !important; }
 body { overflow: hidden !important; }
+body[data-orb-collapsed="true"] > :not([data-desktop-orb-root]):not(.orb-tooltip-layer) { display: none !important; }
 [data-desktop-orb-root] {
   position: fixed; inset: 0; box-sizing: border-box;
   color: var(--text); font-family: var(--font-ui); font-weight: var(--font-ui-weight);
@@ -492,6 +494,18 @@ export function DesktopOrbApp() {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
     if (collapseTimerRef.current !== null) window.clearTimeout(collapseTimerRef.current);
   }, []);
+
+  // Portaled overlays (the mobile usage popover, menus) are body children, so
+  // hiding the panel alone leaves them visible in the 72px ball window. Mark
+  // the body collapsed (CSS hides them at once) and replay an outside press so
+  // their own dismiss handlers close them.
+  useLayoutEffect(() => {
+    document.body.dataset.orbCollapsed = orb.expanded ? "false" : "true";
+    if (!orb.expanded) replayOutsidePress(document);
+    return () => {
+      delete document.body.dataset.orbCollapsed;
+    };
+  }, [orb.expanded]);
 
   // Expanding the orb is an activation: put the caret in the composer as soon
   // as the chat is ready, so the user can type without clicking the input.
