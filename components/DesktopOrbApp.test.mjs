@@ -4,6 +4,11 @@ import test from "node:test";
 
 const source = await readFile(new URL("./DesktopOrbApp.tsx", import.meta.url), "utf8");
 
+test("the collapsed ball has no drop shadow", () => {
+  const ballCss = source.match(/\.orb-ball \{([\s\S]*?)\}/)?.[1] ?? "";
+  assert.match(ballCss, /box-shadow:\s*none;/);
+});
+
 test("expanding the orb focuses the composer once it is ready", () => {
   assert.match(source, /pendingInputFocusRef/);
   assert.match(source, /chatInputRef\.current\?\.focus\(\)/);

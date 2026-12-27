@@ -138,7 +138,7 @@ body { overflow: hidden !important; }
   display: grid; place-items: center; position: relative;
   border-radius: 50%; border: 1px solid var(--border);
   background: var(--bg-panel); color: var(--text);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  box-shadow: none;
   cursor: grab; touch-action: none; user-select: none;
 }
 .orb-ball:hover { background: var(--bg-hover); }
