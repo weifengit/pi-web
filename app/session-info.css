@@ -94,17 +94,6 @@
     display: none !important;
   }
 }
-@media (max-width: 640px) {
-  .sidebar-overlay-backdrop.sidebar-mobile-pending {
-    opacity: 0 !important;
-    pointer-events: none !important;
-  }
-  .sidebar-container.sidebar-mobile-pending.sidebar-open {
-    transform: translateX(calc(-100% - env(safe-area-inset-left)));
-    box-shadow: none;
-  }
-}
-
 /* Session usage: the token/cost bill table, metrics and 100-point health card
    inside the session info popover. */
 .session-usage {

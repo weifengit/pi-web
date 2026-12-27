@@ -4,8 +4,8 @@ import { memo, useEffect, useLayoutEffect, useState, useRef, useCallback, useMem
 import type { SyntaxHighlighterProps } from "react-syntax-highlighter";
 import SyntaxHighlighter from "react-syntax-highlighter/dist/esm/prism-light";
 import renderSyntaxNode from "react-syntax-highlighter/dist/esm/create-element";
-import { vs } from "react-syntax-highlighter/dist/cjs/styles/prism";
-import { vscDarkPlus } from "react-syntax-highlighter/dist/cjs/styles/prism";
+import vs from "react-syntax-highlighter/dist/esm/styles/prism/vs";
+import vscDarkPlus from "react-syntax-highlighter/dist/esm/styles/prism/vsc-dark-plus";
 import ReactMarkdown, { type Components } from "react-markdown";
 import { useTheme } from "@/hooks/useTheme";
 import { usePrismLanguage } from "@/hooks/usePrismLanguages";
@@ -43,6 +43,7 @@ import { isPlantUmlLang } from "@/lib/plantuml";
 import { DelimitedTable } from "./DelimitedTable";
 import { FrontmatterCard } from "./FrontmatterCard";
 import { FileTextEditor } from "./FileTextEditor";
+import { HighlightedText } from "./HighlightedText";
 import { copyText } from "@/lib/clipboard";
 import {
   endFileDraft,
@@ -60,9 +61,11 @@ import type { TextEditBlockReason, TextEditInfo } from "@/lib/text-edit";
 import type { MessageKey } from "@/lib/i18n/types";
 import { editableText } from "@/lib/text-editor";
 import { MentionIcon } from "./SidebarIcons";
+import { QuoteSelectionPopover, type QuoteSelectionPopoverProps } from "./QuoteSelectionPopover";
 import { diffGapLabel, parseUnifiedPatch, unifiedDiffLines, type SplitDiffCell, type SplitDiffGap, type SplitDiffRow, type UnifiedDiffLine } from "@/lib/patch";
 import type { GitFileDiffResponse } from "@/lib/git-types";
 import { useI18n } from "@/hooks/useI18n";
+import { useLazyMarkdownPlugins } from "@/hooks/useLazyMarkdownPlugins";
 import {
   resolveInitialFileDisplayMode,
   resolveInitialWrapLines,
@@ -89,8 +92,10 @@ interface Props {
   commit?: string;
   onOpenFile?: (filePath: string, target?: FileLinkTarget) => void;
   onMentionLines?: (relativePath: string, startLine: number, endLine: number) => void;
-  /** Insert this file's relative path into the chat input (@ mention). */
+  /** Insert this file's relative path into the chat input (a mention). */
   onAtMention?: (relativePath: string, isDir: boolean) => void;
+  /** Quote text selected in the Markdown preview; absent while the setting is off or the tab is not shown. */
+  quoteActions?: Omit<QuoteSelectionPopoverProps, "rootRef" | "filePath">;
   gitRefreshKey?: number;
   initialDisplayMode?: DisplayMode;
   /** PDF page to open on first render (`#page=N` from a markdown link). */
@@ -465,6 +470,7 @@ const DiffLineCode = memo(function DiffLineCode({
   );
 });
 
+
 /** Two code columns side by side, or one column; the chat's patch cards take the same two. */
 type DiffLayout = "split" | "stacked";
 
@@ -830,7 +836,7 @@ export function DiffView({
               >
                 {highlight
                   ? (
-                    <DiffLineCode
+                    <HighlightedText
                       text={line.text || ""}
                       language={language}
                       prismReady={prismReady}
@@ -1047,6 +1053,7 @@ export function SplitDiffView({
 
   const contentHeight = Math.max(scrollRows * SPLIT_DIFF_LINE_HEIGHT, viewport.height);
   const contentWidth = viewport.width > 0 ? viewport.width + maxHorizontalScroll : undefined;
+
   return (
     <div ref={scrollRef} className="file-diff-split-scroll" style={FILE_CODE_STYLE} onScroll={applyScroll}>
       <span ref={measureRef} className="file-diff-split-measure" aria-hidden="true">{longestLine || "\u00a0"}</span>
@@ -1489,6 +1496,7 @@ export function FileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
+  quoteActions,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1523,6 +1531,7 @@ export function FileViewer({
       onOpenFile={onOpenFile}
       onMentionLines={onMentionLines}
       onAtMention={onAtMention}
+      quoteActions={quoteActions}
       gitRefreshKey={gitRefreshKey}
       initialDisplayMode={initialDisplayMode}
       initialState={initialState}
@@ -1541,6 +1550,7 @@ function TextFileViewer({
   onOpenFile,
   onMentionLines,
   onAtMention,
+  quoteActions,
   gitRefreshKey,
   initialDisplayMode,
   initialState,
@@ -1573,11 +1583,13 @@ function TextFileViewer({
   const shownVersionRef = useRef<string | null>(null);
   const gitDiffRequestRef = useRef(0);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const markdownPreviewRef = useRef<HTMLDivElement | null>(null);
   // The content box as state too, so its width can choose the diff's columns.
   const attachContentBox = useCallback((element: HTMLDivElement | null) => {
     contentRef.current = element;
   }, []);
   const diffLayout: DiffLayout = "split";
+
   const autoDiffAppliedRef = useRef(false);
   const defaultPreviewEligibleRef = useRef(
     initialState === undefined && initialDisplayMode === undefined,
@@ -1918,6 +1930,7 @@ function TextFileViewer({
   const hasGitDiff = gitDiff?.supported === true && typeof gitDiff.patch === "string";
   const isDeletedDiff = hasGitDiff && gitDiff.status === "deleted";
   const diffOnly = isDeletedDiff || isCommitDiff;
+
   const viewerContent = data?.content ?? "";
   const sourceLines = useMemo(() => viewerContent.split("\n"), [viewerContent]);
   const {
@@ -2024,6 +2037,7 @@ function TextFileViewer({
     [data],
   );
 
+  const markdownPreviewPlugins = useLazyMarkdownPlugins(markdownPreviewRehypePlugins);
   const markdownPreview = useMemo(
     () => (frontmatter ? normalizeDisplayMath(frontmatter.body) : ""),
     [frontmatter],
@@ -2446,7 +2460,7 @@ function TextFileViewer({
                 onClick={() => {
                   // Mention selected lines when a range is active (and line
                   // mention is wired up); otherwise fall back to a whole-file
-                  // @mention. Same button, behavior follows the selection.
+                  // mention. Same button, behavior follows the selection.
                   if (selectedLineRange && onMentionLines) {
                     mentionLineRange(selectedLineRange);
                   } else {
@@ -2628,20 +2642,26 @@ function TextFileViewer({
              title={t("i18n.htmlPreview")}
           />
         ) : isMarkdown && effectiveDisplayMode === "preview" ? (
+          <>
           <div
+            ref={markdownPreviewRef}
             className="markdown-body markdown-file-preview"
             style={{ padding: "24px 32px" }}
           >
             {frontmatter?.data && <FrontmatterCard data={frontmatter.data} />}
             <ReactMarkdown
               remarkPlugins={markdownPreviewRemarkPlugins}
-              rehypePlugins={markdownPreviewRehypePlugins}
+              rehypePlugins={markdownPreviewPlugins}
               urlTransform={onOpenFile ? markdownUrlTransform : markdownAppUrlTransform}
               components={markdownComponents}
             >
               {markdownPreview}
             </ReactMarkdown>
           </div>
+          {quoteActions && (
+            <QuoteSelectionPopover {...quoteActions} rootRef={markdownPreviewRef} filePath={getRelativeFilePath(filePath, cwd)} />
+          )}
+          </>
         ) : isDelimitedTable && effectiveDisplayMode === "preview" ? (
           <DelimitedTable
             content={content}

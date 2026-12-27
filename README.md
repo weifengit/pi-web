@@ -22,7 +22,7 @@ Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi)
 - **Search, Files and Source Control**: the left sidebar holds Files, a full-text Search view (keyword or regular expression, case/whole-word flags, include/exclude filters, matches grouped per file with line jumps and Replace All) and a VS Code style Source Control view: branch switch/create, sync with ahead/behind counts, staged and unstaged changes (stage, unstage, open diff), a commit message box, and the commit history.
 - **Git worktrees**: switch checkouts from the sidebar while keeping sessions from the same repository grouped together.
 - **Web-based configuration**: manage provider login and API keys, models, model tests, plugin packages, and skills without leaving Pi Web. Skills show as a directory tree of packages (bundles switch as one, never split apart), with purpose categories and one-click presets: All on, All off, Minimal (only `repo-git`, `work-with-user` and `requirement-scout`), Slides, Reports, Video, Research. The same preset buttons sit above the composer, always visible before and during a chat. Folders shared with assemble's 技能广场 switch by moving their folder, so both managers show the same state. A change applies at once to every open session (idle ones reload immediately, a running turn reloads as soon as it settles).
-- **English, Simplified Chinese, Traditional Chinese, Korean, and Russian UI**: Pi Web follows the browser language initially. Change it under Settings → General → Language.
+- **English, Simplified Chinese, Traditional Chinese, Korean, Russian, and Arabic UI**: Pi Web follows the browser language initially. Change it under Settings → General → Language.
 
 ## Quick Start
 
@@ -102,7 +102,7 @@ Anyone who can reach Pi Web can run commands on your computer through the agent.
 PI_WEB_PASSWORD='a-long-random-password' pi-web --hostname 0.0.0.0
 ```
 
-The password does not encrypt the connection. Over the internet, use HTTPS through a reverse proxy, or a VPN; add the proxy's hostname to `PI_WEB_ALLOWED_HOSTS`.
+The password does not encrypt the connection. Over the internet, use the desktop app's **Phone Access from Anywhere** (beta; [Mac](./docs/macos-app.md#phone-access-from-anywhere), [Windows](./docs/windows-app.md#phone-access-from-anywhere)), HTTPS through a reverse proxy, or a VPN; add the proxy's hostname to `PI_WEB_ALLOWED_HOSTS`.
 
 Over plain HTTP the browser opens at most six connections, so many open chats, terminals or previews make requests wait; see [Serving Pi Web over HTTP/2](./docs/http2.md).
 

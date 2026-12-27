@@ -29,7 +29,8 @@ import {
   type UploadResponse,
 } from "@/lib/file-upload-client";
 import { formatImageBytes } from "@/lib/model-image-limits";
-import { buildSearchTree, type SearchTreeNode } from "@/lib/search-tree";
+import type { FileIndexEntry } from "@/lib/file-fuzzy";
+import { buildSearchTree, firstShownFile, type SearchTreeNode } from "@/lib/search-tree";
 import type { FileTreeHiddenReason } from "@/lib/file-tree-visibility";
 import { createExpandedPathsMemory } from "@/lib/file-tree-expansion";
 import { loadChangesViewMode, saveChangesViewMode, type ChangesViewMode } from "@/lib/sidebar-prefs";
@@ -77,6 +78,8 @@ interface Props {
   onUploadBusyChange?: (busy: boolean) => void;
   changesCollapsed: boolean;
   onChangesCountChange?: (count: number) => void;
+  fileSearchOpen?: boolean;
+  onFileSearchOpenChange?: (open: boolean) => void;
   /** Also list what Git ignores, dimmed (the explorer bar's switch). */
   showHidden?: boolean;
   /** Phone layout (the sidebar's `isMobile`): ⋯ always shown, the menu a bottom sheet. */
@@ -120,8 +123,11 @@ export interface FileExplorerHandle {
 interface FileManageApi {
   /** The row whose menu is open. */
   menuPath: string | null;
-  /** A row's ⋯ (beside the button) or right-click (at the pointer); the shared sidebar menu. */
-  openMenu: (node: FileNode, anchor: SidebarMenuAnchor, opener: HTMLElement | null) => void;
+  /**
+   * A row's ⋯ (beside the button) or right-click (at the pointer); the shared
+   * sidebar menu. `change`: the row is a changed file's.
+   */
+  openMenu: (node: FileNode, anchor: SidebarMenuAnchor, opener: HTMLElement | null, change?: GitFileStatus) => void;
   /** Phone layout: ⋯ always shown and bigger, the menu a bottom sheet, no quick Mention. */
   mobile: boolean;
   renamingPath: string | null;
@@ -149,13 +155,14 @@ export interface BuildFileMenuItemsOptions {
   t: Translate;
   onAtMention?: (relativePath: string, isDir: boolean) => void;
   onCopyPath: (fullPath: string) => void;
-  onDownload: (node: Pick<FileNode, "name" | "fullPath">) => void;
+  /** This and the ones below: left out, the item is too. */
+  onDownload?: (node: Pick<FileNode, "name" | "fullPath">) => void;
   fileManager?: { label: string; reveal: (path: string) => Promise<string | null> } | null;
   onRevealFailure: (failure: string) => void;
-  onRename: (fullPath: string) => void;
-  onNewFolder: (fullPath: string) => void;
+  onRename?: (fullPath: string) => void;
+  onNewFolder?: (fullPath: string) => void;
   onNewFile?: (fullPath: string) => void;
-  onDelete: (event: SidebarMenuSelectEvent) => void;
+  onDelete?: (event: SidebarMenuSelectEvent) => void;
 }
 
 // The session rows' menu, with a file's actions: what is done to the entry
@@ -192,7 +199,7 @@ export function buildFileMenuItems({
     shortcut: "C",
     onSelect: () => onCopyPath(node.fullPath),
   });
-  if (!node.isDir) {
+  if (!node.isDir && onDownload) {
     items.push({
       type: "item",
       id: "download",
@@ -214,44 +221,49 @@ export function buildFileMenuItems({
       },
     });
   }
-  if (items.length > 0) items.push({ type: "separator", id: "separator-edit" });
-  items.push({
-    type: "item",
-    id: "rename",
-    label: t("files.rename"),
-    icon: <PencilIcon />,
-    shortcut: "R",
-    onSelect: () => onRename(node.fullPath),
-  });
-  if (node.isDir) {
+  const onNewFolderHere = node.isDir ? onNewFolder : undefined;
+  if (onRename || onNewFolderHere) items.push({ type: "separator", id: "separator-edit" });
+  if (onRename) {
+    items.push({
+      type: "item",
+      id: "rename",
+      label: t("files.rename"),
+      icon: <PencilIcon />,
+      shortcut: "R",
+      onSelect: () => onRename(node.fullPath),
+    });
+  }
+  if (onNewFolderHere) {
     items.push({
       type: "item",
       id: "new-folder",
       label: t("files.newFolder"),
       icon: <FolderPlusIcon />,
       shortcut: "N",
-      onSelect: () => onNewFolder(node.fullPath),
+      onSelect: () => onNewFolderHere(node.fullPath),
     });
-    if (onNewFile) {
-      items.push({
-        type: "item",
-        id: "new-file",
-        label: t("files.newFile"),
-        icon: <FilePlusIcon />,
-        onSelect: () => onNewFile(node.fullPath),
-      });
-    }
   }
-  items.push({ type: "separator", id: "separator-delete" });
-  items.push({
-    type: "item",
-    id: "delete",
-    label: `${t("files.delete")}…`,
-    icon: <TrashIcon />,
-    shortcut: "D",
-    danger: true,
-    onSelect: onDelete,
-  });
+  if (node.isDir && onNewFile) {
+    items.push({
+      type: "item",
+      id: "new-file",
+      label: t("files.newFile"),
+      icon: <FilePlusIcon />,
+      onSelect: () => onNewFile(node.fullPath),
+    });
+  }
+  if (onDelete) {
+    items.push({ type: "separator", id: "separator-delete" });
+    items.push({
+      type: "item",
+      id: "delete",
+      label: `${t("files.delete")}…`,
+      icon: <TrashIcon />,
+      shortcut: "D",
+      danger: true,
+      onSelect: onDelete,
+    });
+  }
   return items;
 }
 
@@ -261,6 +273,14 @@ const DRAG_EXPAND_DELAY_MS = 600;
 function elementAnchor(element: HTMLElement): SidebarMenuAnchor {
   const rect = element.getBoundingClientRect();
   return { kind: "rect", rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom }, align: "end" };
+}
+
+/** Where a right-click on a row opens its menu. */
+function contextMenuAnchor(event: React.MouseEvent<HTMLElement>): SidebarMenuAnchor {
+  // The keyboard's context-menu key reports no pointer position.
+  return event.clientX === 0 && event.clientY === 0
+    ? elementAnchor(event.currentTarget)
+    : { kind: "point", x: event.clientX, y: event.clientY };
 }
 
 function isSameOrInside(target: string, ancestor: string): boolean {
@@ -369,6 +389,17 @@ async function fetchEntries(dirPath: string, showHidden = false): Promise<FileNo
     outsideLinkEncloses: e.outsideLinkEncloses,
     hidden: e.hidden,
   }));
+}
+
+/**
+ * What a tree refresh does to a folder's listing: an open folder lists again,
+ * a collapsed one forgets it and lists when next opened (a file dropped onto
+ * its row). An open folder whose listing failed asks again too, as the network
+ * may be back; one never listed has nothing to refresh.
+ */
+export function listingOnRefresh(folder: { open: boolean; loaded: boolean; loading: boolean; failed: boolean }): "list" | "forget" | null {
+  if (folder.loaded) return folder.open ? "list" : "forget";
+  return folder.open && folder.failed && !folder.loading ? "list" : null;
 }
 
 // Sends the target the operator was shown, so a link pointed elsewhere since
@@ -520,11 +551,12 @@ export function TreeNode({
   const loadChildren = useCallback(async (force = false) => {
     if (loaded && !force) return;
     setLoading(true);
-    setLoadError(null);
     try {
       const entries = await fetchEntries(node.fullPath, showHidden);
       setChildren(entries);
       setLoaded(true);
+      // Cleared only now, so a retry that fails again keeps its line in place.
+      setLoadError(null);
     } catch (error) {
       setLoadError(errorMessage(error));
     } finally {
@@ -552,12 +584,12 @@ export function TreeNode({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  // Re-fetch children when the tree refreshes: an open directory now, a
-  // collapsed one when it next opens (a file dropped onto its row).
+  // Re-fetch children when the tree refreshes (see listingOnRefresh).
   useEffect(() => {
-    if (refreshToken === undefined || !loaded || pendingLinkTarget) return;
-    if (open) loadChildren(true);
-    else setLoaded(false);
+    if (refreshToken === undefined || pendingLinkTarget) return;
+    const action = listingOnRefresh({ open, loaded, loading, failed: loadError !== null });
+    if (action === "list") loadChildren(true);
+    else if (action === "forget") setLoaded(false);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshToken]);
 
@@ -611,16 +643,11 @@ export function TreeNode({
         onContextMenu={manage && !renaming ? (event) => {
           event.preventDefault();
           event.stopPropagation();
-          const row = event.currentTarget;
-          // The keyboard's context-menu key reports no pointer position.
-          const anchor: SidebarMenuAnchor = event.clientX === 0 && event.clientY === 0
-            ? elementAnchor(row)
-            : { kind: "point", x: event.clientX, y: event.clientY };
-          manage.openMenu(node, anchor, null);
+          manage.openMenu(node, contextMenuAnchor(event), null);
         } : undefined}
         draggable={Boolean(manage) && !renaming}
         onDragStart={manage ? (event) => {
-          // Dropped onto the composer, it becomes an @ mention (useDragDrop).
+          // Dropped onto the composer, it becomes a mention (useDragDrop).
           const mention = buildAtMentionText(getRelativeFilePath(node.fullPath, cwd), node.isDir);
           event.dataTransfer.setData(FILE_ENTRY_DRAG_MIME, fileEntryDragData(node.fullPath, mention));
           event.dataTransfer.setData("text/plain", mention);
@@ -762,13 +789,16 @@ export function TreeNode({
           </svg>
         )}
         {/* As a session row's: hidden until hovered (CSS); on a phone or a
-            screen without hover ⋯ stays, and Mention is in the menu. */}
+            screen without hover ⋯ stays, and Mention is in the menu. No Tab
+            stop where they hide: the rows are not in the Tab order, and an
+            open folder's buttons would put hundreds of stops before the chat. */}
         {!renaming && (onAtMention || manage) && (
           <span className="file-tree-actions">
             {onAtMention && !manage?.mobile && (
               <button
                 type="button"
                 className="file-tree-action file-tree-wide-action file-tree-quick-action"
+                tabIndex={-1}
                 onClick={(e) => {
                   e.stopPropagation();
                   onAtMention(getRelativeFilePath(node.fullPath, cwd), node.isDir);
@@ -783,6 +813,7 @@ export function TreeNode({
               <button
                 type="button"
                 className={`file-tree-action file-tree-more-action${manage.menuPath === node.fullPath ? " is-active" : ""}`}
+                tabIndex={manage.mobile ? undefined : -1}
                 aria-haspopup="menu"
                 aria-expanded={manage.menuPath === node.fullPath}
                 onClick={(e) => {
@@ -888,6 +919,15 @@ type OpenFileOptions = { sourceSessionId?: string | null; modeHint?: "diff" };
 
 type OpenFileHandler = (filePath: string, fileName: string, options?: OpenFileOptions) => void;
 
+/**
+ * A changed file as its row's menu acts on it, named as the tree names it: Git's
+ * answer has a Windows path's backslashes, and a delete finds the file's open
+ * tab and draft by this path.
+ */
+export function changedFileNode(status: Pick<GitFileStatus, "filePath">): FileNode {
+  return { name: getFileName(status.filePath), fullPath: normalizeFilePathSlashes(status.filePath), isDir: false, size: 0 };
+}
+
 function ChangeRow({
   status,
   cwd,
@@ -905,7 +945,9 @@ function ChangeRow({
   depth?: number;
   treeMode?: boolean;
 }) {
-  const name = getFileName(status.filePath);
+  const manage = useContext(FileManageContext);
+  const node = changedFileNode(status);
+  const name = node.name;
   const rel = getRelativeFilePath(status.filePath, cwd);
   // Split the path so the directory part ellipsizes while the file name stays fully visible
   const lastSlash = rel.lastIndexOf("/");
@@ -913,8 +955,13 @@ function ChangeRow({
   const baseName = treeMode ? name : (lastSlash >= 0 ? rel.slice(lastSlash + 1) : rel);
   return (
     <div
-      className="file-tree-row"
+      className={`file-tree-row${manage?.menuPath === node.fullPath ? " is-menu-open" : ""}`}
       onClick={() => onOpenFile(status.filePath, name, { modeHint: "diff" })}
+      onContextMenu={manage ? (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        manage.openMenu(node, contextMenuAnchor(event), null, status);
+      } : undefined}
       title={status.filePath}
       style={{
         display: "flex",
@@ -976,6 +1023,7 @@ function ChangeRow({
           type="button"
           // Its only action: shown without hover too, where there is none.
           className="file-tree-action file-tree-wide-action file-tree-change-mention"
+          tabIndex={manage?.mobile ? undefined : -1}
           onClick={(e) => {
             e.stopPropagation();
             onAtMention(rel, false);
@@ -1144,6 +1192,8 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   onUploadBusyChange,
   changesCollapsed,
   onChangesCountChange,
+  fileSearchOpen = false,
+  onFileSearchOpenChange,
   showHidden = false,
   onEntryMoved,
   onEntryDeleted,
@@ -1167,11 +1217,21 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const [uploadProgress, setUploadProgress] = useState(0);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [creatingEntry, setCreatingEntry] = useState<{ directory: string; kind: "folder" | "file" } | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [searchPaths, setSearchPaths] = useState<string[]>([]);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchError, setSearchError] = useState(false);
+  const [searchExpanded, setSearchExpanded] = useState<Set<string>>(new Set());
+  // The query `searchPaths` answers, and one whose Enter waits for its results.
+  const searchPathsQueryRef = useRef<string | null>(null);
+  const [searchEnterQuery, setSearchEnterQuery] = useState<string | null>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
   const [fileDragActive, setFileDragActive] = useState(false);
   const [dropTargetPath, setDropTargetPath] = useState<string | null>(null);
   const fileDragDepthRef = useRef(0);
   // The row whose menu is open; `askDelete` swaps its items for the question.
-  const [menu, setMenu] = useState<{ node: FileNode; anchor: SidebarMenuAnchor; opener: HTMLElement | null; askDelete?: boolean } | null>(null);
+  const [menu, setMenu] = useState<{ node: FileNode; anchor: SidebarMenuAnchor; opener: HTMLElement | null; change?: GitFileStatus; askDelete?: boolean } | null>(null);
   const menuPath = menu?.node.fullPath ?? null;
   const [draggingPath, setDraggingPath] = useState<string | null>(null);
   const toastRef = useRef(onToast);
@@ -1183,6 +1243,95 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   const uploadFolderInputRef = useRef<HTMLInputElement>(null);
   const refreshToken = `${refreshKey ?? 0}:${treeRefreshKey}`;
   const uploadBusy = uploadPhase !== "idle";
+  const hasSearchQuery = searchQuery.trim().length > 0;
+
+  // Reuse the cached, bounded file index used by @ mentions.
+  useEffect(() => {
+    if (!fileSearchOpen) return;
+    const query = searchQuery.trim();
+    if (!query) {
+      setSearchPaths([]);
+      setSearchLoading(false);
+      setSearchError(false);
+      return;
+    }
+    const controller = new AbortController();
+    setSearchLoading(true);
+    setSearchError(false);
+    const timer = setTimeout(() => {
+      fetch(`/api/file-index?cwd=${encodeURIComponent(cwd)}&q=${encodeURIComponent(query)}`, { signal: controller.signal })
+        .then((response) => response.ok ? response.json() as Promise<{ matches?: FileIndexEntry[] }> : Promise.reject(new Error("Search failed")))
+        .then((data) => {
+          searchPathsQueryRef.current = query;
+          setSearchPaths((data.matches ?? []).filter((entry) => !entry.isDir).map((entry) => entry.path));
+        })
+        .catch(() => {
+          if (!controller.signal.aborted) {
+            searchPathsQueryRef.current = query;
+            setSearchPaths([]);
+            setSearchError(true);
+          }
+        })
+        .finally(() => { if (!controller.signal.aborted) setSearchLoading(false); });
+    }, 150);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [cwd, fileSearchOpen, searchQuery]);
+
+  // Focus the search input whenever the search panel opens.
+  useEffect(() => {
+    if (fileSearchOpen) searchInputRef.current?.focus();
+  }, [fileSearchOpen]);
+
+  // Results render as a tree; keep every directory that contains a match
+  // expanded, while preserving the user's manual collapses as they type.
+  useEffect(() => {
+    if (searchPaths.length === 0) return;
+    const dirs = new Set<string>();
+    for (const relative of searchPaths) {
+      const parts = relative.split("/");
+      let path = "";
+      for (let i = 0; i < parts.length - 1; i++) {
+        path = path ? `${path}/${parts[i]}` : parts[i];
+        dirs.add(joinFilePath(cwd, path));
+      }
+    }
+    setSearchExpanded((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const dir of dirs) {
+        if (!next.has(dir)) { next.add(dir); changed = true; }
+      }
+      return changed ? next : prev;
+    });
+  }, [cwd, searchPaths]);
+
+  const searchRoots = useMemo(() => {
+    const toFileNode = (node: SearchTreeNode): FileNode => ({
+      name: node.name,
+      fullPath: joinFilePath(cwd, node.path),
+      isDir: node.isDir,
+      size: 0,
+      children: node.children.map(toFileNode),
+      loaded: true,
+    });
+    return buildSearchTree(searchPaths).map(toFileNode);
+  }, [cwd, searchPaths]);
+
+
+  // An Enter typed before its results landed opens the first one now, unless
+  // the text changed or the search closed meanwhile. Landing results open
+  // every folder holding a match, so the tree's first file is the one on top.
+  useEffect(() => {
+    if (searchEnterQuery === null) return;
+    if (!fileSearchOpen || searchEnterQuery !== searchQuery.trim()) {
+      setSearchEnterQuery(null);
+      return;
+    }
+    if (searchLoading || searchPathsQueryRef.current !== searchEnterQuery) return;
+    setSearchEnterQuery(null);
+    const file = firstShownFile(searchRoots, () => true);
+    if (file) onOpenFile(file.fullPath, file.name);
+  }, [fileSearchOpen, onOpenFile, searchEnterQuery, searchLoading, searchQuery, searchRoots]);
 
   const gitStatusByPath = useMemo(() => new Map(
     gitFiles.map((status) => [normalizeFilePathSlashes(status.filePath), status]),
@@ -1421,7 +1570,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const manageApi = useMemo<FileManageApi>(() => ({
     menuPath,
-    openMenu: (node, anchor, opener) => setMenu({ node, anchor, opener }),
+    openMenu: (node, anchor, opener, change) => setMenu({ node, anchor, opener, change }),
     mobile,
     renamingPath,
     creatingEntry,
@@ -1475,7 +1624,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }), [creatingEntry, cwd, draggingPath, handleToggleExpanded, menuPath, mobile, notify, onOpenFile, performMove, renamingPath]);
 
   const deleteNode = useCallback((node: FileNode) => {
-    deleteFileEntry(node.fullPath)
+    deleteFileEntry(node.fullPath, node.isDir)
       .then(() => {
         onEntryDeleted?.(node.fullPath);
         setTreeRefreshKey((key) => key + 1);
@@ -1486,7 +1635,10 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
   const menuItems = useMemo<SidebarMenuItem[] | undefined>(() => {
     if (!menu) return undefined;
-    const { node } = menu;
+    const { node, change } = menu;
+    // A changed file's row has no name field to rename in, and once deleted
+    // there is only its path to give.
+    const gone = change?.status === "deleted";
     return buildFileMenuItems({
       node,
       cwd,
@@ -1498,15 +1650,15 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
           (failure) => notify({ message: errorMessage(failure) }),
         );
       },
-      onDownload: (target) => {
+      onDownload: change ? undefined : (target) => {
         const link = document.createElement("a");
         link.href = `/api/files/${encodeFilePathForApi(target.fullPath)}?type=download`;
         link.download = target.name;
         link.click();
       },
-      fileManager,
+      fileManager: gone ? null : fileManager,
       onRevealFailure: (failure) => notify({ message: failure }),
-      onRename: (fullPath) => {
+      onRename: change ? undefined : (fullPath) => {
         setCreatingEntry(null);
         setRenamingPath(fullPath);
       },
@@ -1521,7 +1673,7 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
         setCreatingEntry({ directory: fullPath, kind: "file" });
       },
       // As a session's Delete: Shift skips the question.
-      onDelete: ({ shiftKey, keepOpen }) => {
+      onDelete: gone ? undefined : ({ shiftKey, keepOpen }) => {
         if (shiftKey) {
           deleteNode(node);
           return;
@@ -1654,11 +1806,16 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
   }, [cwd, refreshKey, treeRefreshKey, showHidden]);
 
   // Files changed outside pi-web (an editor, a terminal) show up once the
-  // window is back in front (#1144).
+  // window is back in front (#1144), and a listing that failed offline once
+  // the network is back.
   useEffect(() => {
     const refresh = () => setTreeRefreshKey((key) => key + 1);
     window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    window.addEventListener("online", refresh);
+    return () => {
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("online", refresh);
+    };
   }, []);
 
   useEffect(() => {
@@ -1754,6 +1911,98 @@ export const FileExplorer = forwardRef<FileExplorerHandle, Props>(function FileE
 
         </div>
       )}
+
+      {fileSearchOpen && (
+      <div style={{ padding: "2px 8px 6px" }}>
+        <div style={{ position: "relative" }}>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ position: "absolute", left: 8, top: "50%", transform: "translateY(-50%)", color: "var(--text-dim)", pointerEvents: "none" }}>
+            <circle cx="11" cy="11" r="7" /><path d="m20 20-4-4" />
+          </svg>
+          <input
+            ref={searchInputRef}
+            id="file-search-input"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") {
+                // Opens the first file as the tree shows it, as a click on it
+                // would; an Enter that ends an IME composition stays the IME's.
+                if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+                event.preventDefault();
+                const query = searchQuery.trim();
+                if (!query) return;
+                if (searchLoading || searchPathsQueryRef.current !== query) {
+                  setSearchEnterQuery(query);
+                  return;
+                }
+                const file = firstShownFile(searchRoots, (folder) => searchExpanded.has(folder.fullPath));
+                if (file) onOpenFile(file.fullPath, file.name);
+                return;
+              }
+              if (event.key !== "Escape") return;
+              // Handled here: the debug panel and other document listeners leave this Escape alone.
+              event.preventDefault();
+              onFileSearchOpenChange?.(false);
+            }}
+            placeholder={t("sidebar.searchFilesPlaceholder")}
+            aria-label={t("sidebar.searchFiles")}
+            style={{ width: "100%", boxSizing: "border-box", padding: "6px 24px", border: "1px solid var(--border)", borderRadius: 8, outline: "none", background: "var(--bg)", color: "var(--text)", fontFamily: "var(--font-mono)", fontSize: 11 }}
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery("")}
+              title={t("sidebar.clearSearch")}
+              aria-label={t("sidebar.clearSearch")}
+              style={{ position: "absolute", right: 4, top: "50%", transform: "translateY(-50%)", display: "flex", alignItems: "center", justifyContent: "center", width: 18, height: 18, padding: 0, border: "none", borderRadius: 4, background: "none", color: "var(--text-dim)", cursor: "pointer" }}
+              onMouseEnter={(e) => { e.currentTarget.style.background = "var(--bg-hover)"; e.currentTarget.style.color = "var(--text)"; }}
+              onMouseLeave={(e) => { e.currentTarget.style.background = "none"; e.currentTarget.style.color = "var(--text-dim)"; }}
+            >
+              <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18" /><path d="m6 6 12 12" />
+              </svg>
+            </button>
+          )}
+        </div>
+        {hasSearchQuery && (
+          <div style={{ paddingTop: 3 }}>
+            {searchLoading && <div role="status" style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.searchingFiles")}</div>}
+            {!searchLoading && searchError && <div role="alert" style={{ padding: "6px 2px", fontSize: 10, color: "var(--danger)" }}>{t("i18n.networkError")}</div>}
+            {!searchLoading && !searchError && searchPaths.length === 0 && <div style={{ padding: "6px 2px", fontSize: 10, color: "var(--text-dim)" }}>{t("sidebar.noMatchingFiles")}</div>}
+            {!searchLoading && !searchError && searchPaths.length > 0 && (
+              <div>
+                {searchRoots.map((node) => (
+                  <TreeNode
+                    key={`${searchQuery}:${node.fullPath}`}
+                    node={node}
+                    depth={0}
+                    cwd={cwd}
+                    onOpenFile={onOpenFile}
+                    onAtMention={onAtMention}
+                    expandedPaths={searchExpanded}
+                    onToggleExpanded={(fullPath, open) => {
+                      setSearchExpanded((prev) => {
+                        const next = new Set(prev);
+                        if (open) next.add(fullPath); else next.delete(fullPath);
+                        return next;
+                      });
+                    }}
+                    highlightedPaths={highlightedPaths}
+                    gitStatusByPath={gitStatusByPath}
+                    changedDirectoryPaths={changedDirectoryPaths}
+                    dropTargetPath={dropTargetPath}
+                    onDropFiles={handleDropFiles}
+                    onDropTargetChange={handleDropTargetChange}
+                    t={t}
+                  />
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      )}
+
 
       {!changesCollapsed && gitFiles.length > 0 && (
         <div style={{ padding: "0 4px 2px" }}>
