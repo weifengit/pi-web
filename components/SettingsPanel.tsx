@@ -42,6 +42,7 @@ import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigD
 import { FontSettings } from "./FontSettings";
 import { HttpProxyForm } from "./HttpProxyForm";
 import { WebAccessForm } from "./WebAccessForm";
+import { DesktopOrbSettings } from "./DesktopOrbSettings";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
 import { readJsonOrThrow } from "@/lib/fetch-json";
 import { errorMessage } from "@/lib/errors";
@@ -555,6 +556,8 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
       <section className="settings-general-section">
         <WebAccessForm />
       </section>
+
+      <DesktopOrbSettings />
 
       <section className="settings-general-section">
         <h3 className="settings-general-heading">{t("settings.pushPermission")}</h3>
