@@ -59,6 +59,7 @@ import { useViewportHeight } from "@/hooks/useViewportHeight";
 import { useResizablePanel } from "@/hooks/useResizablePanel";
 import { useAudio } from "@/hooks/useAudio";
 import { useDesktopOrbAutoStart } from "@/hooks/useDesktopOrbAutoStart";
+import { useDesktopOrbPresence } from "@/hooks/useDesktopOrbPresence";
 import { noteSessionNavigation } from "@/lib/session-view-prefetch";
 import { getFileName, normalizeFilePathSlashes } from "@/lib/file-paths";
 import { buildAtMentionText, buildAtMentionsText, buildFileLineMentionText } from "@/lib/file-fuzzy";
@@ -182,6 +183,7 @@ export function AppShell() {
   const isNarrowMobile = useIsNarrowMobile();
   useViewportHeight();
   useDesktopOrbAutoStart();
+  useDesktopOrbPresence();
 
   // Once the user has granted notification permission, register a Web Push
   // subscription so the server can notify backgrounded PWAs (notably iOS,

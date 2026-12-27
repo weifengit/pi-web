@@ -37,6 +37,7 @@ interface DesktopOrbBridge {
   dragEnd(): Promise<BridgeState | null>;
   openMenu(labels: { open?: string; newChat?: string; collapse?: string; quit?: string }): void;
   openExternal(url: string): void;
+  setHidden(hidden: boolean): Promise<void> | void;
   onState(callback: (state: BridgeState | null) => void): () => void;
   onCommand(callback: (command: string) => void): () => void;
 }
@@ -92,6 +93,34 @@ function sessionTitle(session: SessionInfo, untitled: string): string {
   const first = session.firstMessage?.trim();
   if (first) return first.split(/\r?\n/)[0];
   return folderName(session.cwd) || untitled;
+}
+
+async function validateOrbCwd(candidate: string | null | undefined): Promise<string | null> {
+  const cwd = candidate?.trim();
+  if (!cwd) return null;
+  try {
+    const response = await fetch("/api/cwd/validate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cwd }),
+    });
+    if (!response.ok) return null;
+    const data = await response.json() as { cwd?: string };
+    return data.cwd?.trim() || null;
+  } catch {
+    return null;
+  }
+}
+
+async function defaultOrbCwd(): Promise<string | null> {
+  try {
+    const response = await fetch("/api/default-cwd", { method: "POST" });
+    if (!response.ok) return null;
+    const data = await response.json() as { cwd?: string };
+    return await validateOrbCwd(data.cwd);
+  } catch {
+    return null;
+  }
 }
 
 const ORB_CSS = `
@@ -169,6 +198,15 @@ body { overflow: hidden !important; }
 .orb-history-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orb-history-empty { padding: 24px 12px; text-align: center; font-size: 12px; color: var(--text-dim); }
 .orb-history-running { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.orb-tooltip-layer {
+  position: fixed; z-index: 60; box-sizing: border-box;
+  max-width: min(220px, calc(100vw - 16px));
+  padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px;
+  background: var(--bg-panel); color: var(--text);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  font-size: 11px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
+  transform: translateX(-50%); pointer-events: none;
+}
 `;
 
 /**
@@ -190,6 +228,11 @@ export function DesktopOrbApp() {
   orbRef.current = orb;
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const sessionsRef = useRef<SessionInfo[]>([]);
+  const setSessionList = useCallback((list: SessionInfo[]) => {
+    sessionsRef.current = list;
+    setSessions(list);
+  }, []);
   const [runningIds, setRunningIds] = useState<Set<string>>(() => new Set());
   const [selected, setSelected] = useState<SessionInfo | null>(null);
   const selectedRef = useRef<SessionInfo | null>(null);
@@ -205,6 +248,7 @@ export function DesktopOrbApp() {
   const hoverTimerRef = useRef<number | null>(null);
   const dragRef = useRef<DragGesture | null>(null);
   const suppressClickRef = useRef(false);
+  const newChatRequestRef = useRef(0);
 
   useEffect(() => {
     const bridge = typeof window !== "undefined" ? window.piWebDesktopOrb : undefined;
@@ -228,6 +272,102 @@ export function DesktopOrbApp() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!api) return;
+    let hidden = false;
+    let cancelled = false;
+    const sync = async () => {
+      try {
+        const response = await fetch("/api/desktop-orb", { cache: "no-store" });
+        if (!response.ok || cancelled) return;
+        const data = await response.json() as { webActive?: boolean };
+        const next = data.webActive === true;
+        if (next === hidden) return;
+        hidden = next;
+        await api.setHidden(next);
+      } catch {
+        // Presence is best-effort; keep the orb visible when the status is unreachable.
+      }
+    };
+    void sync();
+    const timer = window.setInterval(() => { void sync(); }, 800);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [api]);
+
+  // Native title tooltips are drawn by the OS and clipped by the small orb
+  // window; show each title as an in-window tooltip instead (the attribute is
+  // removed while hovered so the native one never appears).
+  useEffect(() => {
+    const root = document.querySelector<HTMLElement>("[data-desktop-orb-root]");
+    if (!root) return;
+    const layer = document.createElement("div");
+    layer.className = "orb-tooltip-layer";
+    layer.setAttribute("role", "tooltip");
+    layer.style.display = "none";
+    document.body.appendChild(layer);
+    let active: { element: HTMLElement; title: string } | null = null;
+
+    const clear = () => {
+      if (!active) return;
+      const { element, title } = active;
+      active = null;
+      layer.style.display = "none";
+      layer.textContent = "";
+      if (element.isConnected && !element.hasAttribute("title")) element.setAttribute("title", title);
+    };
+
+    const show = (target: EventTarget | null) => {
+      const element = target instanceof Element ? target.closest<HTMLElement>("[title]") : null;
+      if (!element || element === active?.element) return;
+      const title = element.getAttribute("title")?.trim();
+      clear();
+      if (!title) return;
+      element.removeAttribute("title");
+      active = { element, title };
+      const rect = element.getBoundingClientRect();
+      const center = Math.min(Math.max(rect.left + rect.width / 2, 110), window.innerWidth - 110);
+      layer.textContent = title;
+      layer.style.left = `${center}px`;
+      if (rect.bottom + 64 <= window.innerHeight) {
+        layer.style.top = `${rect.bottom + 6}px`;
+        layer.style.bottom = "";
+      } else {
+        layer.style.top = "";
+        layer.style.bottom = `${window.innerHeight - rect.top + 6}px`;
+      }
+      layer.style.display = "block";
+    };
+
+    const onOver = (event: Event) => show(event.target);
+    const onOut = (event: Event) => {
+      if (!active) return;
+      const related = (event as PointerEvent).relatedTarget as Node | null;
+      if (related && active.element.contains(related)) return;
+      clear();
+    };
+    const onBlur = () => clear();
+    const onDown = () => clear();
+    root.addEventListener("pointerover", onOver, true);
+    root.addEventListener("pointerout", onOut, true);
+    root.addEventListener("focusin", onOver, true);
+    root.addEventListener("focusout", onOut, true);
+    root.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      root.removeEventListener("pointerover", onOver, true);
+      root.removeEventListener("pointerout", onOut, true);
+      root.removeEventListener("focusin", onOver, true);
+      root.removeEventListener("focusout", onOut, true);
+      root.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("blur", onBlur);
+      clear();
+      layer.remove();
+    };
+  }, []);
+
   const refreshRunning = useCallback(async () => {
     try {
       const response = await fetch("/api/agent/running", { cache: "no-store" });
@@ -244,30 +384,29 @@ export function DesktopOrbApp() {
       const response = await fetch("/api/sessions?summary=1", { cache: "no-store" });
       if (!response.ok) return;
       const data = await response.json() as { sessions?: SessionInfo[] };
-      setSessions((data.sessions ?? []).filter(isTopLevelSession));
+      setSessionList((data.sessions ?? []).filter(isTopLevelSession));
     } catch {
       // Keep the last known conversation list.
     }
-  }, []);
+  }, [setSessionList]);
 
   const rememberSession = (sessionId: string) => writeStored(ORB_SESSION_KEY, sessionId);
 
   const startNewChat = useCallback(async () => {
+    const request = ++newChatRequestRef.current;
     const previous = newDraftRef.current;
     if (previous) clearDraft(previous.key);
     const prior = selectedRef.current;
-    let cwd = prior?.cwd ?? readStored(ORB_CWD_KEY);
+    let cwd = await validateOrbCwd(prior?.cwd);
+    if (!cwd) cwd = await validateOrbCwd(readStored(ORB_CWD_KEY));
     if (!cwd) {
-      try {
-        const response = await fetch("/api/home", { cache: "no-store" });
-        if (response.ok) {
-          const data = await response.json() as { home?: string };
-          cwd = data.home ?? null;
-        }
-      } catch {
-        // Fall through to the home-less fallback.
-      }
+      const recent = [...sessionsRef.current]
+        .sort((left, right) => Date.parse(right.modified) - Date.parse(left.modified))
+        .find((session) => session.cwd)?.cwd;
+      cwd = await validateOrbCwd(recent);
     }
+    if (!cwd) cwd = await defaultOrbCwd();
+    if (request !== newChatRequestRef.current) return;
     cwd = cwd || "/";
     writeStored(ORB_CWD_KEY, cwd);
     const id = typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
@@ -318,7 +457,7 @@ export function DesktopOrbApp() {
           ? await runningResponse.json() as { runningSessionIds?: string[] }
           : null;
         const list = (sessionsData?.sessions ?? []).filter(isTopLevelSession);
-        setSessions(list);
+        setSessionList(list);
         setRunningIds(new Set(runningData?.runningSessionIds ?? []));
         if (!initialisedRef.current) {
           initialisedRef.current = true;
@@ -343,7 +482,7 @@ export function DesktopOrbApp() {
       cancelled = true;
       window.clearInterval(timer);
     };
-  }, [refreshRunning, selectSession, startNewChat]);
+  }, [refreshRunning, selectSession, setSessionList, startNewChat]);
 
   useEffect(() => () => {
     if (hoverTimerRef.current !== null) window.clearTimeout(hoverTimerRef.current);
@@ -362,10 +501,10 @@ export function DesktopOrbApp() {
     setSelected(session);
     rememberSession(session.id);
     if (session.cwd) writeStored(ORB_CWD_KEY, session.cwd);
-    setSessions((previous) => [session, ...previous.filter((row) => row.id !== session.id)]);
+    setSessionList([session, ...sessionsRef.current.filter((row) => row.id !== session.id)]);
     void refreshSessions();
     void refreshRunning();
-  }, [refreshRunning, refreshSessions]);
+  }, [refreshRunning, refreshSessions, setSessionList]);
 
   const handleAgentEnd = useCallback(() => {
     void refreshSessions();
@@ -526,7 +665,6 @@ export function DesktopOrbApp() {
           type="button"
           className="orb-ball"
           data-desktop-orb-ball="true"
-          title={t("desktopOrb.ball")}
           aria-label={t("desktopOrb.ball")}
           onPointerEnter={onBallPointerEnter}
           onPointerLeave={onBallPointerLeave}
@@ -640,19 +778,21 @@ export function DesktopOrbApp() {
 
         <div className="orb-chat">
           <FloatingSmallChatContext.Provider value={!orb.large}>
-            <ChatWindow
-              key={sessionKey}
-              session={selected}
-              sessionRunning={activeRunning}
-              newSessionCwd={newDraft?.cwd ?? null}
-              newSessionDraftKey={newDraft?.key ?? null}
-              onSessionCreated={handleSessionCreated}
-              onAgentEnd={handleAgentEnd}
-              onSessionEnded={handleSessionEnded}
-              chatInputRef={chatInputRef}
-              panel
-              onOpenSettings={openMain}
-            />
+            {selected || newDraft ? (
+              <ChatWindow
+                key={sessionKey}
+                session={selected}
+                sessionRunning={activeRunning}
+                newSessionCwd={newDraft?.cwd ?? null}
+                newSessionDraftKey={newDraft?.key ?? null}
+                onSessionCreated={handleSessionCreated}
+                onAgentEnd={handleAgentEnd}
+                onSessionEnded={handleSessionEnded}
+                chatInputRef={chatInputRef}
+                panel
+                onOpenSettings={openMain}
+              />
+            ) : null}
           </FloatingSmallChatContext.Provider>
         </div>
 

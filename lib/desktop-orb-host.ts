@@ -32,6 +32,7 @@ export interface DesktopOrbState {
   platform: NodeJS.Platform;
   electronVersion: string;
   enabled: boolean;
+  webActive: boolean;
 }
 
 interface DesktopOrbRuntime {
@@ -42,10 +43,13 @@ interface DesktopOrbRuntime {
   child: ChildProcess | null;
   starting: Promise<void> | null;
   cancel: AbortController | null;
+  webPages: Map<string, number>;
   runToken: number;
   stopRequested: boolean;
   hooksInstalled: boolean;
 }
+
+export const DESKTOP_ORB_WEB_ACTIVE_TTL_MS = 8000;
 
 const RUNTIME_KEY = Symbol.for("pi-web:desktop-orb-host");
 
@@ -58,6 +62,7 @@ function runtime(): DesktopOrbRuntime {
       child: null,
       starting: null,
       cancel: null,
+      webPages: new Map(),
       runToken: 0,
       stopRequested: false,
       hooksInstalled: false,
@@ -65,6 +70,23 @@ function runtime(): DesktopOrbRuntime {
     store[RUNTIME_KEY] = state;
   }
   return state;
+}
+
+function desktopOrbWebActive(state: DesktopOrbRuntime, now = Date.now()): boolean {
+  let active = false;
+  for (const [pageId, seenAt] of state.webPages) {
+    if (now - seenAt > DESKTOP_ORB_WEB_ACTIVE_TTL_MS) state.webPages.delete(pageId);
+    else active = true;
+  }
+  return active;
+}
+
+/** Mark one Pi Web page as focused/visible (true) or not (false); each page has its own id. */
+export function setDesktopOrbWebActive(active: boolean, pageId: string): DesktopOrbState {
+  const state = runtime();
+  if (active) state.webPages.set(pageId, Date.now());
+  else state.webPages.delete(pageId);
+  return getDesktopOrbState();
 }
 
 export function getDesktopOrbState(): DesktopOrbState {
@@ -79,6 +101,7 @@ export function getDesktopOrbState(): DesktopOrbState {
     platform: process.platform,
     electronVersion: DESKTOP_ORB_ELECTRON_VERSION,
     enabled: readDesktopOrbEnabled(),
+    webActive: desktopOrbWebActive(state),
   };
 }
 

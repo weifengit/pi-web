@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDesktopOrbState, startDesktopOrb, stopDesktopOrb, type DesktopOrbState } from "@/lib/desktop-orb-host";
+import { getDesktopOrbState, setDesktopOrbWebActive, startDesktopOrb, stopDesktopOrb, type DesktopOrbState } from "@/lib/desktop-orb-host";
 import { loopbackDesktopOrbUrl } from "@/lib/desktop-orb-runtime";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
@@ -46,5 +46,12 @@ export async function POST(request: Request) {
   if (action === "stop") {
     return noStore(await stopDesktopOrb());
   }
-  return NextResponse.json({ error: "Provide action \"start\" or \"stop\"" }, { status: 400 });
+  if (action === "presence") {
+    const record = body as { active?: unknown; pageId?: unknown };
+    if (typeof record.active !== "boolean" || typeof record.pageId !== "string" || !record.pageId || record.pageId.length > 100) {
+      return NextResponse.json({ error: "presence needs active and pageId" }, { status: 400 });
+    }
+    return noStore(setDesktopOrbWebActive(record.active, record.pageId));
+  }
+  return NextResponse.json({ error: "Provide action \"start\", \"stop\" or \"presence\"" }, { status: 400 });
 }

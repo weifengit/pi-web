@@ -46,6 +46,9 @@ contextBridge.exposeInMainWorld("piWebDesktopOrb", {
   openExternal(url) {
     ipcRenderer.send("pi-orb:open-external", String(url));
   },
+  setHidden(hidden) {
+    return ipcRenderer.invoke("pi-orb:hidden", hidden === true);
+  },
   onState(callback) {
     return subscribe("pi-orb:state", callback);
   },

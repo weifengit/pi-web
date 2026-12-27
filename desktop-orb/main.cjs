@@ -345,6 +345,20 @@ ipcMain.handle("pi-orb:pin", (event, value) => {
 
 ipcMain.handle("pi-orb:collapse", (event) => (fromOrb(event) ? collapse() : null));
 
+// The Pi Web browser page is focused/visible: hide the whole orb window until
+// the user leaves Pi Web (the orb renderer polls the server's presence state).
+ipcMain.handle("pi-orb:hidden", (event, hidden) => {
+  if (!fromOrb(event) || !win || win.isDestroyed()) return;
+  if (hidden === true) {
+    if (win.isVisible()) win.hide();
+    return;
+  }
+  if (!win.isVisible()) {
+    win.showInactive();
+    pushState();
+  }
+});
+
 ipcMain.handle("pi-orb:large", (event, value) => {
   if (!fromOrb(event)) return null;
   large = value === true;
