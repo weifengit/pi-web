@@ -309,7 +309,12 @@ export function buildSessionHealthHistory(
       contextPercent: live.health.metrics.contextPercent,
     });
     const last = points[points.length - 1];
-    if (last && last.turns === candidate.turns && last.steps === candidate.steps) {
+    // Same turn/step, or the same visible score/components/reasons: the tail
+    // takes the live reading's current steps, cost and metrics instead of
+    // keeping an earlier change point (the chart would otherwise end at an old
+    // step and its tooltip total would disagree with the usage table).
+    if (last && (last.turns === candidate.turns && last.steps === candidate.steps
+      || pointStateKey(candidate) === pointStateKey(last))) {
       candidate.order = last.order;
       points[points.length - 1] = candidate;
     } else if (!last || pointStateKey(candidate) !== pointStateKey(last)) {
