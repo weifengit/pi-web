@@ -4,9 +4,12 @@ import test from "node:test";
 
 const source = await readFile(new URL("./DesktopOrbApp.tsx", import.meta.url), "utf8");
 
-test("the collapsed ball has no drop shadow", () => {
-  const ballCss = source.match(/\.orb-ball \{([\s\S]*?)\}/)?.[1] ?? "";
-  assert.match(ballCss, /box-shadow:\s*none;/);
+test("the ball and expanded panel have no drop shadow", () => {
+  for (const selector of [".orb-ball", ".orb-panel", ".orb-tooltip-layer"]) {
+    const escaped = selector.replace(/\./g, "\\.");
+    const block = source.match(new RegExp(`${escaped} \\{([\\s\\S]*?)\\}`))?.[1] ?? "";
+    assert.match(block, /box-shadow:\s*none;/, selector);
+  }
 });
 
 test("expanding the orb focuses the composer once it is ready", () => {

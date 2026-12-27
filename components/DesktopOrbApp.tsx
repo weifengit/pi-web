@@ -152,7 +152,7 @@ body { overflow: hidden !important; }
   position: absolute; inset: 12px; box-sizing: border-box;
   display: flex; flex-direction: column; overflow: hidden;
   background: var(--bg); border: 1px solid var(--border); border-radius: 16px;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.35);
+  box-shadow: none;
 }
 .orb-header {
   flex-shrink: 0; display: flex; align-items: center; gap: 4px;
@@ -204,7 +204,7 @@ body { overflow: hidden !important; }
   max-width: min(220px, calc(100vw - 16px));
   padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px;
   background: var(--bg-panel); color: var(--text);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  box-shadow: none;
   font-size: 11px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
   transform: translateX(-50%); pointer-events: none;
 }
