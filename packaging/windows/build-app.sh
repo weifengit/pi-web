@@ -58,9 +58,9 @@ if [[ -n "${PI_WEB_TARBALL:-}" ]]; then
   spec="$(cd "$(dirname "$PI_WEB_TARBALL")" && pwd)/$(basename "$PI_WEB_TARBALL")"
   version="$(tar -xOzf "$spec" package/package.json | node -p "JSON.parse(require('fs').readFileSync(0)).version")"
 else
-  spec="@agegr/pi-web@$version"
+  spec="@weifengit/pi-web@$version"
 fi
-echo "==> @agegr/pi-web@$version"
+echo "==> @weifengit/pi-web@$version"
 echo '{"private":true}' > "$payload/app/package.json"
 # The host's npm, told the target: it picks the Windows native packages
 # whatever system builds this.

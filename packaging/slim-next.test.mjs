@@ -18,7 +18,7 @@ function touch(path, text = "") {
 
 function nodeModules(name, serverChunk) {
   const mods = join(root, name, "node_modules");
-  const app = join(mods, "@agegr/pi-web");
+  const app = join(mods, "@weifengit/pi-web");
   mkdirSync(app, { recursive: true });
   copyFileSync(join(repo, "next.config.ts"), join(app, "next.config.ts"));
   copyFileSync(join(repo, "package.json"), join(app, "package.json"));
@@ -74,7 +74,7 @@ test("only what next start does not load goes", async () => {
     "@next/env/index.js",
     "next/dist/compiled/next-server/app-page.runtime.prod.js",
     "next/dist/compiled/react-dom/index.js",
-    "@agegr/pi-web/next.config.mjs",
+    "@weifengit/pi-web/next.config.mjs",
   ];
   for (const path of gone) assert.equal(existsSync(join(mods, path)), false, path);
   for (const path of kept) assert.equal(existsSync(join(mods, path)), true, path);
@@ -102,5 +102,5 @@ test("run through a symlinked path, the command still slims", () => {
   execFileSync(process.execPath, ["--disable-warning=ExperimentalWarning", join(link, "slim-next.mjs"), mods]);
 
   assert.equal(existsSync(join(mods, "@next/swc-darwin-arm64")), false);
-  assert.equal(existsSync(join(mods, "@agegr/pi-web/next.config.mjs")), true);
+  assert.equal(existsSync(join(mods, "@weifengit/pi-web/next.config.mjs")), true);
 });

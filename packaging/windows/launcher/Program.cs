@@ -99,7 +99,7 @@ namespace PiWeb
             LoginItem.Refresh();
 
             // Something already answers there: most often a Pi Web that runs
-            // already (`npx @agegr/pi-web`, `pi-web`), so offer to open it.
+            // already (`npx @weifengit/pi-web`, `pi-web`), so offer to open it.
             while (Port.InUse(port))
             {
                 var choice = Dialog.Show(L.T("port.inUse.title", port), L.T("port.inUse.detail"),

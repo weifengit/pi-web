@@ -2,6 +2,8 @@
 
 [English](../README.md) | [日本語](./README.ja.md) | [Русский](./README.ru.md)
 
+> 本 npm 包是 [agegr/pi-web](https://github.com/agegr/pi-web) 的非官方修改版；下方网站和桌面端下载链接属于上游官方项目。
+
 [pi 编程智能体](https://github.com/earendil-works/pi)的本地浏览器界面。Pi Web 与 pi 共用本机配置和会话文件，可在浏览器中查找和继续对话、运行智能体、配置模型与资源，并查看项目文件。
 
 <a href="https://agegr.github.io/pi-web/"><img src="https://raw.githubusercontent.com/agegr/pi-web/main/docs/website.svg" height="56" alt="Pi Web website: agegr.github.io/pi-web"></a>
@@ -40,7 +42,7 @@
 Pi Web 要求 Node.js 22.19.0 或更高版本。先用 `node --version` 检查版本，然后运行：
 
 ```bash
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 如果没有自动打开浏览器，请访问 [http://127.0.0.1:30141](http://127.0.0.1:30141)。
@@ -48,7 +50,7 @@ npx @agegr/pi-web@latest
 如需全局安装 `pi-web` 命令：
 
 ```bash
-npm install -g @agegr/pi-web@latest
+npm install -g @weifengit/pi-web@latest
 pi-web
 ```
 
@@ -62,7 +64,7 @@ pi-web open [--port N]  # 在浏览器中打开正在运行的服务
 pi-web update [--check] # 更新全局 npm 安装
 ```
 
-更新时先运行 `pi-web stop`，再运行 `pi-web update`。卸载时运行 `npm uninstall -g @agegr/pi-web`。
+更新时先运行 `pi-web stop`，再运行 `pi-web update`。卸载时运行 `npm uninstall -g @weifengit/pi-web`。
 
 ## 配置
 
@@ -119,7 +121,7 @@ macOS 或 Linux：
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 Windows PowerShell：
@@ -128,7 +130,7 @@ Windows PowerShell：
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 ## 注意事项

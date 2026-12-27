@@ -35,7 +35,7 @@
 Pi Web требуется Node.js 22.19.0 или новее. Проверьте версию командой `node --version`, затем выполните:
 
 ```bash
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 Если браузер не открылся, перейдите на [http://127.0.0.1:30141](http://127.0.0.1:30141).
@@ -43,7 +43,7 @@ npx @agegr/pi-web@latest
 Чтобы установить команду `pi-web` глобально:
 
 ```bash
-npm install -g @agegr/pi-web@latest
+npm install -g @weifengit/pi-web@latest
 pi-web
 ```
 
@@ -57,7 +57,7 @@ pi-web open [--port N]  # открыть запущенный сервер в б
 pi-web update [--check] # обновить глобальную установку npm
 ```
 
-Для обновления выполните `pi-web stop`, затем `pi-web update`. Для удаления выполните `npm uninstall -g @agegr/pi-web`.
+Для обновления выполните `pi-web stop`, затем `pi-web update`. Для удаления выполните `npm uninstall -g @weifengit/pi-web`.
 
 ## Настройка
 
@@ -114,7 +114,7 @@ PI_WEB_PASSWORD='длинный-случайный-пароль' pi-web --hostna
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 В Windows PowerShell:
@@ -123,7 +123,7 @@ npx @agegr/pi-web@latest
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 ## Примечания

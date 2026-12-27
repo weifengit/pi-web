@@ -35,7 +35,7 @@
 Pi Web には Node.js 22.19.0 以降が必要です。`node --version` でバージョンを確認してから、次を実行します：
 
 ```bash
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 ブラウザーが開かない場合は [http://127.0.0.1:30141](http://127.0.0.1:30141) にアクセスしてください。
@@ -43,7 +43,7 @@ npx @agegr/pi-web@latest
 `pi-web` コマンドをグローバルにインストールする場合：
 
 ```bash
-npm install -g @agegr/pi-web@latest
+npm install -g @weifengit/pi-web@latest
 pi-web
 ```
 
@@ -57,7 +57,7 @@ pi-web open [--port N]  # 実行中のサーバーをブラウザーで開く
 pi-web update [--check] # グローバル npm インストールを更新
 ```
 
-更新時は `pi-web stop` を実行してから `pi-web update` を実行します。アンインストールするには `npm uninstall -g @agegr/pi-web` を実行します。
+更新時は `pi-web stop` を実行してから `pi-web update` を実行します。アンインストールするには `npm uninstall -g @weifengit/pi-web` を実行します。
 
 ## 設定
 
@@ -114,7 +114,7 @@ macOS または Linux：
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 Windows PowerShell：
@@ -123,7 +123,7 @@ Windows PowerShell：
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 ## 注意事項

@@ -2,6 +2,8 @@
 
 [中文文档](./docs/README.zh-CN.md) | [日本語](./docs/README.ja.md) | [Русский](./docs/README.ru.md)
 
+> This npm package is an unofficial modified fork of [agegr/pi-web](https://github.com/agegr/pi-web). Desktop app downloads and the website below are the upstream project's.
+
 Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi). Pi Web uses the same local configuration and session files as pi, so you can browse and resume conversations, run agent turns, configure models and resources, and inspect project files from a browser.
 
 <a href="https://agegr.github.io/pi-web/"><img src="https://raw.githubusercontent.com/agegr/pi-web/main/docs/website.svg" height="56" alt="Pi Web website: agegr.github.io/pi-web"></a>
@@ -41,7 +43,7 @@ Local browser UI for the [pi coding agent](https://github.com/earendil-works/pi)
 Pi Web requires Node.js 22.19.0 or newer. Check your version with `node --version`, then run:
 
 ```bash
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 If no browser opens, go to [http://127.0.0.1:30141](http://127.0.0.1:30141).
@@ -49,7 +51,7 @@ If no browser opens, go to [http://127.0.0.1:30141](http://127.0.0.1:30141).
 To install the `pi-web` command globally:
 
 ```bash
-npm install -g @agegr/pi-web@latest
+npm install -g @weifengit/pi-web@latest
 pi-web
 ```
 
@@ -63,7 +65,7 @@ pi-web open [--port N]  # open a running server in the browser
 pi-web update [--check] # update a global npm install
 ```
 
-To update, run `pi-web stop`, then `pi-web update`. To uninstall, run `npm uninstall -g @agegr/pi-web`.
+To update, run `pi-web stop`, then `pi-web update`. To uninstall, run `npm uninstall -g @weifengit/pi-web`.
 
 ## Configuration
 
@@ -120,7 +122,7 @@ On macOS or Linux:
 HTTP_PROXY=http://127.0.0.1:7890 \
 HTTPS_PROXY=http://127.0.0.1:7890 \
 NO_PROXY=localhost,127.0.0.1 \
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 On Windows PowerShell:
@@ -129,7 +131,7 @@ On Windows PowerShell:
 $env:HTTP_PROXY = "http://127.0.0.1:7890"
 $env:HTTPS_PROXY = "http://127.0.0.1:7890"
 $env:NO_PROXY = "localhost,127.0.0.1"
-npx @agegr/pi-web@latest
+npx @weifengit/pi-web@latest
 ```
 
 ## Notes

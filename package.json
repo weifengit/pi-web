@@ -1,14 +1,14 @@
 {
-  "name": "@agegr/pi-web",
+  "name": "@weifengit/pi-web",
   "version": "0.26.0",
-  "description": "Web UI for the pi coding agent",
-  "homepage": "https://agegr.github.io/pi-web/",
+  "description": "Unofficial modified fork of Pi Web, a Web UI for the pi coding agent",
+  "homepage": "https://github.com/weifengit/pi-web#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/agegr/pi-web.git"
+    "url": "git+https://github.com/weifengit/pi-web.git"
   },
   "bugs": {
-    "url": "https://github.com/agegr/pi-web/issues"
+    "url": "https://github.com/weifengit/pi-web/issues"
   },
   "license": "MIT",
   "engines": {
@@ -36,7 +36,9 @@
     "!.next/**/*.js.map",
     "public",
     "next.config.ts",
-    "package.json"
+    "package.json",
+    "LICENSE",
+    "NOTICE"
   ],
   "scripts": {
     "postinstall": "node bin/prepare-terminal.js",
@@ -109,5 +111,8 @@
   },
   "overrides": {
     "katex": "$katex"
+  },
+  "publishConfig": {
+    "access": "public"
   }
 }

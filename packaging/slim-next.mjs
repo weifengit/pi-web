@@ -53,7 +53,7 @@ function matching(dir, test) {
 }
 
 export async function slimNext(mods) {
-  const app = join(mods, "@agegr/pi-web");
+  const app = join(mods, "@weifengit/pi-web");
   const config = await writeNextConfigMjs(app);
   const compiled = join(mods, "next/dist/compiled");
 
