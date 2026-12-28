@@ -77,6 +77,27 @@ test("the switch trigger shows breathing lights and count badges before its pane
   assert.match(html, /title="1 completed, not viewed"[^>]*>1</);
 });
 
+test("a viewed interrupted session leaves the attention badge, and an unseen one can be dismissed without continuing", () => {
+  const projects = [{
+    key: "/work/alpha",
+    root: "/work/alpha",
+    name: "alpha",
+    sessions: [session("cut", "interrupted")],
+    running: 0,
+    latest: 0,
+  }];
+  const unseen = render({ projects, onDismissAttention: noop });
+  assert.match(unseen, /title="1 need attention"[^>]*>1</);
+  const seen = render({ projects, readAt: { cut: Date.parse("2026-01-01T01:00:00.000Z") }, onDismissAttention: noop });
+  assert.doesNotMatch(seen, /1 need attention/);
+  const earlier = render({ projects, readAt: { cut: Date.parse("2025-12-31T23:00:00.000Z") }, onDismissAttention: noop });
+  assert.match(earlier, /title="1 need attention"[^>]*>1</, "a read before the last message does not count");
+  // The popup rows are only rendered while open: the dismiss key lives in the row source.
+  assert.match(projectControlsSource, /data-project-dismiss=\{session\.id\}/);
+  assert.match(projectControlsSource, /projectBar\.dismissAttention/);
+  assert.match(projectControlsSource, /onDismissAttention\(session\)/);
+});
+
 test("a phone's trigger is icon only, named for screen readers", () => {
   const html = render({ mobile: true });
   assert.doesNotMatch(html, />Switch project</);

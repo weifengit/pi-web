@@ -827,18 +827,20 @@
 }
 
 .session-usage-metric {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
   min-width: 0;
   min-height: 46px;
   padding: 5px 8px;
-  border: 1px solid color-mix(in srgb, var(--accent) 20%, var(--border));
+  border: 1px solid var(--border);
   border-radius: 6px;
-  background: color-mix(in srgb, var(--accent) 5%, var(--bg-panel));
+  background: var(--bg-panel);
+  overflow: hidden;
 }
 
-.session-usage-metric span {
+.session-usage-metric-label {
   color: var(--text-dim);
   font-size: 10px;
 }
@@ -849,6 +851,101 @@
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
+}
+
+/* Total cost: the bill's headline figure. */
+.session-usage-metric.is-primary {
+  padding-left: 10px;
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.session-usage-metric.is-primary .session-usage-metric-label {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.session-usage-metric.is-primary b {
+  color: var(--accent);
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+/* Cost per M tokens: the session's unit rate. */
+.session-usage-metric.is-accent {
+  border-color: color-mix(in srgb, var(--accent) 35%, var(--border));
+  background: color-mix(in srgb, var(--accent) 7%, var(--bg-panel));
+}
+
+.session-usage-metric.is-accent b {
+  color: var(--accent);
+}
+
+/* Peak / off-peak: peak leads, off-peak sits lighter. */
+.session-usage-peak {
+  color: var(--text);
+  font-weight: 700;
+}
+
+.session-usage-split {
+  color: var(--text-dim);
+  font-weight: 400;
+}
+
+.session-usage-offpeak {
+  color: var(--text-muted);
+  font-weight: 500;
+}
+
+/* Context and cache hit rate: tone follows the value's level. */
+.session-usage-metric.is-success {
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+}
+
+.session-usage-metric.is-success b {
+  color: var(--success);
+}
+
+.session-usage-metric.is-warning {
+  border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
+}
+
+.session-usage-metric.is-warning b {
+  color: var(--warning);
+}
+
+.session-usage-metric.is-danger {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--border));
+}
+
+.session-usage-metric.is-danger b {
+  color: var(--danger);
+}
+
+.session-usage-metric-meter {
+  display: block;
+  height: 3px;
+  margin-top: 3px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+}
+
+.session-usage-metric-meter i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+}
+
+.session-usage-metric.is-warning .session-usage-metric-meter i {
+  background: var(--warning);
+}
+
+.session-usage-metric.is-danger .session-usage-metric-meter i {
+  background: var(--danger);
 }
 
 @media (max-width: 640px) {

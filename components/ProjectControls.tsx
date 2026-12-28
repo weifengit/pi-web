@@ -9,6 +9,7 @@ import {
   breathingDots,
   canContinueSession,
   countSessionStatuses,
+  isRunStateSeen,
   sessionRunState,
   sessionRunStateColor,
   sessionRunStateLabelKey,
@@ -33,6 +34,8 @@ interface Props {
   runningSessionIds: ReadonlySet<string>;
   /** Completed sessions this browser has not viewed yet (unread markers). */
   unreadSessionIds?: ReadonlySet<string>;
+  /** Server read times by session id: a read at or after a session's last message settles its attention badge. */
+  readAt?: Readonly<Record<string, number>>;
   onOpenSession: (sessionId: string) => void;
   /** Starts a fresh session in `project`, or in the current project when omitted. */
   onNewSession: (project?: ProjectListItem) => void;
@@ -44,6 +47,8 @@ interface Props {
   onOpenPreview?: (cwd: string) => void;
   /** Sends a Continue prompt to an interrupted/failed session. */
   onContinueSession?: (session: SessionInfo) => Promise<void> | void;
+  /** Settles an interrupted/failed session's attention badge without opening or continuing it. */
+  onDismissAttention?: (session: SessionInfo) => void;
 }
 
 const PANEL_MARGIN = 8;
@@ -51,6 +56,7 @@ const PANEL_GAP = 6;
 /** Session rows shown per project before "Show more · N"; more expand on demand. */
 const VISIBLE_PROJECT_SESSIONS = 3;
 const EMPTY_IDS: ReadonlySet<string> = new Set();
+const EMPTY_READ_AT: Readonly<Record<string, number>> = {};
 
 /** A popover under (or over) its button, clamped inside the viewport; portaled to body. */
 function usePopoverStyle(
@@ -266,6 +272,7 @@ export function ProjectControls({
   currentSessionId,
   runningSessionIds,
   unreadSessionIds = EMPTY_IDS,
+  readAt = EMPTY_READ_AT,
   onOpenSession,
   onNewSession,
   onSwitchProject,
@@ -274,6 +281,7 @@ export function ProjectControls({
   onArchiveSession,
   onOpenPreview,
   onContinueSession,
+  onDismissAttention,
 }: Props) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
@@ -295,8 +303,8 @@ export function ProjectControls({
   const projectStyle = usePopoverStyle(open, projectButtonRef, projectPanelRef, 520);
 
   const totals = useMemo(
-    () => countSessionStatuses(projects.flatMap((project) => project.sessions), runningSessionIds, unreadSessionIds),
-    [projects, runningSessionIds, unreadSessionIds],
+    () => countSessionStatuses(projects.flatMap((project) => project.sessions), runningSessionIds, unreadSessionIds, readAt),
+    [projects, runningSessionIds, unreadSessionIds, readAt],
   );
   const totalStatusLabel = [
     totals.running > 0 ? t("projectBar.running", { count: totals.running }) : null,
@@ -487,7 +495,7 @@ export function ProjectControls({
         {projects.map((project, index) => {
           const current = project.key === activeProjectKey;
           const missing = project.missing === true;
-          const counts = countSessionStatuses(project.sessions, runningSessionIds, unreadSessionIds);
+          const counts = countSessionStatuses(project.sessions, runningSessionIds, unreadSessionIds, readAt);
           const expanded = expandedProjects.has(project.key);
           const shown = expanded ? project.sessions : project.sessions.slice(0, VISIBLE_PROJECT_SESSIONS);
           const hiddenCount = project.sessions.length - shown.length;
@@ -637,6 +645,7 @@ export function ProjectControls({
                     const state = sessionRunState(session, runningSessionIds);
                     const unseen = state === "completed" && unreadSessionIds.has(session.id);
                     const canContinue = Boolean(onContinueSession) && canContinueSession(session, runningSessionIds);
+                    const unseenAttention = canContinue && !isRunStateSeen(session, readAt);
                     const continuing = continuingIds.has(session.id);
                     const summary = statsById[session.id];
                     const cacheRate = summary ? cacheHitRatePercent(summary.tokens) : null;
@@ -710,6 +719,30 @@ export function ProjectControls({
                             >
                               <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                                 <path d="M8 5v14l11-7z" />
+                              </svg>
+                            </button>
+                          )}
+                          {unseenAttention && onDismissAttention && (
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onDismissAttention(session);
+                              }}
+                              title={t("projectBar.dismissAttention")}
+                              aria-label={`${t("projectBar.dismissAttention")}: ${sessionTitle}`}
+                              data-project-dismiss={session.id}
+                              style={{
+                                display: "flex", alignItems: "center", justifyContent: "center",
+                                width: 20, height: 20, padding: 0, border: "none", borderRadius: 4,
+                                background: "transparent", color: "var(--text-dim)",
+                                cursor: "pointer", flexShrink: 0,
+                              }}
+                              onMouseEnter={(event) => { event.currentTarget.style.color = "var(--text)"; event.currentTarget.style.background = "var(--bg-hover)"; }}
+                              onMouseLeave={(event) => { event.currentTarget.style.color = "var(--text-dim)"; event.currentTarget.style.background = "transparent"; }}
+                            >
+                              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" aria-hidden="true">
+                                <line x1="6" y1="6" x2="18" y2="18" /><line x1="18" y1="6" x2="6" y2="18" />
                               </svg>
                             </button>
                           )}

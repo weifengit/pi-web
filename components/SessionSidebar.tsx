@@ -297,6 +297,8 @@ interface Props {
   hiddenFinishedSessionIds?: Set<string>;
   onRunningSessionIdsChange?: (ids: Set<string>) => void;
   onUnreadSessionIdsChange?: (ids: Set<string>) => void;
+  /** Shared read times (`uiState.readAt`): the top bar's attention badges settle against them. */
+  onReadAtChange?: (readAt: Readonly<Record<string, number>> | undefined) => void;
   onSessionsChange?: (sessions: SessionInfo[]) => void;
   /**
    * Whether the sidebar is on screen (`sidebarOpen` in AppShell). A closed one
@@ -334,6 +336,8 @@ export interface SessionSidebarControl {
   /** Opens a listed session as picking it from the list does (a side chat as
    *  its parent's tab, as a search hit opens it); false when it is not listed. */
   openSession(sessionId: string): boolean;
+  /** Marks a session seen (a read) without opening it: clears its attention badge. */
+  markSessionSeen(sessionId: string): void;
 }
 
 interface ProjectSelection {
@@ -550,7 +554,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesOnly = false, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onUnreadSessionIdsChange, onSessionsChange, visible = true }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesOnly = false, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onUnreadSessionIdsChange, onReadAtChange, onSessionsChange, visible = true }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
@@ -788,6 +792,9 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
   useEffect(() => {
     onUnreadSessionIdsChange?.(unreadSessionIds);
   }, [onUnreadSessionIdsChange, unreadSessionIds]);
+  useEffect(() => {
+    onReadAtChange?.(readAt);
+  }, [onReadAtChange, readAt]);
 
   // What the read triggers below read when they fire: an input, a poll's
   // answer, a selection; never a closure from an older render.
@@ -808,6 +815,12 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
       }
     });
   }, [applyUiStateRequest]);
+
+  // Dismisses an interrupted/failed session's attention badge without opening
+  // it: a read settles it (lib/session-run-state.ts isRunStateSeen).
+  const markSessionSeen = useCallback((sessionId: string) => {
+    sendRead([sessionId]);
+  }, [sendRead]);
 
   // A look at `id` (opening it, coming back to the page on it) is a read
   // when someone is looking, the session is not running (its end is read on
@@ -1282,12 +1295,13 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
     startNewSessionIn: (target) => startNewSessionInRef.current(target),
     startNewSession: () => startNewSessionRef.current(),
     openSession: (sessionId) => openSessionRef.current(sessionId),
+    markSessionSeen,
     openFolderForNewSession,
     openDefaultDirectoryForNewSession,
     openStarterProjectForNewSession,
     refreshWorktrees: reloadWorktrees,
     createWorktree,
-  }), [createWorktree, openDefaultDirectoryForNewSession, openFolderForNewSession, openStarterProjectForNewSession, reloadWorktrees]);
+  }), [createWorktree, markSessionSeen, openDefaultDirectoryForNewSession, openFolderForNewSession, openStarterProjectForNewSession, reloadWorktrees]);
 
   // Where the "+" buttons start: the sidebar's cwd, or its project's root
   // once the cwd is known to be a removed worktree, its folder gone (#1875)

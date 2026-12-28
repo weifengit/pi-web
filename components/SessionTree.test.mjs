@@ -103,7 +103,7 @@ function sessionRow(root, { context = "group", status = {}, rowProject = project
     family: { root, subagents: [], latestModified: root.modified },
     context,
     project: rowProject,
-    status: { running: false, awaiting: false, unread: false, selected: false, transient: false, ...status },
+    status: { running: false, awaiting: false, unread: false, attention: false, selected: false, transient: false, ...status },
   };
 }
 
@@ -540,6 +540,26 @@ test("renders the model built from a catalog with unique row keys", () => {
   assert.match(familyRow, /is-selected/);
   assert.match(familyRow, /aria-label="Agent running…"/);
   assert.match(rowMarkup(html, "session:pinned:b"), /<span class="session-tree-project">other<\/span>/);
+});
+
+test("an interrupted session is attention only until a read at or after its last message", () => {
+  const modified = new Date(NOW - 5 * MINUTE).toISOString();
+  const sessions = [session("cut", { modified, lastRunState: "interrupted" })];
+  const rowOf = (uiState) => buildSessionTree({
+    sessions,
+    uiState,
+    runningIds: new Set(),
+    unreadIds: new Set(),
+    selectedSessionId: null,
+    currentProject: { key: "/work/app", root: "/work/app" },
+    groupExpansion: {},
+    moreShown: {},
+    pinnedCollapsed: false,
+  }).rows.find((row) => row.kind === "session" && row.family.root.id === "cut");
+  const empty = { version: 1, revision: 0, sessions: {}, projects: {} };
+  assert.equal(rowOf(empty).status.attention, true);
+  assert.equal(rowOf({ ...empty, readAt: { cut: NOW } }).status.attention, false);
+  assert.equal(rowOf({ ...empty, readAt: { cut: NOW - 10 * MINUTE } }).status.attention, true);
 });
 
 test("row titles fall back from the name to the first message to the id", () => {

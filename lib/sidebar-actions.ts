@@ -70,7 +70,7 @@ export function sessionMenuEntries(
     { kind: "action", id: context === "pinned" ? "unpin" : "pin", shortcut: "P" },
     { kind: "action", id: "rename", shortcut: "R" },
     { kind: "action", id: "fork", shortcut: "F" },
-    { kind: "action", id: status.unread ? "mark-read" : "mark-unread", shortcut: "U" },
+    { kind: "action", id: status.unread || status.attention ? "mark-read" : "mark-unread", shortcut: "U" },
     // A running family would come straight back: archiving waits for the run.
     status.running
       ? { kind: "action", id: "archive", shortcut: "A", disabledReason: "running" }

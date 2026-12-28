@@ -57,13 +57,16 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /Session health/);
   assert.match(html, /Healthy/);
   assert.doesNotMatch(html, /Switch recommended/);
-  assert.match(html, /<span>Peak cost<\/span><b>¥5\.41<\/b>/);
-  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 6);
-  assert.match(html, /<div class="session-usage-metric"><span>Avg cache hit rate<\/span><b>98\.3%<\/b><\/div>/);
-  assert.match(html, /<div class="session-usage-metric"><span>Total cost<\/span><b>¥5\.41<\/b><\/div>/);
-  assert.match(html, /<div class="session-usage-metric"><span>Billed tokens<\/span><b>51,710,165<\/b><\/div>/);
-  assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Uncached input share/);
-  assert.doesNotMatch(html, /<div class="session-usage-metric"><span>Output share/);
+  assert.match(html, /<span class="session-usage-metric-label">Peak cost<\/span><b>¥5\.41<\/b>/);
+  assert.equal(html.match(/class="session-usage-metric is-/g)?.length, 6);
+  assert.match(html, /<div class="session-usage-metric is-total is-primary"><span class="session-usage-metric-label">Total cost<\/span><b>¥5\.41<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric is-cache-hit is-success"><span class="session-usage-metric-label">Avg cache hit rate<\/span><b>98\.3%<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric is-billed-tokens"><span class="session-usage-metric-label">Billed tokens<\/span><b>51,710,165<\/b><\/div>/);
+  const labels = [...html.matchAll(/class="session-usage-metric-label">([^<]+)</g)].map((match) => match[1]);
+  assert.deepEqual(labels, ["Total cost", "Peak cost", "Cost per M tokens", "Billed tokens", "Context", "Avg cache hit rate"], "cost cards lead, then usage, then cache");
+  assert.match(html, /class="session-usage-metric-meter"/);
+  assert.doesNotMatch(html, /<span class="session-usage-metric-label">Uncached input share/);
+  assert.doesNotMatch(html, /<span class="session-usage-metric-label">Output share/);
   assert.doesNotMatch(html, /session-usage-rate-row/);
   assert.match(html, /51\.1% \/ 1\.0M/);
   assert.match(html, /session-usage-table/);
@@ -244,10 +247,12 @@ test("real peak / off-peak split comes from each usage's timestamp and total is 
     stats: usage,
     context: context(30),
   })));
-  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥3\.20 \/ ¥1\.60<\/b>/);
-  assert.match(html, /<span>Total cost<\/span><b>¥4\.80<\/b>/);
-  assert.doesNotMatch(html, /<span>Peak cost<\/span>|<span>Off-peak cost<\/span>/);
-  assert.equal(html.match(/class="session-usage-metric"/g)?.length, 6, "combined card keeps the 3x2 grid");
+  assert.match(html, /<span class="session-usage-metric-label">Peak \/ off-peak cost<\/span><b><span class="session-usage-peak">¥3\.20<\/span><span class="session-usage-split"> \/ <\/span><span class="session-usage-offpeak">¥1\.60<\/span><\/b>/);
+  assert.match(html, /<span class="session-usage-metric-label">Total cost<\/span><b>¥4\.80<\/b>/);
+  assert.doesNotMatch(html, /<span class="session-usage-metric-label">Peak cost<\/span>|<span class="session-usage-metric-label">Off-peak cost<\/span>/);
+  assert.equal(html.match(/class="session-usage-metric is-/g)?.length, 6, "combined card keeps the 3x2 grid");
+  const labels = [...html.matchAll(/class="session-usage-metric-label">([^<]+)</g)].map((match) => match[1]);
+  assert.deepEqual(labels, ["Total cost", "Peak / off-peak cost", "Cost per M tokens", "Billed tokens", "Context", "Avg cache hit rate"]);
   assert.match(html, /¥1\.5\/M/);
   assert.match(html, /¥0\.03\/M/);
   assert.match(html, /¥6\/M/);
@@ -265,8 +270,8 @@ test("a session with only off-peak usage still shows Peak cost as ¥0.00 beside 
     stats: usage,
     context: context(30),
   })));
-  assert.match(html, /<span>Total cost<\/span><b>¥1\.00<\/b>/);
-  assert.match(html, /<span>Peak \/ off-peak cost<\/span><b>¥0\.00 \/ ¥1\.00<\/b>/);
+  assert.match(html, /<span class="session-usage-metric-label">Total cost<\/span><b>¥1\.00<\/b>/);
+  assert.match(html, /<span class="session-usage-metric-label">Peak \/ off-peak cost<\/span><b><span class="session-usage-peak">¥0\.00<\/span><span class="session-usage-split"> \/ <\/span><span class="session-usage-offpeak">¥1\.00<\/span><\/b>/);
 });
 
 test("a fresh session is scored from its first turn, including cache and unit cost", () => {

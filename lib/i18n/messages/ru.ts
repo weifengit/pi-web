@@ -1199,6 +1199,7 @@ export const ruLocale: LocalePlugin = {
     "projectBar.continueSession": "Продолжить этот сеанс",
     "projectBar.continuePrompt": "Продолжить",
     "projectBar.continueFailed": "Не удалось отправить «Продолжить»: {error}",
+    "projectBar.dismissAttention": "Скрыть",
     "projectBar.attention": "Требуют внимания: {count}",
     "projectBar.unseen": "Завершено, не просмотрено: {count}",
     "projectBar.collapseSessions": "Свернуть сеансы",

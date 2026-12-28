@@ -1199,6 +1199,7 @@ export const zhTWLocale: LocalePlugin = {
     "projectBar.continueSession": "繼續這個會話",
     "projectBar.continuePrompt": "繼續",
     "projectBar.continueFailed": "發送繼續失敗：{error}",
+    "projectBar.dismissAttention": "忽略",
     "projectBar.attention": "{count} 個需要處理",
     "projectBar.unseen": "{count} 個已完成未查看",
     "projectBar.collapseSessions": "收起會話",

@@ -1199,6 +1199,7 @@ export const koLocale: LocalePlugin = {
     "projectBar.continueSession": "이 세션 계속하기",
     "projectBar.continuePrompt": "계속",
     "projectBar.continueFailed": "계속 보내기 실패: {error}",
+    "projectBar.dismissAttention": "무시",
     "projectBar.attention": "{count}개 처리 필요",
     "projectBar.unseen": "{count}개 완료됨, 확인 안 함",
     "projectBar.collapseSessions": "세션 접기",

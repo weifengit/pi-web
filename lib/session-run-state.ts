@@ -35,20 +35,49 @@ export function sessionRunStateLabelKey(state: SessionRunDisplayState): MessageK
   return LABEL_KEYS[state];
 }
 
+/**
+ * Whether an interrupted or failed last run has been seen since its last
+ * message: a read at or after `modified` (the shared `readAt` of
+ * `lib/session-ui-state-shared.ts`). Opening the session records one, so a
+ * look settles the attention badge without Continue or archive; a new message
+ * moves `modified` past the read and the badge comes back.
+ */
+export function isRunStateSeen(
+  session: Pick<SessionInfo, "id" | "modified">,
+  readAt: Readonly<Record<string, number>> | undefined,
+): boolean {
+  if (!readAt || !Object.prototype.hasOwnProperty.call(readAt, session.id)) return false;
+  const readTime = readAt[session.id];
+  const modifiedMs = Date.parse(session.modified);
+  return Number.isFinite(modifiedMs) && readTime >= modifiedMs;
+}
+
+/** Whether a session's run still needs a look: interrupted/failed and not seen since. */
+function needsAttention(
+  session: Pick<SessionInfo, "id" | "lastRunState" | "modified">,
+  runningIds: ReadonlySet<string>,
+  readAt: Readonly<Record<string, number>> | undefined,
+): boolean {
+  const state = sessionRunState(session, runningIds);
+  if (state !== "interrupted" && state !== "failed") return false;
+  return !isRunStateSeen(session, readAt);
+}
+
 /** Like the desk sidebar's breathing light: at most three dots for the sessions that need a glance. */
 export const BREATHING_DOT_LIMIT = 3;
 
 /** Running sessions and those needing attention (interrupted or failed); settled ones (completed, aborted) stay dark. */
 export function summarizeRunStates(
-  sessions: readonly Pick<SessionInfo, "id" | "lastRunState">[],
+  sessions: readonly Pick<SessionInfo, "id" | "lastRunState" | "modified">[],
   runningIds: ReadonlySet<string>,
+  readAt?: Readonly<Record<string, number>>,
 ): { running: number; warn: number } {
   let running = 0;
   let warn = 0;
   for (const session of sessions) {
     const state = sessionRunState(session, runningIds);
     if (state === "running") running++;
-    else if (state === "interrupted" || state === "failed") warn++;
+    else if (needsAttention(session, runningIds, readAt)) warn++;
   }
   return { running, warn };
 }
@@ -64,9 +93,10 @@ export interface SessionStatusCounts {
 
 /** Status badge counts over any group of sessions (a project, or every project). */
 export function countSessionStatuses(
-  sessions: readonly Pick<SessionInfo, "id" | "lastRunState">[],
+  sessions: readonly Pick<SessionInfo, "id" | "lastRunState" | "modified">[],
   runningIds: ReadonlySet<string>,
   unreadIds: ReadonlySet<string> = new Set(),
+  readAt?: Readonly<Record<string, number>>,
 ): SessionStatusCounts {
   let running = 0;
   let attention = 0;
@@ -74,7 +104,7 @@ export function countSessionStatuses(
   for (const session of sessions) {
     const state = sessionRunState(session, runningIds);
     if (state === "running") running++;
-    else if (state === "interrupted" || state === "failed") attention++;
+    else if (needsAttention(session, runningIds, readAt)) attention++;
     if (state === "completed" && unreadIds.has(session.id)) unseen++;
   }
   return { running, attention, unseen };

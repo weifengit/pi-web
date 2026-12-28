@@ -2187,6 +2187,7 @@ export const arLocale: LocalePlugin = {
     "projectBar.continueSession": "Continue this session",
     "projectBar.continuePrompt": "Continue",
     "projectBar.continueFailed": "Could not send Continue: {error}",
+    "projectBar.dismissAttention": "تجاهل",
     "projectBar.attention": "{count} need attention",
     "projectBar.unseen": "{count} completed, not viewed",
     "projectBar.collapseSessions": "Collapse sessions",

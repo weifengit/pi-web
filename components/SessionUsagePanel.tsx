@@ -27,6 +27,19 @@ const TABLE_KEYS: readonly SessionCostLineKey[] = ["input", "cacheRead", "output
 const USAGE_EXPAND_EXCLUSIVE_KEY = "pi-web:usage-exclusive-expand";
 type ExpandableUsageKey = "context" | SessionCostLineKey;
 
+type MetricTone = "primary" | "accent" | "success" | "warning" | "danger";
+
+interface UsageMetric {
+  key: string;
+  label: string;
+  value: string;
+  tone?: MetricTone;
+  /** Peak/off-peak split, drawn as two differently weighted parts. */
+  split?: { peak: string; offPeak: string };
+  /** 0-100 meter drawn under the value (context usage). */
+  meterPercent?: number | null;
+}
+
 interface Props {
   stats: SessionStatsInfo;
   context?: { percent: number | null; contextWindow: number; tokens: number | null } | null;
@@ -220,29 +233,45 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
       : null,
   });
 
-  const metrics: [string, string][] = [];
-  const hit = cacheHitRatePercent(tokens);
-  if (hit) metrics.push([t("session.cacheHitRate"), hit]);
-  if (totalCost) metrics.push([t("session.totalCost"), totalCost]);
+  const metrics: UsageMetric[] = [];
+  if (totalCost) metrics.push({ key: "total", label: t("session.totalCost"), value: totalCost, tone: "primary" });
   if (estimate) {
     if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
-      metrics.push([t("session.costPeakOffPeak"), `${costCell(estimate.peakCost)} / ${costCell(estimate.offPeakCost)}`]);
+      const peak = costCell(estimate.peakCost);
+      const offPeak = costCell(estimate.offPeakCost);
+      metrics.push({
+        key: "peak-offpeak",
+        label: t("session.costPeakOffPeak"),
+        value: `${peak} / ${offPeak}`,
+        split: { peak, offPeak },
+      });
     } else if (totalCost) {
-      metrics.push([t(estimate.source === "official" ? "session.costPeak" : "session.cost"), totalCost]);
+      metrics.push({ key: "peak", label: t(estimate.source === "official" ? "session.costPeak" : "session.cost"), value: totalCost });
     }
     if (estimate.costPerMillion !== null) {
       const perM = formatCostPerMillion(estimate.costPerMillion, currency);
-      if (perM) metrics.push([t("session.costPerMillion"), perM]);
+      if (perM) metrics.push({ key: "per-million", label: t("session.costPerMillion"), value: perM, tone: "accent" });
     }
   } else if (stats.cost > 0) {
-    metrics.push([t("session.cost"), `$${stats.cost.toFixed(4)}`]);
+    metrics.push({ key: "cost", label: t("session.cost"), value: `$${stats.cost.toFixed(4)}` });
   }
-  if (totalTokens > 0) metrics.push([t("session.billedTokens"), totalTokens.toLocaleString(locale)]);
+  if (totalTokens > 0) metrics.push({ key: "billed-tokens", label: t("session.billedTokens"), value: totalTokens.toLocaleString(locale) });
   if (context?.contextWindow) {
-    metrics.push([
-      t("session.context"),
-      `${context.percent !== null ? `${context.percent.toFixed(1)}%` : "?"} / ${formatCompactCount(context.contextWindow)}`,
-    ]);
+    const percent = context.percent;
+    const tone: MetricTone | undefined = percent === null ? undefined : percent >= 90 ? "danger" : percent >= 75 ? "warning" : undefined;
+    metrics.push({
+      key: "context",
+      label: t("session.context"),
+      value: `${percent !== null ? `${percent.toFixed(1)}%` : "?"} / ${formatCompactCount(context.contextWindow)}`,
+      tone,
+      meterPercent: percent,
+    });
+  }
+  const hit = cacheHitRatePercent(tokens);
+  if (hit) {
+    const hitPercent = Number.parseFloat(hit);
+    const tone: MetricTone | undefined = hitPercent >= 70 ? "success" : hitPercent < 40 ? "warning" : undefined;
+    metrics.push({ key: "cache-hit", label: t("session.cacheHitRate"), value: hit, tone });
   }
 
   const priceSource = sourceText(estimate, livePrice, locale, t, priceStale);
@@ -532,10 +561,26 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
 
       {metrics.length > 0 && (
         <div className="session-usage-metrics">
-          {metrics.map(([label, value]) => (
-            <div key={label} className="session-usage-metric">
-              <span>{label}</span>
-              <b>{value}</b>
+          {metrics.map((metric) => (
+            <div
+              key={metric.key}
+              className={`session-usage-metric is-${metric.key}${metric.tone ? ` is-${metric.tone}` : ""}`}
+            >
+              <span className="session-usage-metric-label">{metric.label}</span>
+              {metric.split ? (
+                <b>
+                  <span className="session-usage-peak">{metric.split.peak}</span>
+                  <span className="session-usage-split"> / </span>
+                  <span className="session-usage-offpeak">{metric.split.offPeak}</span>
+                </b>
+              ) : (
+                <b>{metric.value}</b>
+              )}
+              {metric.meterPercent !== undefined && metric.meterPercent !== null && (
+                <span className="session-usage-metric-meter" aria-hidden="true">
+                  <i style={{ width: `${Math.min(100, Math.max(0, metric.meterPercent))}%` }} />
+                </span>
+              )}
             </div>
           ))}
         </div>

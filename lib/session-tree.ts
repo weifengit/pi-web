@@ -22,6 +22,7 @@
  */
 
 import { getSessionFamily, listSessionFamilies, type SessionFamily } from "./session-family";
+import { isRunStateSeen, sessionRunState } from "./session-run-state";
 import { storedProjectName, type ProjectMovePosition, type SessionUiFamilyState, type SessionUiState } from "./session-ui-state-shared";
 import type { SessionInfo } from "./types";
 import { workspaceKeyOf } from "./workspace-memory";
@@ -73,7 +74,7 @@ export const PINNED_MORE_KEY = "pinned";
  * (`customName`, from its group menu's Rename…), else its folder's name.
  */
 export interface SidebarProject { key: string; root: string; name: string; customName: string | null; pinned: boolean; current: boolean }
-export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; unread: boolean; selected: boolean; transient: boolean }
+export interface SidebarFamilyStatus { running: boolean; awaiting: boolean; unread: boolean; attention: boolean; selected: boolean; transient: boolean }
 /** Where a session row is: the pinned section, its project's group, the recent list, the archive view. */
 export type SessionRowContext = "pinned" | "group" | "recent" | "archive";
 
@@ -278,10 +279,14 @@ export function forgetKeptOpenGroups(keptOpen: ReadonlySet<string>, keys: readon
 }
 
 function familyStatus(family: SessionFamily, input: FamilyFlagsInput): SidebarFamilyStatus {
+  const state = sessionRunState(family.root, input.runningIds);
   return {
     running: anyMemberIn(family, input.runningIds),
     awaiting: input.awaitingIds ? anyMemberIn(family, input.awaitingIds) : false,
     unread: anyMemberIn(family, input.unreadIds),
+    // An interrupted or failed last run nobody has seen since: the row menu's
+    // Mark as read settles it without opening the session.
+    attention: (state === "interrupted" || state === "failed") && !isRunStateSeen(family.root, input.uiState.readAt),
     selected: isMember(family, input.selectedSessionId),
     transient: family.root.transient === true,
   };

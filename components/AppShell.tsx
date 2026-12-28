@@ -278,6 +278,8 @@ export function AppShell() {
   );
   const [runningSessionIds, setRunningSessionIds] = useState<Set<string>>(() => new Set());
   const [unreadSessionIds, setUnreadSessionIds] = useState<Set<string>>(() => new Set());
+  // Shared read times from the sidebar's ui state: settles interrupted/failed attention badges.
+  const [readAt, setReadAt] = useState<Readonly<Record<string, number>> | undefined>(undefined);
   // Sessions archived from the history list: kept on the server's ui state, mirrored here so the list drops them at once.
   const [archivedSessionIds, setArchivedSessionIds] = useState<Set<string>>(() => new Set());
   useEffect(() => {
@@ -2396,6 +2398,7 @@ export function AppShell() {
         hiddenFinishedSessionIds={hiddenFinishedSessionIds}
         onRunningSessionIdsChange={handleRunningSessionIdsChange}
         onUnreadSessionIdsChange={setUnreadSessionIds}
+        onReadAtChange={setReadAt}
         onSessionsChange={handleSessionsChange}
       />
       <div style={{ padding: "8px", flexShrink: 0, display: "flex", justifyContent: "space-between", gap: 4 }}>
@@ -2784,6 +2787,7 @@ export function AppShell() {
         currentSessionId={selectedSession?.id ?? null}
         runningSessionIds={runningSessionIds}
         unreadSessionIds={unreadSessionIds}
+        readAt={readAt}
         onOpenSession={handleOpenProjectSession}
         onNewSession={handleProjectNewSession}
         onSwitchProject={handleSwitchProject}
@@ -2792,6 +2796,7 @@ export function AppShell() {
         onArchiveSession={handleArchiveSession}
         onOpenPreview={(cwd) => { void handleOpenPreview(cwd); }}
         onContinueSession={handleContinueSession}
+        onDismissAttention={(session) => sidebarControlRef.current?.markSessionSeen(session.id)}
       />
 
     );

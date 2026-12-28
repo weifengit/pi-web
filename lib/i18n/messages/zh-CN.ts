@@ -1199,6 +1199,7 @@ export const zhCNLocale: LocalePlugin = {
     "projectBar.continueSession": "继续这个会话",
     "projectBar.continuePrompt": "继续",
     "projectBar.continueFailed": "发送继续失败：{error}",
+    "projectBar.dismissAttention": "忽略",
     "projectBar.attention": "{count} 个需要处理",
     "projectBar.unseen": "{count} 个已完成未查看",
     "projectBar.collapseSessions": "收起会话",
