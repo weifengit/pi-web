@@ -10,6 +10,7 @@ import {
   type NoticeSettings,
   type TranscriptNotice,
 } from "./transcript-notices";
+import { cacheGapResultNotice, resolvePromptCacheTtl } from "./cache-reminder";
 import { isRecord } from "./is-record";
 
 type CacheWarmNotice = Extract<TranscriptNotice, { kind: "cache_warm" }>;
@@ -28,16 +29,22 @@ const NOISE_FLOOR_TOKENS = 1024;
 const NOTICE_MIN_TOKENS = 20_000;
 const NOTICE_MIN_COST = 0.1;
 
-/** The part of pi's ModelRuntime the cost of a total miss needs. */
+/** The part of pi's ModelRuntime the notices need: miss cost and prompt-cache lifetime. */
 export interface NoticeModelLookup {
-  getModel(provider: string, modelId: string): { cost?: { cacheRead?: number } } | undefined;
+  getModel(provider: string, modelId: string): {
+    cost?: { cacheRead?: number };
+    api?: string;
+    promptCache?: { short?: number; long?: number };
+  } | undefined;
 }
 
 interface UsageMessage {
   role: "assistant";
   provider: string;
   model: string;
+  api?: string;
   timestamp: number;
+  durationMs?: number;
   usage: AgentUsage;
   stopReason?: string;
   diagnostics?: unknown;
@@ -69,6 +76,25 @@ function isUsage(value: unknown): value is AgentUsage {
 function assistantMessageOf(entry: SessionEntry): UsageMessage | undefined {
   if (entry.type !== "message" || entry.message.role !== "assistant" || !isUsage(entry.message.usage)) return undefined;
   return entry.message;
+}
+
+/** When a user prompt was sent (ms): its message timestamp, else the entry timestamp. */
+function userMessageTimeMs(entry: SessionEntry): number {
+  if (entry.type !== "message") return 0;
+  const timestamp = (entry.message as { timestamp?: unknown }).timestamp;
+  if (typeof timestamp === "number" && Number.isFinite(timestamp)) return timestamp;
+  const parsed = Date.parse(entry.timestamp);
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** When a request finished (ms): message start + measured duration, else the entry timestamp. */
+function requestEndMs(entry: SessionEntry, message: UsageMessage): number {
+  if (typeof message.timestamp === "number" && Number.isFinite(message.timestamp)) {
+    const duration = typeof message.durationMs === "number" && message.durationMs > 0 ? message.durationMs : 0;
+    return message.timestamp + duration;
+  }
+  const parsed = Date.parse(entry.timestamp);
+  return Number.isFinite(parsed) ? parsed : 0;
 }
 
 function detectMiss(prev: PreviousRequest | undefined, message: UsageMessage, models: NoticeModelLookup): CacheMiss | undefined {
@@ -275,9 +301,53 @@ export function collectTranscriptNotices(
   const { misses } = scanCacheMisses(entries, models);
   // The line each cache_warm entry was drawn in, by entry id.
   const warmLines = new Map<string, CacheWarmNotice>();
+  // Cache-gap reminders: the last request that refreshed the provider cache, and
+  // the user prompts warned after it (kept for the reply's confirmation).
+  let lastRequest: { provider: string; model: string; api?: string; endAt: number } | undefined;
+  let currentModel: { provider: string; modelId: string } | undefined;
+  const warnedPrompts = new Set<string>();
+  const firstAssistantAfter = (entry: SessionEntry, userEntry: SessionEntry): SessionEntry | undefined => {
+    const chain: SessionEntry[] = [];
+    let current: SessionEntry | undefined = entry;
+    while (current && current.id !== userEntry.id) {
+      chain.push(current);
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    if (!current) return undefined;
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const candidate = chain[i];
+      if (candidate.type === "message" && (candidate.message as { role?: string }).role === "assistant") return candidate;
+    }
+    return undefined;
+  };
   for (const entry of entries) {
     switch (entry.type) {
+      case "model_change":
+        currentModel = { provider: entry.provider, modelId: entry.modelId };
+        break;
       case "message": {
+        if ((entry.message as { role?: string }).role === "user") {
+          const sameModel = lastRequest
+            && (!currentModel || (currentModel.provider === lastRequest.provider && currentModel.modelId === lastRequest.model));
+          if (lastRequest && sameModel) {
+            const looked = models.getModel(lastRequest.provider, lastRequest.model);
+            const ttl = resolvePromptCacheTtl({
+              api: looked?.api ?? lastRequest.api,
+              promptCache: looked?.promptCache,
+            });
+            const idleMs = userMessageTimeMs(entry) - lastRequest.endAt;
+            if (idleMs > ttl.ttlMs) {
+              pushNotice(notices, entry.id, {
+                kind: "cache_gap_warning",
+                idleMs,
+                ttlMs: ttl.ttlMs,
+                estimated: ttl.estimated,
+              });
+              warnedPrompts.add(entry.id);
+            }
+          }
+          break;
+        }
         const message = assistantMessageOf(entry);
         if (!message || message.stopReason === "aborted" || message.stopReason === "error") break;
         const miss = misses.get(entry.id);
@@ -288,9 +358,46 @@ export function collectTranscriptNotices(
           const previousDropped = previous?.type === "message" ? getDroppedReasoning(previous.message) : undefined;
           pushNotice(notices, entry.id, reasoningDroppedNotice(dropped, previousDropped));
         }
+        // Confirm the pre-send warning on the turn's final answer, from the first
+        // request after the prompt (the one the idle gap could have missed).
+        if (message.stopReason !== "toolUse") {
+          const userEntry = ancestor(entry, (candidate) => candidate.type === "message" && (candidate.message as { role?: string }).role === "user");
+          if (userEntry && warnedPrompts.has(userEntry.id)) {
+            const first = firstAssistantAfter(entry, userEntry);
+            const firstMessage = first ? assistantMessageOf(first) : undefined;
+            if (firstMessage) {
+              const result = cacheGapResultNotice(firstMessage.usage);
+              if (result) pushNotice(notices, entry.id, result);
+            }
+          }
+        }
+        if (message.stopReason !== "aborted" && message.stopReason !== "error") {
+          const usage = message.usage;
+          const promptTokens = usage.input + usage.cacheRead + usage.cacheWrite;
+          if (promptTokens > 0) {
+            lastRequest = {
+              provider: message.provider,
+              model: message.model,
+              api: message.api,
+              endAt: requestEndMs(entry, message),
+            };
+          }
+        }
         break;
       }
       case "usage": {
+        if (entry.kind === "cache_warm" && isUsage(entry.usage)) {
+          const promptTokens = entry.usage.input + entry.usage.cacheRead + entry.usage.cacheWrite;
+          if (promptTokens > 0) {
+            const timestamp = Date.parse(entry.timestamp);
+            lastRequest = {
+              provider: entry.provider,
+              model: entry.model,
+              api: lastRequest?.provider === entry.provider && lastRequest.model === entry.model ? lastRequest.api : undefined,
+              endAt: Number.isFinite(timestamp) ? timestamp : 0,
+            };
+          }
+        }
         if (entry.kind !== "cache_warm" || !isUsage(entry.usage) || (onBranch && !onBranch.has(entry.id))) break;
         const anchor = ancestor(entry, rendersStandalone);
         if (!anchor) break;
@@ -310,9 +417,11 @@ export function collectTranscriptNotices(
         break;
       }
       case "compaction":
+        lastRequest = undefined;
         pushNotice(notices, entry.id, summaryCostNotice("compaction", entry.usage));
         break;
       case "branch_summary":
+        lastRequest = undefined;
         if (entry.summary) pushNotice(notices, entry.id, summaryCostNotice("branch_summary", entry.usage));
         break;
     }
@@ -353,6 +462,25 @@ export function collectLiveAssistantNotices(
     }
     const droppedNotice = reasoningDroppedNotice(dropped, previousDropped);
     if (droppedNotice) notices.push(droppedNotice);
+  }
+
+  // Cache-gap confirmation: derive it over the entries with this reply appended
+  // so the same rule that paints history fires live (pi announces message_end
+  // before writing the entry).
+  const existing = entries.find((entry) => entry.type === "message" && entry.message === message);
+  const liveId = "__live_cache_gap__";
+  const liveEntry = existing ?? ({
+    type: "message",
+    id: liveId,
+    parentId: branch.at(-1)?.id ?? null,
+    timestamp: typeof assistant.timestamp === "number" ? new Date(assistant.timestamp).toISOString() : new Date().toISOString(),
+    message,
+  } as SessionEntry);
+  const allEntries = existing ? entries : [...entries, liveEntry];
+  const resultId = existing ? existing.id : liveId;
+  const liveNotes = collectTranscriptNotices(allEntries, models, existing ? {} : { leafId: liveId });
+  for (const notice of liveNotes.get(resultId) ?? []) {
+    if (notice.kind === "cache_gap_result") notices.push(notice);
   }
   return notices;
 }
@@ -436,9 +564,12 @@ export function readNoticeSettings(cwd: string, agentDir: string = getAgentDir()
   };
 }
 
-/** The notices of `list` that `settings` shows. */
+/** The notices of `list` that `settings` shows; Pi Web's cache-gap reminders always show. */
 export function shownNotices(list: readonly TranscriptNotice[], settings: NoticeSettings): TranscriptNotice[] {
-  return list.filter((notice) => settings[NOTICE_SETTING_OF_KIND[notice.kind]]);
+  return list.filter((notice) => {
+    const key = NOTICE_SETTING_OF_KIND[notice.kind];
+    return key === undefined || settings[key];
+  });
 }
 
 /**
@@ -487,14 +618,13 @@ export function readSessionTranscriptNotices(options: {
 }): Map<string, TranscriptNotice[]> | undefined {
   if (!options.cwd) return undefined;
   const settings = readNoticeSettings(options.cwd);
-  if (!NOTICE_SETTING_KEYS.some((key) => settings[key])) return undefined;
   const all = collectTranscriptNotices(options.entries, withSessionPrices(options.entries, options.models), { leafId: options.leafId });
   const notices = new Map<string, TranscriptNotice[]>();
   for (const [entryId, list] of all) {
     const shown = shownNotices(list, settings);
     if (shown.length > 0) notices.set(entryId, shown);
   }
-  return notices;
+  return notices.size > 0 ? notices : undefined;
 }
 
 /** `context` with each message carrying the notices of its entry. */

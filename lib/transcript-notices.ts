@@ -7,6 +7,10 @@
 export type TranscriptNotice =
   /** An assistant response re-billed prompt tokens a cache should have served. */
   | { kind: "cache_miss"; missedTokens: number; missedCost: number; idleMinutes?: number; modelChanged?: boolean }
+  /** A prompt sent after an idle gap past the model's prompt-cache lifetime: the reply may miss the cache. */
+  | { kind: "cache_gap_warning"; idleMs: number; ttlMs: number; estimated: boolean }
+  /** The first reply after a warned prompt reported whether it actually read the cached prefix. */
+  | { kind: "cache_gap_result"; missed: boolean; cachedTokens: number; promptTokens: number }
   /** Billed prompt-cache warming outside model context (`usage` entry, `kind: "cache_warm"`). */
   | { kind: "cache_warm"; cost: number; note?: string }
   /** What a compaction or branch summary billed. */
@@ -33,8 +37,8 @@ export const DEFAULT_NOTICE_SETTINGS: Readonly<NoticeSettings> = {
   reasoningDrops: false,
 };
 
-/** The setting that shows each kind of notice. */
-export const NOTICE_SETTING_OF_KIND: Readonly<Record<TranscriptNotice["kind"], NoticeSettingKey>> = {
+/** The setting that shows each kind of notice; Pi Web's cache-gap reminders have none and always show. */
+export const NOTICE_SETTING_OF_KIND: Readonly<Partial<Record<TranscriptNotice["kind"], NoticeSettingKey>>> = {
   cache_miss: "cacheMisses",
   cache_warm: "cacheWarming",
   summary_cost: "compactionCosts",

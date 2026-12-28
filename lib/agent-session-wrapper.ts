@@ -865,8 +865,6 @@ export class AgentSessionWrapper {
     try {
       const manager = this.inner.sessionManager;
       const settings = readNoticeSettings(manager.getCwd());
-      // The only two kinds a reply carries.
-      if (!settings.cacheMisses && !settings.reasoningDrops) return event;
       const entries = manager.getEntries();
       const notices = shownNotices(collectLiveAssistantNotices(
         entries,

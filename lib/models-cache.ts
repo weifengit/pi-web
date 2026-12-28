@@ -1,6 +1,15 @@
 export interface ModelsData {
   models: Record<string, string>;
-  modelList: { id: string; name: string; provider: string; providerName: string; input?: string[] }[];
+  modelList: {
+    id: string;
+    name: string;
+    provider: string;
+    providerName: string;
+    input?: string[];
+    /** Resolved prompt-cache lifetime the reminder uses; estimated when the provider has no known value. */
+    cacheTtlMs?: number;
+    cacheTtlEstimated?: boolean;
+  }[];
   defaultModel: { provider: string; modelId: string } | null;
   /** Resolved thinking level a new session starts with when the user has not picked one. */
   defaultThinkingLevel: string | null;

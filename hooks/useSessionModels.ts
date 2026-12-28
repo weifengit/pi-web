@@ -32,7 +32,14 @@ function asConcreteThinkingLevel(value?: string | null): ConcreteThinkingLevel |
 }
 
 export type SelectedModel = { provider: string; modelId: string };
-export type ModelEntry = { id: string; name: string; provider: string; providerName: string };
+export type ModelEntry = {
+  id: string;
+  name: string;
+  provider: string;
+  providerName: string;
+  cacheTtlMs?: number;
+  cacheTtlEstimated?: boolean;
+};
 export type ModelsResponse = {
   models: Record<string, string>;
   modelList?: ModelEntry[];

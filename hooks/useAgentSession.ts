@@ -56,7 +56,8 @@ import { extensionErrorMessage } from "@/lib/startup-issues";
 import { bareMcpOpensSettings } from "@/lib/mcp-command";
 import { copyText } from "@/lib/clipboard";
 import type { SettingsSection } from "@/lib/settings-navigation";
-import { withTranscriptNotices } from "@/lib/transcript-notices";
+import { getTranscriptNotices, withTranscriptNotices } from "@/lib/transcript-notices";
+import { cacheGapWarningNotice, lastAssistantRequestFromMessages, promptCacheTtlForModel } from "@/lib/cache-reminder";
 import { applyToolClockEvent, endedToolClocks, NO_TOOL_CLOCKS, withoutToolClock, type ToolClocks } from "@/lib/tool-clock";
 import {
   createStreamingStore,
@@ -1795,7 +1796,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
             if (optimisticKey && last?.role === "user" && userMessageKey(last) === optimisticKey) {
               return optimisticKey === deliveredKey
                 ? prev
-                : [...prev.slice(0, -1), delivered];
+                : [...prev.slice(0, -1), withTranscriptNotices(delivered, getTranscriptNotices(last))];
             }
             return [...prev, delivered];
           });
@@ -2027,10 +2028,22 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     const savedViewIds = entryIdsRef.current;
     const lastEntryIdAtSend = savedViewIds.at(-1) ?? null;
     const sameTextAfterSend = countUserMessages(messagesRef.current.slice(savedViewIds.length), userKey);
-    messagesRef.current = [...messagesRef.current, userMsg];
-    setMessages((prev) => [...prev, userMsg]);
+    // The transcript carries the same pre-send cache reminder the composer shows.
+    let sentUserMsg: AgentMessage = userMsg;
+    if (!isSlashCommandPrompt && displayModel) {
+      const lastRequest = lastAssistantRequestFromMessages(messagesRef.current);
+      const warning = cacheGapWarningNotice(
+        lastRequest,
+        displayModel,
+        promptCacheTtlForModel(displayModel, modelList, allModelList),
+        userMsg.timestamp as number,
+      );
+      if (warning) sentUserMsg = withTranscriptNotices(userMsg, [warning]);
+    }
+    messagesRef.current = [...messagesRef.current, sentUserMsg];
+    setMessages((prev) => [...prev, sentUserMsg]);
     optimisticUserMessageKeyRef.current = userKey;
-    optimisticUserMessageRef.current = userMsg;
+    optimisticUserMessageRef.current = sentUserMsg;
     promptRunIdRef.current = promptRunId;
     agentRunningRef.current = true;
     setAgentRunning(true);
@@ -2042,9 +2055,9 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
     // sent message yet: the queue rows show it, and the transcript shows it when
     // the flush delivers it. Drop the optimistic bubble for it.
     const dropOptimisticUserMessage = () => {
-      messagesRef.current = withoutMessage(messagesRef.current, userMsg);
+      messagesRef.current = withoutMessage(messagesRef.current, sentUserMsg);
       setMessages((prev) => {
-        const index = prev.lastIndexOf(userMsg);
+        const index = prev.lastIndexOf(sentUserMsg);
         return index === -1 ? prev : [...prev.slice(0, index), ...prev.slice(index + 1)];
       });
       optimisticUserMessageKeyRef.current = null;
@@ -2130,8 +2143,8 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
         return;
       }
       rpcPromptPendingRef.current = false;
-      messagesRef.current = withoutMessage(messagesRef.current, userMsg);
-      setMessages((prev) => withoutMessage(prev, userMsg));
+      messagesRef.current = withoutMessage(messagesRef.current, sentUserMsg);
+      setMessages((prev) => withoutMessage(prev, sentUserMsg));
       // A folder that no longer exists never reached the model: the composer's
       // banner names it (translated) instead of the server's English notice.
       if (e instanceof AgentCommandError && e.missingCwd) setPromptMissingCwd(e.missingCwd);
@@ -2156,7 +2169,7 @@ export function useAgentSession(opts: UseAgentSessionOptions) {
       setAgentPhase(null);
       dispatch({ type: "end" });
     }
-  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatch, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent]);
+  }, [isNew, newSessionCwd, newSessionModel, session, ensureNewSession, ensureEventsConnected, promoteNewSession, waitForPromptSettlement, addNotice, releaseUnconfirmedSend, cancelEventStreamGrace, closeEvents, composerDraftKey, dispatch, reconcileAgentState, restoreSubmission, editEntryId, setEdit, translate, setPendingModel, onPromptSent, displayModel, modelList, allModelList]);
 
   const executeBash = useCallback(async (command: string, excludeFromContext: boolean) => {
     if (bashRunningRef.current) return;

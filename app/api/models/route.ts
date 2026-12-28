@@ -13,6 +13,7 @@ import { orderSelectorModels, resolveVisibleModels, selectInitialModelScope } fr
 import { getAllowedFileRoots, isExistingFilePathAllowed } from "@/lib/file-access";
 import { createSettingsManagerForCwd, getModelRuntimeForCwd } from "@/lib/model-runtime";
 import { providerDisplayNames, withDeferredProviderModels } from "@/lib/deferred-provider-models";
+import { resolvePromptCacheTtl } from "@/lib/cache-reminder";
 import { inferRemovedWorktree } from "@/lib/worktree";
 import { cwdMissingBody } from "@/lib/missing-cwd";
 
@@ -39,15 +40,20 @@ async function loadModels(cwd: string, scopeAll = false): Promise<ModelsData> {
     scopeAll ? undefined : settings.getEnabledModels(),
   );
   const { visible, thinkingLevelPins, warnings } = scope;
-  modelList = orderSelectorModels(scope).map((m) => ({
-    id: m.id,
-    name: m.name,
-    provider: m.provider,
-    // The selector groups by provider id, but labels the group with its display
-    // name; models.json providers get theirs from `name` too.
-    providerName: providerNames.get(m.provider) ?? m.provider,
-    input: m.input,
-  }));
+  modelList = orderSelectorModels(scope).map((m) => {
+    const cacheTtl = resolvePromptCacheTtl(m);
+    return {
+      id: m.id,
+      name: m.name,
+      provider: m.provider,
+      // The selector groups by provider id, but labels the group with its display
+      // name; models.json providers get theirs from `name` too.
+      providerName: providerNames.get(m.provider) ?? m.provider,
+      input: m.input,
+      cacheTtlMs: cacheTtl.ttlMs,
+      cacheTtlEstimated: cacheTtl.estimated,
+    };
+  });
   for (const m of visible) {
     const key = `${m.provider}:${m.id}`;
     nameMap.set(key, m.name);

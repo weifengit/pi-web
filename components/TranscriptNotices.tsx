@@ -19,6 +19,31 @@ function costSuffix(t: Translate, cost: number): string {
   return formatted ? t("transcriptNotice.costSuffix", { cost: formatted }) : "";
 }
 
+/** A span of idle time in the locale's units, rounded to the nearest minute. */
+function cacheSpanText(t: Translate, ms: number): string {
+  const totalMinutes = Math.max(1, Math.round(ms / 60_000));
+  if (totalMinutes < 60) return t("cacheSpan.minutes", { count: totalMinutes });
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  if (hours < 24) {
+    return minutes > 0
+      ? t("cacheSpan.hoursMinutes", { hours, minutes })
+      : t("cacheSpan.hours", { count: hours });
+  }
+  const days = Math.floor(hours / 24);
+  const remainingHours = hours % 24;
+  return remainingHours > 0
+    ? t("cacheSpan.daysHours", { days, hours: remainingHours })
+    : t("cacheSpan.days", { count: days });
+}
+
+function cachePercent(cachedTokens: number, promptTokens: number): string {
+  if (promptTokens <= 0) return "0";
+  const percent = (cachedTokens / promptTokens) * 100;
+  if (percent >= 99.95) return "100";
+  return percent.toFixed(1).replace(/\.0$/, "");
+}
+
 export function transcriptNoticeText(t: Translate, notice: TranscriptNotice): string {
   switch (notice.kind) {
     case "cache_miss": {
@@ -26,6 +51,19 @@ export function transcriptNoticeText(t: Translate, notice: TranscriptNotice): st
       if (notice.modelChanged) return t("transcriptNotice.cacheMissModelSwitch", params);
       if (notice.idleMinutes !== undefined) return t("transcriptNotice.cacheMissIdle", { ...params, minutes: notice.idleMinutes });
       return t("transcriptNotice.cacheMiss", params);
+    }
+    case "cache_gap_warning":
+      return t(notice.estimated ? "transcriptNotice.cacheGapWarningEstimated" : "transcriptNotice.cacheGapWarning", {
+        idle: cacheSpanText(t, notice.idleMs),
+        ttl: cacheSpanText(t, notice.ttlMs),
+      });
+    case "cache_gap_result": {
+      if (notice.missed) return t("transcriptNotice.cacheGapMissed", { total: formatNoticeTokens(notice.promptTokens) });
+      return t("transcriptNotice.cacheGapHit", {
+        percent: cachePercent(notice.cachedTokens, notice.promptTokens),
+        cached: formatNoticeTokens(notice.cachedTokens),
+        total: formatNoticeTokens(notice.promptTokens),
+      });
     }
     case "cache_warm":
       return t("transcriptNotice.cacheWarmed", {
@@ -65,7 +103,7 @@ export const TranscriptNoticeLines = memo(function TranscriptNoticeLines({ notic
   return (
     <div className="transcript-notices" style={{ display: "flex", flexDirection: "column", gap: 2, margin: "-6px 0 12px" }}>
       {shown.map((notice, index) => {
-        const warning = notice.kind !== "cache_warm";
+        const warning = notice.kind === "cache_gap_result" ? notice.missed : notice.kind !== "cache_warm";
         return (
           <div
             key={index}

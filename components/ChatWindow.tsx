@@ -81,6 +81,7 @@ import type { ToolEntry } from "@/lib/tool-presets";
 import { buildContextBreakdown } from "@/lib/context-breakdown";
 import type { ModelsSettingsTarget, SettingsSection } from "@/lib/settings-navigation";
 import { getTranscriptNotices, summarizeCacheMisses, type CacheMissSummary } from "@/lib/transcript-notices";
+import { lastAssistantRequestFromMessages, promptCacheTtlForModel, type CacheGapHint } from "@/lib/cache-reminder";
 import { cacheMissSummaryText, TRANSCRIPT_NOTICE_WARNING_COLOR, TranscriptNoticeLines } from "@/components/TranscriptNotices";
 import { findChatScrollAnchor, type ChatScrollPosition } from "@/lib/chat-scroll-position";
 import { claimDoneChime, DONE_CHIME_SAME_EVENT_MS } from "@/lib/done-chime";
@@ -1158,6 +1159,19 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
   }, []);
   useLayoutEffect(updatePromptAnchor, [isStreaming, hasStreamingContent, updatePromptAnchor]);
 
+  // Pre-send cache reminder: the last finished reply of the same model and how
+  // long its prompt cache likely lives. ChatInput shows it once a draft is typed.
+  const cacheGapHint = useMemo<CacheGapHint | null>(() => {
+    if (!displayModelValue || agentRunning) return null;
+    const lastRequest = lastAssistantRequestFromMessages(messages);
+    if (!lastRequest || lastRequest.provider !== displayModelValue.provider || lastRequest.model !== displayModelValue.modelId) return null;
+    return {
+      lastRequest,
+      target: displayModelValue,
+      ttl: promptCacheTtlForModel(displayModelValue, modelList, allModelList),
+    };
+  }, [displayModelValue, agentRunning, messages, modelList, allModelList]);
+
   const availableThinkingLevels = displayModelValue
     ? (modelThinkingLevels[`${displayModelValue.provider}:${displayModelValue.modelId}`] ?? null)
     : null;
@@ -1184,6 +1198,7 @@ export function ChatWindow({ session, searchTarget, onSearchTargetHandled, initi
       modelNames={modelNames}
       modelList={modelList}
       modelError={modelError}
+      cacheGap={cacheGapHint}
       missingCwd={missingCwd}
       onForkMissingCwd={canForkMissingCwd ? openForkPicker : undefined}
       modelScopeWarnings={modelScopeWarnings}

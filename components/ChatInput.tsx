@@ -46,6 +46,8 @@ import { formatShortRelativeTime } from "@/lib/i18n/format";
 import { getMarkdownListContinuation, getMarkdownListIndentEdit } from "@/lib/markdown-list-continuation";
 import { quoteSeparator } from "@/lib/quoted-selection";
 import { formatCompactCount } from "@/lib/session-stats-format";
+import { cacheGapWarningNotice, type CacheGapHint } from "@/lib/cache-reminder";
+import { TRANSCRIPT_NOTICE_WARNING_COLOR, transcriptNoticeText } from "./TranscriptNotices";
 import { FolderIcon, getFileIcon } from "./FileIcons";
 import { ImagePreview } from "./ImagePreview";
 import { DismissButton } from "./DismissButton";
@@ -123,6 +125,8 @@ interface Props {
   modelNames?: Record<string, string>;
   modelList?: { id: string; name: string; provider: string; providerName?: string; input?: string[] }[];
   modelError?: string | null;
+  /** Last finished reply and cache lifetime for the composer's pre-send reminder. */
+  cacheGap?: CacheGapHint | null;
   /** The session's folder, when it no longer exists (moved or renamed): said instead of a model error (#1422). */
   missingCwd?: string | null;
   /** Fork the session into another folder: offered while `missingCwd` is shown and the session can be forked. */
@@ -481,7 +485,7 @@ function paletteCardStyle(active: boolean): React.CSSProperties {
 // Memoized: its props hold still while a reply streams or a tool runs, and the
 // chat around it re-renders through both.
 export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatInput({
-  onSend, onAbort, onScrollTranscript, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
+  onSend, onAbort, onScrollTranscript, onSteer, onSideChat, onFollowUp, isStreaming, model, isAutoModelSelection, modelNames, modelList, modelError, cacheGap, missingCwd, onForkMissingCwd, modelScopeWarnings, allModelList, onLoadAllModels, onModelChange, modelSwitching,
   defaultModel, onSetDefaultModel,
   onCompact, onAbortCompaction, isCompacting, compactError, onDismissCompactError, compactResult, sessionStats, contextUsage, contextBreakdown, sessionStatsOpen, onSessionStatsPanelToggle, onSessionStatsPanelClose, toolPreset, onToolPresetChange,
   thinkingLevel, isAutoThinkingSelection = false, onThinkingLevelChange, availableThinkingLevels, thinkingLevelMap,
@@ -1891,7 +1895,22 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
     if (!isMobile) setControlsMenuOpen(false);
   }, [isMobile]);
 
-
+  // Re-evaluate the pre-send reminder while a draft waits past the cache lifetime.
+  // The clock lives in state (read in an effect, not during render) and ticks every 30s.
+  const [cacheGapNow, setCacheGapNow] = useState<number | null>(null);
+  const cacheGapProbeActive = Boolean(cacheGap) && !isStreaming && (value.trim().length > 0 || attachedImages.length > 0);
+  useEffect(() => {
+    if (!cacheGapProbeActive) {
+      setCacheGapNow(null);
+      return;
+    }
+    setCacheGapNow(Date.now());
+    const timer = setInterval(() => setCacheGapNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, [cacheGapProbeActive]);
+  const cacheGapWarning = cacheGap && cacheGapProbeActive && cacheGapNow !== null && !bashMode && !value.trim().startsWith("/")
+    ? cacheGapWarningNotice(cacheGap.lastRequest, cacheGap.target, cacheGap.ttl, cacheGapNow)
+    : undefined;
 
   return (
     <fieldset
@@ -1928,6 +1947,31 @@ export const ChatInput = memo(forwardRef<ChatInputHandle, Props>(function ChatIn
         <MissingCwdBanner cwd={missingCwd} onFork={onForkMissingCwd} />
         <ModelErrorBanner error={modelError} />
         <ModelScopeWarningBanner warnings={modelScopeWarnings} />
+        {cacheGapWarning && (
+          <div
+            role="status"
+            style={{
+              marginBottom: 8,
+              padding: "5px 10px",
+              background: "rgba(234,179,8,0.08)",
+              border: "1px solid rgba(234,179,8,0.25)",
+              borderRadius: 6,
+              fontSize: 12,
+              lineHeight: 1.5,
+              color: TRANSCRIPT_NOTICE_WARNING_COLOR,
+              display: "flex",
+              alignItems: "flex-start",
+              gap: 6,
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, marginTop: 3 }}>
+              <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+              <line x1="12" y1="9" x2="12" y2="13" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <span>{transcriptNoticeText(t, cacheGapWarning)}</span>
+          </div>
+        )}
         {showImageUnsupportedWarning && (() => {
           const entry = modelList?.find((m) => m.provider === model?.provider && m.id === model?.modelId);
           return (
