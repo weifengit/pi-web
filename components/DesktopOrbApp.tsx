@@ -6,6 +6,7 @@ import type { ChatInputHandle } from "./ChatInput";
 import { FloatingSmallChatContext } from "./floating-chat-context";
 import { clearDraft } from "@/lib/draft-store";
 import { replayOutsidePress } from "@/lib/preview-popup-dismiss";
+import { ORB_COLLAPSED_EVENT } from "@/lib/desktop-orb-events";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
 import { useTheme } from "@/hooks/useTheme";
@@ -17,7 +18,7 @@ const ORB_SESSION_KEY = "pi-web:desktop-orb-session";
 const ORB_CWD_KEY = "pi-web:desktop-orb-cwd";
 const REFRESH_RUNNING_MS = 2500;
 const HOVER_EXPAND_DELAY_MS = 2000;
-const AUTO_COLLAPSE_DELAY_MS = 3000;
+const AUTO_COLLAPSE_DELAY_MS = 2000;
 const DRAG_THRESHOLD = 4;
 
 interface BridgeState {
@@ -129,6 +130,7 @@ const ORB_CSS = `
 html, body { background: transparent !important; }
 body { overflow: hidden !important; }
 body[data-orb-collapsed="true"] > :not([data-desktop-orb-root]):not(.orb-tooltip-layer) { display: none !important; }
+body[data-orb-collapsed="true"] .composer-stats-popover { display: none !important; }
 [data-desktop-orb-root] {
   position: fixed; inset: 0; box-sizing: border-box;
   color: var(--text); font-family: var(--font-ui); font-weight: var(--font-ui-weight);
@@ -501,7 +503,10 @@ export function DesktopOrbApp() {
   // their own dismiss handlers close them.
   useLayoutEffect(() => {
     document.body.dataset.orbCollapsed = orb.expanded ? "false" : "true";
-    if (!orb.expanded) replayOutsidePress(document);
+    if (!orb.expanded) {
+      replayOutsidePress(document);
+      document.dispatchEvent(new Event(ORB_COLLAPSED_EVENT));
+    }
     return () => {
       delete document.body.dataset.orbCollapsed;
     };
@@ -570,18 +575,19 @@ export function DesktopOrbApp() {
     }
   };
 
-  // Leaving the orb collapses after a grace period rather than at once: the
-  // pointer is often already outside after the window resizes (large -> small),
-  // and the user needs time to move back in or finish reading.
-  const scheduleAutoCollapse = (delay = AUTO_COLLAPSE_DELAY_MS) => {
+  // Leaving the orb collapses after 2s; the pointer is often already outside
+  // after the window resizes (large -> small) or the user needs time to move
+  // back in. `evenIfHovered` is for the large -> small toggle: its own 2s
+  // countdown collapses even while the cursor still sits on the shrunken panel.
+  const scheduleAutoCollapse = (options: { evenIfHovered?: boolean } = {}) => {
     clearCollapseTimer();
     collapseTimerRef.current = window.setTimeout(() => {
       collapseTimerRef.current = null;
       if (!api || !orbRef.current.expanded || orbRef.current.pinned || draggingRef.current) return;
       const root = document.querySelector<HTMLElement>("[data-desktop-orb-root]");
-      if (root?.matches(":hover")) return;
+      if (!options.evenIfHovered && root?.matches(":hover")) return;
       requestHover(false);
-    }, delay);
+    }, AUTO_COLLAPSE_DELAY_MS);
   };
 
   const onBallPointerEnter = (event: ReactPointerEvent<HTMLButtonElement>) => {
@@ -695,9 +701,9 @@ export function DesktopOrbApp() {
     const nextLarge = !orb.large;
     void api.setLarge(nextLarge).then((next) => {
       applyState(next);
-      // Restoring to the small panel shrinks the window under the cursor; give
-      // the user a few seconds before the normal leave-collapse applies.
-      if (!nextLarge && next && !next.pinned) scheduleAutoCollapse();
+      // Restoring to the small panel collapses back to the ball after the same
+      // 2s, even if the cursor is still on the shrunken panel.
+      if (!nextLarge && next && !next.pinned) scheduleAutoCollapse({ evenIfHovered: true });
     }).catch(() => {});
   };
 

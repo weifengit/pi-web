@@ -12,6 +12,7 @@ import { assessSessionHealth } from "@/lib/session-health";
 import { estimateSessionCost, formatSessionCost } from "@/lib/session-cost";
 import { cacheHitRatePercent, formatCompactCount, formatCostShort } from "@/lib/session-stats-format";
 import { SessionUsagePanel } from "./SessionUsagePanel";
+import { ORB_COLLAPSED_EVENT } from "@/lib/desktop-orb-events";
 
 interface Props {
   stats: SessionStatsInfo | null;
@@ -106,11 +107,17 @@ export function ComposerStats({ stats, contextUsage, contextBreakdown = null, op
       event.stopPropagation();
       onClose();
     };
+    // Collapsing the desktop orb hides the 72px window's contents and closes
+    // overlays; close the stats popover explicitly so it cannot stay open (or
+    // be re-portaled to body) and cover the ball.
+    const onOrbCollapsed = () => onClose();
     document.addEventListener("pointerdown", onPointerDown, true);
     document.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener(ORB_COLLAPSED_EVENT, onOrbCollapsed);
     return () => {
       document.removeEventListener("pointerdown", onPointerDown, true);
       document.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener(ORB_COLLAPSED_EVENT, onOrbCollapsed);
     };
   }, [open, onClose]);
 

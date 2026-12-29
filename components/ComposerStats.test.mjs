@@ -136,3 +136,10 @@ test("a center preview renders the project UI in the middle and turns the chat i
   assert.doesNotMatch(rightPanel, /<PreviewPanel/);
   assert.match(shell, /setActivePreviewId\(\(cur\) => cur === tabId \? remaining\.at\(-1\)\?\.id \?\? null : cur\)/);
 });
+
+test("the stats popover closes when the desktop orb collapses into its ball", () => {
+  assert.match(statsSource, /import \{ ORB_COLLAPSED_EVENT \} from "@\/lib\/desktop-orb-events";/);
+  assert.match(statsSource, /const onOrbCollapsed = \(\) => onClose\(\);/);
+  assert.match(statsSource, /document\.addEventListener\(ORB_COLLAPSED_EVENT, onOrbCollapsed\);/);
+  assert.match(statsSource, /document\.removeEventListener\(ORB_COLLAPSED_EVENT, onOrbCollapsed\);/);
+});
