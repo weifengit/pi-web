@@ -1,6 +1,6 @@
 {
   "name": "@weifengit/pi-web",
-  "version": "0.26.1",
+  "version": "0.26.2",
   "description": "Unofficial modified fork of Pi Web, a Web UI for the pi coding agent",
   "homepage": "https://github.com/weifengit/pi-web#readme",
   "repository": {
