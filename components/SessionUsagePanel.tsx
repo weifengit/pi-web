@@ -38,21 +38,27 @@ interface UsageMetric {
   level?: number;
   /** Peak/off-peak split, drawn as two differently weighted parts. */
   split?: { peak: string; offPeak: string };
-  /** 0-100 meter drawn under the value (context usage, cache hit rate). */
+  /** 0-100 meter drawn along the card's bottom edge (out of flow). */
   meterPercent?: number | null;
-  /** Meter origin: 0 by default; cache hit rate starts at 70 so the upper bands get more room. */
+  /** Meter origin: 0 by default; cache hit rate starts at 90 so the upper bands get more room. */
   meterMin?: number;
   /** Band boundaries drawn as ticks on the meter. */
   ticks?: readonly number[];
+  /** Bottom-edge composition strip segments (width %, opacity). */
+  strip?: readonly { width: number; alpha: number }[];
+  /** Faint corner glyph for a card without a strip or meter. */
+  glyph?: "rate";
 }
 
 /** Context occupancy bands: 0–30–50–60–70–75–90–. Warning starts at 75, danger at 90. */
 const CONTEXT_USAGE_TICKS = [30, 50, 60, 70, 75, 90] as const;
-/** Cache hit rate bands: 0–70–90–95–97–98–99–. */
-const CACHE_HIT_TICKS = [70, 90, 95, 97, 98, 99] as const;
-/** The cache-hit meter starts at 70%: everything below sits at the origin, 70–100 fills the bar. */
-const CACHE_HIT_METER_MIN = 70;
+/** Cache hit rate bands: 0–90–95–97–98–99– (the meter emphasises the top 10%). */
+const CACHE_HIT_TICKS = [90, 95, 97, 98, 99] as const;
+/** The cache-hit meter starts at 90%: everything below sits at the origin, 90–100 fills the bar. */
+const CACHE_HIT_METER_MIN = 90;
 const METER_MAX = 100;
+/** Opacity steps for stacked composition strips, main part first. */
+const STRIP_ALPHAS = [1, 0.62, 0.4, 0.26] as const;
 
 /** Where `value` sits on the meter, as a 0-100 percentage above `min`. */
 function meterPosition(value: number, min = 0): number {
@@ -268,28 +274,53 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   });
 
   const metrics: UsageMetric[] = [];
-  if (totalCost) metrics.push({ key: "total", label: t("session.totalCost"), value: totalCost, tone: "primary" });
+  const costStrip = estimate?.lines
+    .filter((line) => (line.costShare ?? 0) > 0)
+    .map((line, index) => ({ width: line.costShare ?? 0, alpha: STRIP_ALPHAS[index] ?? 0.18 }));
+  if (totalCost) metrics.push({ key: "total", label: t("session.totalCost"), value: totalCost, tone: "primary", strip: costStrip });
   if (estimate) {
     if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
       const peak = costCell(estimate.peakCost);
       const offPeak = costCell(estimate.offPeakCost);
+      const peakTotal = (estimate.peakCost ?? 0) + (estimate.offPeakCost ?? 0);
+      const strip = peakTotal > 0
+        ? [
+            ...(estimate.peakCost ? [{ width: (estimate.peakCost / peakTotal) * 100, alpha: 1 }] : []),
+            ...(estimate.offPeakCost ? [{ width: (estimate.offPeakCost / peakTotal) * 100, alpha: 0.32 }] : []),
+          ]
+        : undefined;
       metrics.push({
         key: "peak-offpeak",
         label: t("session.costPeakOffPeak"),
         value: `${peak} / ${offPeak}`,
         split: { peak, offPeak },
+        strip,
       });
     } else if (totalCost) {
       metrics.push({ key: "peak", label: t(estimate.source === "official" ? "session.costPeak" : "session.cost"), value: totalCost });
     }
     if (estimate.costPerMillion !== null) {
       const perM = formatCostPerMillion(estimate.costPerMillion, currency);
-      if (perM) metrics.push({ key: "per-million", label: t("session.costPerMillion"), value: perM, tone: "accent" });
+      if (perM) metrics.push({ key: "per-million", label: t("session.costPerMillion"), value: perM, tone: "accent", glyph: "rate" });
     }
   } else if (stats.cost > 0) {
     metrics.push({ key: "cost", label: t("session.cost"), value: `$${stats.cost.toFixed(4)}` });
   }
-  if (totalTokens > 0) metrics.push({ key: "billed-tokens", label: t("session.billedTokens"), value: totalTokens.toLocaleString(locale) });
+  if (totalTokens > 0) {
+    const tokenParts: Array<[number, keyof typeof tokens]> = [
+      [tokens.input, "input"],
+      [tokens.cacheRead, "cacheRead"],
+      [tokens.output, "output"],
+      [tokens.cacheWrite, "cacheWrite"],
+    ];
+    const strip = tokenParts
+      .filter(([count]) => count > 0)
+      .map(([count, key]) => {
+        const index = tokenParts.findIndex(([, entry]) => entry === key);
+        return { width: (count / totalTokens) * 100, alpha: STRIP_ALPHAS[index] ?? 0.18 };
+      });
+    metrics.push({ key: "billed-tokens", label: t("session.billedTokens"), value: totalTokens.toLocaleString(locale), strip });
+  }
   if (context?.contextWindow) {
     const percent = context.percent;
     const band = contextUsageBand(percent);
@@ -635,11 +666,18 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
                   </span>
                 );
               })()}
-              {metric.meterMin !== undefined && metric.meterMin > 0 && (
-                <span className="session-usage-metric-meter-scale" aria-hidden="true">
-                  <span>{metric.meterMin}%</span>
-                  <span>{METER_MAX}%</span>
+              {metric.strip && metric.strip.length > 0 && (
+                <span className="session-usage-metric-strip" aria-hidden="true">
+                  {metric.strip.map((segment, index) => (
+                    <i key={index} style={{ width: `${segment.width}%`, opacity: segment.alpha }} />
+                  ))}
                 </span>
+              )}
+              {metric.glyph === "rate" && (
+                <svg className="session-usage-metric-glyph" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3 12.5V5a2 2 0 0 1 2-2h7.5l8.5 8.5-9.5 9.5z" />
+                  <circle cx="7.5" cy="7.5" r="1.4" />
+                </svg>
               )}
             </div>
           ))}

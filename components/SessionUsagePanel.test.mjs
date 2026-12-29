@@ -59,12 +59,14 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.doesNotMatch(html, /Switch recommended/);
   assert.match(html, /<span class="session-usage-metric-label">Peak cost<\/span><b>¥5\.41<\/b>/);
   assert.equal(html.match(/class="session-usage-metric is-/g)?.length, 6);
-  assert.match(html, /<div class="session-usage-metric is-total is-primary"><span class="session-usage-metric-label">Total cost<\/span><b>¥5\.41<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric is-total is-primary"><span class="session-usage-metric-label">Total cost<\/span><b>¥5\.41<\/b><span class="session-usage-metric-strip"/);
   assert.match(html, /<div class="session-usage-metric is-cache-hit is-success is-level-5"><span class="session-usage-metric-label">Avg cache hit rate<\/span><b>98\.3%<\/b><span class="session-usage-metric-meter"/);
-  assert.match(html, /<div class="session-usage-metric is-billed-tokens"><span class="session-usage-metric-label">Billed tokens<\/span><b>51,710,165<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric is-billed-tokens"><span class="session-usage-metric-label">Billed tokens<\/span><b>51,710,165<\/b><span class="session-usage-metric-strip"/);
   const labels = [...html.matchAll(/class="session-usage-metric-label">([^<]+)</g)].map((match) => match[1]);
   assert.deepEqual(labels, ["Total cost", "Peak cost", "Cost per M tokens", "Billed tokens", "Context", "Avg cache hit rate"], "cost cards lead, then usage, then cache");
   assert.match(html, /class="session-usage-metric-meter"/);
+  assert.match(html, /class="session-usage-metric-strip"/);
+  assert.match(html, /class="session-usage-metric-glyph"/);
   assert.doesNotMatch(html, /<span class="session-usage-metric-label">Uncached input share/);
   assert.doesNotMatch(html, /<span class="session-usage-metric-label">Output share/);
   assert.doesNotMatch(html, /session-usage-rate-row/);
@@ -305,17 +307,17 @@ test("context occupancy and cache hit rate step through their bands", () => {
   }
   const gauges = renderMetric(72, 97.5);
   assert.ok(gauges.includes('<i style="width:72%"></i>'));
-  assert.ok(gauges.includes('<i style="width:91.67%"></i>'), "cache hit meter starts at 70%: 97.5 maps to 91.67% of the bar");
+  assert.ok(gauges.includes('<i style="width:75%"></i>'), "cache hit meter starts at 90%: 97.5 maps to 75% of the bar");
   for (const tick of [30, 50, 60, 70, 75, 90]) {
     assert.ok(gauges.includes(`<em style="left:${tick}%"></em>`), `context tick at ${tick}%`);
   }
-  // Cache ticks sit on the 70–100 scale: 90→66.67, 95→83.33, 97→90, 98→93.33, 99→96.67.
-  for (const tick of [66.67, 83.33, 90, 93.33, 96.67]) {
+  // Cache ticks sit on the 90–100 scale: 95→50, 97→70, 98→80, 99→90.
+  for (const tick of [50, 70, 80, 90]) {
     assert.ok(gauges.includes(`<em style="left:${tick}%"></em>`), `cache tick at ${tick}%`);
   }
-  assert.ok(gauges.includes('<span>70%</span><span>100%</span>'), "the cache-hit meter names its floor and ceiling");
+  assert.ok(!gauges.includes("session-usage-metric-meter-scale"), "no floor/ceiling captions take card height");
   const low = renderMetric(40, 50);
-  assert.ok(low.includes('<i style="width:0%"></i>'), "below 70% sits at the cache-hit meter's origin");
+  assert.ok(low.includes('<i style="width:0%"></i>'), "below 90% sits at the cache-hit meter's origin");
 });
 
 test("a fresh session is scored from its first turn, including cache and unit cost", () => {
