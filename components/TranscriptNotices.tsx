@@ -95,6 +95,33 @@ export function cacheMissSummaryText(t: Translate, summary: CacheMissSummary): s
   return t(summary.count === 1 ? "transcriptNotice.foldCacheMiss" : "transcriptNotice.foldCacheMisses", params);
 }
 
+/**
+ * Pi Web's own cache-gap reminders read as a banner, the same shape as the composer's
+ * pre-send line: the warning and a confirmed miss in the warning color, a confirmed hit
+ * in the success color. Pi's own notices stay plain lines.
+ */
+function cacheGapBanner(notice: TranscriptNotice): { rgb: string; color: string; hit: boolean } | undefined {
+  if (notice.kind === "cache_gap_warning") return { rgb: "234,179,8", color: TRANSCRIPT_NOTICE_WARNING_COLOR, hit: false };
+  if (notice.kind !== "cache_gap_result") return undefined;
+  if (notice.missed) return { rgb: "234,179,8", color: TRANSCRIPT_NOTICE_WARNING_COLOR, hit: false };
+  return { rgb: "34,197,94", color: "var(--success)", hit: true };
+}
+
+const WARNING_ICON = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }}>
+    <path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z" />
+    <line x1="12" y1="9" x2="12" y2="13" />
+    <line x1="12" y1="17" x2="12.01" y2="17" />
+  </svg>
+);
+
+const HIT_ICON = (
+  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M8 12.5l2.8 2.8L16 9.5" />
+  </svg>
+);
+
 /** One line per notice, under the message they follow. A compaction's cost is drawn in its card. */
 export const TranscriptNoticeLines = memo(function TranscriptNoticeLines({ notices }: { notices: readonly TranscriptNotice[] }) {
   const { t } = useI18n();
@@ -103,7 +130,32 @@ export const TranscriptNoticeLines = memo(function TranscriptNoticeLines({ notic
   return (
     <div className="transcript-notices" style={{ display: "flex", flexDirection: "column", gap: 2, margin: "-6px 0 12px" }}>
       {shown.map((notice, index) => {
-        const warning = notice.kind === "cache_gap_result" ? notice.missed : notice.kind !== "cache_warm";
+        const banner = cacheGapBanner(notice);
+        if (banner) {
+          return (
+            <div
+              key={index}
+              style={{
+                display: "flex",
+                alignItems: "flex-start",
+                gap: 8,
+                padding: "7px 10px",
+                borderRadius: 8,
+                border: `1px solid rgba(${banner.rgb},0.45)`,
+                background: `rgba(${banner.rgb},0.1)`,
+                color: banner.color,
+                fontSize: "calc(13px + var(--chat-font-size-offset, 0px))",
+                fontWeight: 600,
+                lineHeight: 1.5,
+                overflowWrap: "anywhere",
+              }}
+            >
+              {banner.hit ? HIT_ICON : WARNING_ICON}
+              <span>{transcriptNoticeText(t, notice)}</span>
+            </div>
+          );
+        }
+        const warning = notice.kind !== "cache_warm";
         return (
           <div
             key={index}
