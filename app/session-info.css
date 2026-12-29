@@ -934,22 +934,46 @@
   right: 0;
   bottom: 0;
   display: block;
-  height: 3px;
-  background: color-mix(in srgb, var(--border) 55%, transparent);
+  height: 4px;
+  background: color-mix(in srgb, var(--border) 60%, transparent);
   overflow: hidden;
   pointer-events: none;
 }
 
 .session-usage-metric-meter i {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
+  inset: 0;
   display: block;
-  min-width: 2px;
-  border-radius: 0 999px 999px 0;
-  background: linear-gradient(90deg, color-mix(in srgb, var(--metric-tone, var(--accent)) 55%, transparent), var(--metric-tone, var(--accent)));
-  box-shadow: 0 0 6px color-mix(in srgb, var(--metric-tone, var(--accent)) 65%, transparent);
+  background: var(--metric-tone, var(--accent));
+}
+
+/* Context occupancy meter: each band paints its own colour (0-30-50-60-70-75-90-100). */
+.session-usage-metric.is-context .session-usage-metric-meter i {
+  background: linear-gradient(90deg,
+    var(--success) 0%, var(--success) 30%,
+    color-mix(in srgb, var(--success) 55%, var(--accent)) 30%,
+    color-mix(in srgb, var(--success) 55%, var(--accent)) 50%,
+    color-mix(in srgb, var(--accent) 78%, var(--bg-panel)) 50%,
+    color-mix(in srgb, var(--accent) 78%, var(--bg-panel)) 60%,
+    var(--accent) 60%, var(--accent) 70%,
+    color-mix(in srgb, var(--accent) 55%, var(--danger)) 70%,
+    color-mix(in srgb, var(--accent) 55%, var(--danger)) 75%,
+    var(--warning) 75%, var(--warning) 90%,
+    var(--danger) 90%, var(--danger) 100%);
+}
+
+/* Cache hit rate meter (90-100 scale): five green bands, 90-95-97-98-99-100. */
+.session-usage-metric.is-cache-hit .session-usage-metric-meter i {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--success) 40%, var(--accent)) 0%,
+    color-mix(in srgb, var(--success) 40%, var(--accent)) 50%,
+    color-mix(in srgb, var(--success) 58%, var(--accent)) 50%,
+    color-mix(in srgb, var(--success) 58%, var(--accent)) 70%,
+    color-mix(in srgb, var(--success) 72%, var(--accent)) 70%,
+    color-mix(in srgb, var(--success) 72%, var(--accent)) 80%,
+    color-mix(in srgb, var(--success) 86%, var(--accent)) 80%,
+    color-mix(in srgb, var(--success) 86%, var(--accent)) 90%,
+    var(--success) 90%, var(--success) 100%);
 }
 
 .session-usage-metric-meter em {
@@ -958,7 +982,7 @@
   bottom: 0;
   width: 1px;
   background: var(--bg-panel);
-  opacity: 0.8;
+  opacity: 0.95;
   pointer-events: none;
 }
 
@@ -969,14 +993,35 @@
   right: 0;
   bottom: 0;
   display: flex;
-  height: 3px;
+  height: 4px;
   pointer-events: none;
 }
 
 .session-usage-metric-strip i {
   display: block;
   height: 100%;
+  box-shadow: inset -1px 0 0 var(--bg-panel);
   background: var(--metric-tone, var(--accent));
+}
+
+.session-usage-metric-strip i.is-accent {
+  background: var(--accent);
+}
+
+.session-usage-metric-strip i.is-success {
+  background: var(--success);
+}
+
+.session-usage-metric-strip i.is-warning {
+  background: var(--warning);
+}
+
+.session-usage-metric-strip i.is-danger {
+  background: var(--danger);
+}
+
+.session-usage-metric-strip i:last-child {
+  box-shadow: none;
 }
 
 /* Faint corner glyph for the unit-rate card. */
@@ -994,28 +1039,28 @@
 /* Context occupancy bands: 0–30–50–60–70–75–90–. Levels 0-4 are cool;
    75 turns warning, 90 turns danger, and each band steps the tint up. */
 .session-usage-metric.is-context.is-level-0 {
-  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
-  background: color-mix(in srgb, var(--accent) 4%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  background: color-mix(in srgb, var(--success) 7%, var(--bg-panel));
 }
 
 .session-usage-metric.is-context.is-level-1 {
-  border-color: color-mix(in srgb, var(--accent) 30%, var(--border));
-  background: color-mix(in srgb, var(--accent) 6%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--border));
+  background: color-mix(in srgb, var(--accent) 9%, var(--bg-panel));
 }
 
 .session-usage-metric.is-context.is-level-2 {
-  border-color: color-mix(in srgb, var(--accent) 38%, var(--border));
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--accent) 58%, var(--border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
 }
 
 .session-usage-metric.is-context.is-level-3 {
-  border-color: color-mix(in srgb, var(--accent) 46%, var(--border));
-  background: color-mix(in srgb, var(--accent) 10%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--accent) 72%, var(--border));
+  background: color-mix(in srgb, var(--accent) 15%, var(--bg-panel));
 }
 
 .session-usage-metric.is-context.is-level-4 {
-  border-color: color-mix(in srgb, var(--accent) 56%, var(--border));
-  background: color-mix(in srgb, var(--accent) 12%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--accent) 88%, var(--border));
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-panel));
 }
 
 .session-usage-metric.is-context.is-level-4 b {
@@ -1023,40 +1068,40 @@
 }
 
 .session-usage-metric.is-context.is-level-5 {
-  border-color: color-mix(in srgb, var(--warning) 55%, var(--border));
-  background: color-mix(in srgb, var(--warning) 8%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--warning) 70%, var(--border));
+  background: color-mix(in srgb, var(--warning) 12%, var(--bg-panel));
 }
 
 .session-usage-metric.is-context.is-level-6 {
-  border-color: color-mix(in srgb, var(--danger) 60%, var(--border));
-  background: color-mix(in srgb, var(--danger) 10%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--danger) 75%, var(--border));
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-panel));
 }
 
 /* Cache hit rate bands: 0–70–90–95–97–98–99–. Below 70 warning;
    green from 70, each band a stronger tint and border. */
 .session-usage-metric.is-cache-hit.is-level-0 {
-  border-color: color-mix(in srgb, var(--warning) 50%, var(--border));
-  background: color-mix(in srgb, var(--warning) 7%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--warning) 65%, var(--border));
+  background: color-mix(in srgb, var(--warning) 10%, var(--bg-panel));
 }
 
 .session-usage-metric.is-cache-hit.is-level-1 {
-  border-color: color-mix(in srgb, var(--success) 28%, var(--border));
-  background: color-mix(in srgb, var(--success) 4%, var(--bg-panel));
-}
-
-.session-usage-metric.is-cache-hit.is-level-2 {
-  border-color: color-mix(in srgb, var(--success) 36%, var(--border));
-  background: color-mix(in srgb, var(--success) 5%, var(--bg-panel));
-}
-
-.session-usage-metric.is-cache-hit.is-level-3 {
-  border-color: color-mix(in srgb, var(--success) 45%, var(--border));
+  border-color: color-mix(in srgb, var(--success) 38%, var(--border));
   background: color-mix(in srgb, var(--success) 6%, var(--bg-panel));
 }
 
+.session-usage-metric.is-cache-hit.is-level-2 {
+  border-color: color-mix(in srgb, var(--success) 52%, var(--border));
+  background: color-mix(in srgb, var(--success) 8%, var(--bg-panel));
+}
+
+.session-usage-metric.is-cache-hit.is-level-3 {
+  border-color: color-mix(in srgb, var(--success) 66%, var(--border));
+  background: color-mix(in srgb, var(--success) 11%, var(--bg-panel));
+}
+
 .session-usage-metric.is-cache-hit.is-level-4 {
-  border-color: color-mix(in srgb, var(--success) 55%, var(--border));
-  background: color-mix(in srgb, var(--success) 7%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--success) 80%, var(--border));
+  background: color-mix(in srgb, var(--success) 14%, var(--bg-panel));
 }
 
 .session-usage-metric.is-cache-hit.is-level-4 b {
@@ -1064,8 +1109,8 @@
 }
 
 .session-usage-metric.is-cache-hit.is-level-5 {
-  border-color: color-mix(in srgb, var(--success) 65%, var(--border));
-  background: color-mix(in srgb, var(--success) 8%, var(--bg-panel));
+  border-color: color-mix(in srgb, var(--success) 92%, var(--border));
+  background: color-mix(in srgb, var(--success) 17%, var(--bg-panel));
 }
 
 .session-usage-metric.is-cache-hit.is-level-5 b,
@@ -1074,8 +1119,8 @@
 }
 
 .session-usage-metric.is-cache-hit.is-level-6 {
-  border-color: color-mix(in srgb, var(--success) 78%, var(--border));
-  background: color-mix(in srgb, var(--success) 10%, var(--bg-panel));
+  border-color: var(--success);
+  background: color-mix(in srgb, var(--success) 21%, var(--bg-panel));
 }
 
 @media (max-width: 640px) {

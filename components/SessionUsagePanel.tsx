@@ -44,8 +44,8 @@ interface UsageMetric {
   meterMin?: number;
   /** Band boundaries drawn as ticks on the meter. */
   ticks?: readonly number[];
-  /** Bottom-edge composition strip segments (width %, opacity). */
-  strip?: readonly { width: number; alpha: number }[];
+  /** Bottom-edge composition strip segments (width %, colour family). */
+  strip?: readonly { width: number; tone: "accent" | "success" | "warning" | "danger" }[];
   /** Faint corner glyph for a card without a strip or meter. */
   glyph?: "rate";
 }
@@ -57,8 +57,8 @@ const CACHE_HIT_TICKS = [90, 95, 97, 98, 99] as const;
 /** The cache-hit meter starts at 90%: everything below sits at the origin, 90–100 fills the bar. */
 const CACHE_HIT_METER_MIN = 90;
 const METER_MAX = 100;
-/** Opacity steps for stacked composition strips, main part first. */
-const STRIP_ALPHAS = [1, 0.62, 0.4, 0.26] as const;
+/** Colour families for stacked composition strips, in line order (input, cache read, output, cache write). */
+const STRIP_TONES = ["accent", "success", "warning", "danger"] as const;
 
 /** Where `value` sits on the meter, as a 0-100 percentage above `min`. */
 function meterPosition(value: number, min = 0): number {
@@ -276,7 +276,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   const metrics: UsageMetric[] = [];
   const costStrip = estimate?.lines
     .filter((line) => (line.costShare ?? 0) > 0)
-    .map((line, index) => ({ width: line.costShare ?? 0, alpha: STRIP_ALPHAS[index] ?? 0.18 }));
+    .map((line, index) => ({ width: line.costShare ?? 0, tone: STRIP_TONES[index] ?? "accent" }));
   if (totalCost) metrics.push({ key: "total", label: t("session.totalCost"), value: totalCost, tone: "primary", strip: costStrip });
   if (estimate) {
     if (estimate.peakCost !== undefined && estimate.offPeakCost !== undefined) {
@@ -285,8 +285,8 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
       const peakTotal = (estimate.peakCost ?? 0) + (estimate.offPeakCost ?? 0);
       const strip = peakTotal > 0
         ? [
-            ...(estimate.peakCost ? [{ width: (estimate.peakCost / peakTotal) * 100, alpha: 1 }] : []),
-            ...(estimate.offPeakCost ? [{ width: (estimate.offPeakCost / peakTotal) * 100, alpha: 0.32 }] : []),
+            ...(estimate.peakCost ? [{ width: (estimate.peakCost / peakTotal) * 100, tone: "accent" as const }] : []),
+            ...(estimate.offPeakCost ? [{ width: (estimate.offPeakCost / peakTotal) * 100, tone: "success" as const }] : []),
           ]
         : undefined;
       metrics.push({
@@ -317,7 +317,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
       .filter(([count]) => count > 0)
       .map(([count, key]) => {
         const index = tokenParts.findIndex(([, entry]) => entry === key);
-        return { width: (count / totalTokens) * 100, alpha: STRIP_ALPHAS[index] ?? 0.18 };
+        return { width: (count / totalTokens) * 100, tone: STRIP_TONES[index] ?? "accent" };
       });
     metrics.push({ key: "billed-tokens", label: t("session.billedTokens"), value: totalTokens.toLocaleString(locale), strip });
   }
@@ -657,7 +657,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
                 const fill = meterPosition(metric.meterPercent, min);
                 return (
                   <span className="session-usage-metric-meter" aria-hidden="true">
-                    <i style={{ width: `${fill}%` }} />
+                    <i style={{ clipPath: `inset(0 ${100 - fill}% 0 0)` }} />
                     {metric.ticks?.map((tick) => {
                       const position = meterPosition(tick, min);
                       if (position <= 0 || position >= 100) return null;
@@ -669,7 +669,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
               {metric.strip && metric.strip.length > 0 && (
                 <span className="session-usage-metric-strip" aria-hidden="true">
                   {metric.strip.map((segment, index) => (
-                    <i key={index} style={{ width: `${segment.width}%`, opacity: segment.alpha }} />
+                    <i key={index} className={`is-${segment.tone}`} style={{ width: `${segment.width}%` }} />
                   ))}
                 </span>
               )}

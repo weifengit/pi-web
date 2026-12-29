@@ -66,6 +66,8 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.deepEqual(labels, ["Total cost", "Peak cost", "Cost per M tokens", "Billed tokens", "Context", "Avg cache hit rate"], "cost cards lead, then usage, then cache");
   assert.match(html, /class="session-usage-metric-meter"/);
   assert.match(html, /class="session-usage-metric-strip"/);
+  assert.match(html, /class="session-usage-metric-strip"[^>]*><i class="is-accent"/);
+  assert.match(html, /class="session-usage-metric-strip"[^>]*><i class="is-accent"[^>]*><\/i><i class="is-success"/);
   assert.match(html, /class="session-usage-metric-glyph"/);
   assert.doesNotMatch(html, /<span class="session-usage-metric-label">Uncached input share/);
   assert.doesNotMatch(html, /<span class="session-usage-metric-label">Output share/);
@@ -306,8 +308,8 @@ test("context occupancy and cache hit rate step through their bands", () => {
     assert.ok(renderMetric(40, percent).includes(`class="session-usage-metric ${classes}"`), `cache ${percent}% -> ${classes}`);
   }
   const gauges = renderMetric(72, 97.5);
-  assert.ok(gauges.includes('<i style="width:72%"></i>'));
-  assert.ok(gauges.includes('<i style="width:75%"></i>'), "cache hit meter starts at 90%: 97.5 maps to 75% of the bar");
+  assert.ok(gauges.includes('<i style="clip-path:inset(0 28% 0 0)"></i>'));
+  assert.ok(gauges.includes('<i style="clip-path:inset(0 25% 0 0)"></i>'), "cache hit meter starts at 90%: 97.5 maps to 75% of the bar");
   for (const tick of [30, 50, 60, 70, 75, 90]) {
     assert.ok(gauges.includes(`<em style="left:${tick}%"></em>`), `context tick at ${tick}%`);
   }
@@ -317,7 +319,7 @@ test("context occupancy and cache hit rate step through their bands", () => {
   }
   assert.ok(!gauges.includes("session-usage-metric-meter-scale"), "no floor/ceiling captions take card height");
   const low = renderMetric(40, 50);
-  assert.ok(low.includes('<i style="width:0%"></i>'), "below 90% sits at the cache-hit meter's origin");
+  assert.ok(low.includes('<i style="clip-path:inset(0 100% 0 0)"></i>'), "below 90% sits at the cache-hit meter's origin");
 });
 
 test("a fresh session is scored from its first turn, including cache and unit cost", () => {
