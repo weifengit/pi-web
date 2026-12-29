@@ -34,10 +34,44 @@ interface UsageMetric {
   label: string;
   value: string;
   tone?: MetricTone;
+  /** Band index for the intensity scale (0 = lowest / first band); absent when unbounded. */
+  level?: number;
   /** Peak/off-peak split, drawn as two differently weighted parts. */
   split?: { peak: string; offPeak: string };
-  /** 0-100 meter drawn under the value (context usage). */
+  /** 0-100 meter drawn under the value (context usage, cache hit rate). */
   meterPercent?: number | null;
+  /** Meter origin: 0 by default; cache hit rate starts at 70 so the upper bands get more room. */
+  meterMin?: number;
+  /** Band boundaries drawn as ticks on the meter. */
+  ticks?: readonly number[];
+}
+
+/** Context occupancy bands: 0–30–50–60–70–75–90–. Warning starts at 75, danger at 90. */
+const CONTEXT_USAGE_TICKS = [30, 50, 60, 70, 75, 90] as const;
+/** Cache hit rate bands: 0–70–90–95–97–98–99–. */
+const CACHE_HIT_TICKS = [70, 90, 95, 97, 98, 99] as const;
+/** The cache-hit meter starts at 70%: everything below sits at the origin, 70–100 fills the bar. */
+const CACHE_HIT_METER_MIN = 70;
+const METER_MAX = 100;
+
+/** Where `value` sits on the meter, as a 0-100 percentage above `min`. */
+function meterPosition(value: number, min = 0): number {
+  const position = ((value - min) / (METER_MAX - min)) * 100;
+  return Math.round(Math.min(100, Math.max(0, position)) * 100) / 100;
+}
+
+
+function contextUsageBand(percent: number | null): { tone?: MetricTone; level?: number } {
+  if (percent === null) return {};
+  const level = percent >= 90 ? 6 : percent >= 75 ? 5 : percent >= 70 ? 4 : percent >= 60 ? 3 : percent >= 50 ? 2 : percent >= 30 ? 1 : 0;
+  return { level, tone: level >= 6 ? "danger" : level >= 5 ? "warning" : "accent" };
+}
+
+/** Cache hit rate bands: 0–70–90–95–97–98–99–. Warning below 70; green above, stronger per band. */
+function cacheHitBand(percent: number): { tone: MetricTone; level: number } {
+  if (percent < 70) return { tone: "warning", level: 0 };
+  const level = percent >= 99 ? 6 : percent >= 98 ? 5 : percent >= 97 ? 4 : percent >= 95 ? 3 : percent >= 90 ? 2 : 1;
+  return { tone: "success", level };
 }
 
 interface Props {
@@ -258,20 +292,31 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
   if (totalTokens > 0) metrics.push({ key: "billed-tokens", label: t("session.billedTokens"), value: totalTokens.toLocaleString(locale) });
   if (context?.contextWindow) {
     const percent = context.percent;
-    const tone: MetricTone | undefined = percent === null ? undefined : percent >= 90 ? "danger" : percent >= 75 ? "warning" : undefined;
+    const band = contextUsageBand(percent);
     metrics.push({
       key: "context",
       label: t("session.context"),
       value: `${percent !== null ? `${percent.toFixed(1)}%` : "?"} / ${formatCompactCount(context.contextWindow)}`,
-      tone,
+      tone: band.tone,
+      level: band.level,
       meterPercent: percent,
+      ticks: CONTEXT_USAGE_TICKS,
     });
   }
   const hit = cacheHitRatePercent(tokens);
   if (hit) {
     const hitPercent = Number.parseFloat(hit);
-    const tone: MetricTone | undefined = hitPercent >= 70 ? "success" : hitPercent < 40 ? "warning" : undefined;
-    metrics.push({ key: "cache-hit", label: t("session.cacheHitRate"), value: hit, tone });
+    const band = cacheHitBand(hitPercent);
+    metrics.push({
+      key: "cache-hit",
+      label: t("session.cacheHitRate"),
+      value: hit,
+      tone: band.tone,
+      level: band.level,
+      meterPercent: hitPercent,
+      meterMin: CACHE_HIT_METER_MIN,
+      ticks: CACHE_HIT_TICKS,
+    });
   }
 
   const priceSource = sourceText(estimate, livePrice, locale, t, priceStale);
@@ -564,7 +609,7 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
           {metrics.map((metric) => (
             <div
               key={metric.key}
-              className={`session-usage-metric is-${metric.key}${metric.tone ? ` is-${metric.tone}` : ""}`}
+              className={`session-usage-metric is-${metric.key}${metric.tone ? ` is-${metric.tone}` : ""}${metric.level !== undefined ? ` is-level-${metric.level}` : ""}`}
             >
               <span className="session-usage-metric-label">{metric.label}</span>
               {metric.split ? (
@@ -576,9 +621,24 @@ export function SessionUsagePanel({ stats, context, livePrice = null, priceRefre
               ) : (
                 <b>{metric.value}</b>
               )}
-              {metric.meterPercent !== undefined && metric.meterPercent !== null && (
-                <span className="session-usage-metric-meter" aria-hidden="true">
-                  <i style={{ width: `${Math.min(100, Math.max(0, metric.meterPercent))}%` }} />
+              {metric.meterPercent !== undefined && metric.meterPercent !== null && (() => {
+                const min = metric.meterMin ?? 0;
+                const fill = meterPosition(metric.meterPercent, min);
+                return (
+                  <span className="session-usage-metric-meter" aria-hidden="true">
+                    <i style={{ width: `${fill}%` }} />
+                    {metric.ticks?.map((tick) => {
+                      const position = meterPosition(tick, min);
+                      if (position <= 0 || position >= 100) return null;
+                      return <em key={tick} style={{ left: `${position}%` }} />;
+                    })}
+                  </span>
+                );
+              })()}
+              {metric.meterMin !== undefined && metric.meterMin > 0 && (
+                <span className="session-usage-metric-meter-scale" aria-hidden="true">
+                  <span>{metric.meterMin}%</span>
+                  <span>{METER_MAX}%</span>
                 </span>
               )}
             </div>

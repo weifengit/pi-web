@@ -60,7 +60,7 @@ test("the usage panel shows a clear bill table with unit prices, costs and cost 
   assert.match(html, /<span class="session-usage-metric-label">Peak cost<\/span><b>¥5\.41<\/b>/);
   assert.equal(html.match(/class="session-usage-metric is-/g)?.length, 6);
   assert.match(html, /<div class="session-usage-metric is-total is-primary"><span class="session-usage-metric-label">Total cost<\/span><b>¥5\.41<\/b><\/div>/);
-  assert.match(html, /<div class="session-usage-metric is-cache-hit is-success"><span class="session-usage-metric-label">Avg cache hit rate<\/span><b>98\.3%<\/b><\/div>/);
+  assert.match(html, /<div class="session-usage-metric is-cache-hit is-success is-level-5"><span class="session-usage-metric-label">Avg cache hit rate<\/span><b>98\.3%<\/b><span class="session-usage-metric-meter"/);
   assert.match(html, /<div class="session-usage-metric is-billed-tokens"><span class="session-usage-metric-label">Billed tokens<\/span><b>51,710,165<\/b><\/div>/);
   const labels = [...html.matchAll(/class="session-usage-metric-label">([^<]+)</g)].map((match) => match[1]);
   assert.deepEqual(labels, ["Total cost", "Peak cost", "Cost per M tokens", "Billed tokens", "Context", "Avg cache hit rate"], "cost cards lead, then usage, then cache");
@@ -272,6 +272,50 @@ test("a session with only off-peak usage still shows Peak cost as ¥0.00 beside 
   })));
   assert.match(html, /<span class="session-usage-metric-label">Total cost<\/span><b>¥1\.00<\/b>/);
   assert.match(html, /<span class="session-usage-metric-label">Peak \/ off-peak cost<\/span><b><span class="session-usage-peak">¥0\.00<\/span><span class="session-usage-split"> \/ <\/span><span class="session-usage-offpeak">¥1\.00<\/span><\/b>/);
+});
+
+test("context occupancy and cache hit rate step through their bands", () => {
+  const renderMetric = (contextPercent, cachePercent) => renderToStaticMarkup(h(I18nProvider, null, h(SessionUsagePanel, {
+    stats: stats({ input: (100 - cachePercent) * 1000, output: 0, cacheRead: cachePercent * 1000, cacheWrite: 0, total: 100_000 }),
+    context: context(contextPercent),
+  })));
+  const contextCases = [
+    [10, "is-context is-accent is-level-0"],
+    [35, "is-context is-accent is-level-1"],
+    [55, "is-context is-accent is-level-2"],
+    [65, "is-context is-accent is-level-3"],
+    [72, "is-context is-accent is-level-4"],
+    [80, "is-context is-warning is-level-5"],
+    [95, "is-context is-danger is-level-6"],
+  ];
+  for (const [percent, classes] of contextCases) {
+    assert.ok(renderMetric(percent, 80).includes(`class="session-usage-metric ${classes}"`), `context ${percent}% -> ${classes}`);
+  }
+  const cacheCases = [
+    [50, "is-cache-hit is-warning is-level-0"],
+    [75, "is-cache-hit is-success is-level-1"],
+    [92, "is-cache-hit is-success is-level-2"],
+    [96, "is-cache-hit is-success is-level-3"],
+    [97.5, "is-cache-hit is-success is-level-4"],
+    [98.5, "is-cache-hit is-success is-level-5"],
+    [99.2, "is-cache-hit is-success is-level-6"],
+  ];
+  for (const [percent, classes] of cacheCases) {
+    assert.ok(renderMetric(40, percent).includes(`class="session-usage-metric ${classes}"`), `cache ${percent}% -> ${classes}`);
+  }
+  const gauges = renderMetric(72, 97.5);
+  assert.ok(gauges.includes('<i style="width:72%"></i>'));
+  assert.ok(gauges.includes('<i style="width:91.67%"></i>'), "cache hit meter starts at 70%: 97.5 maps to 91.67% of the bar");
+  for (const tick of [30, 50, 60, 70, 75, 90]) {
+    assert.ok(gauges.includes(`<em style="left:${tick}%"></em>`), `context tick at ${tick}%`);
+  }
+  // Cache ticks sit on the 70–100 scale: 90→66.67, 95→83.33, 97→90, 98→93.33, 99→96.67.
+  for (const tick of [66.67, 83.33, 90, 93.33, 96.67]) {
+    assert.ok(gauges.includes(`<em style="left:${tick}%"></em>`), `cache tick at ${tick}%`);
+  }
+  assert.ok(gauges.includes('<span>70%</span><span>100%</span>'), "the cache-hit meter names its floor and ceiling");
+  const low = renderMetric(40, 50);
+  assert.ok(low.includes('<i style="width:0%"></i>'), "below 70% sits at the cache-hit meter's origin");
 });
 
 test("a fresh session is scored from its first turn, including cache and unit cost", () => {
