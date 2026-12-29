@@ -320,6 +320,31 @@ export function collectTranscriptNotices(
     }
     return undefined;
   };
+  // A user message delivered while the run was still calling tools (steering)
+  // continues the same turn; its parent chain reaches a toolUse assistant first.
+  const isMidRunPrompt = (userEntry: SessionEntry): boolean => {
+    let current = userEntry.parentId ? byId.get(userEntry.parentId) : undefined;
+    while (current) {
+      if (current.type === "message" && (current.message as { role?: string }).role === "assistant") {
+        return (current.message as { stopReason?: string }).stopReason === "toolUse";
+      }
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    return false;
+  };
+  // The prompt that started this turn: skip mid-run steering prompts (unless one
+  // is itself the warned prompt) and stop at the first user prompt of a new turn,
+  // so a later turn never repeats the previous turn's confirmation.
+  const turnStartPrompt = (entry: SessionEntry): SessionEntry | undefined => {
+    let current = entry.parentId ? byId.get(entry.parentId) : undefined;
+    while (current) {
+      if (current.type === "message" && (current.message as { role?: string }).role === "user") {
+        if (warnedPrompts.has(current.id) || !isMidRunPrompt(current)) return current;
+      }
+      current = current.parentId ? byId.get(current.parentId) : undefined;
+    }
+    return undefined;
+  };
   for (const entry of entries) {
     switch (entry.type) {
       case "model_change":
@@ -361,7 +386,7 @@ export function collectTranscriptNotices(
         // Confirm the pre-send warning on the turn's final answer, from the first
         // request after the prompt (the one the idle gap could have missed).
         if (message.stopReason !== "toolUse") {
-          const userEntry = ancestor(entry, (candidate) => candidate.type === "message" && (candidate.message as { role?: string }).role === "user");
+          const userEntry = turnStartPrompt(entry);
           if (userEntry && warnedPrompts.has(userEntry.id)) {
             const first = firstAssistantAfter(entry, userEntry);
             const firstMessage = first ? assistantMessageOf(first) : undefined;
