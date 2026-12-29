@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Noto_Sans_Mono } from "next/font/google";
 import { PwaRegistration } from "@/components/PwaRegistration";
 import { THEME_INIT_SCRIPT } from "@/lib/theme";
+import { DEV_SERVICE_WORKER_CLEANUP_SCRIPT } from "@/lib/dev-service-worker-cleanup";
 import "katex/dist/katex.min.css";
 import "./globals.css";
 import "./settings.css";
@@ -70,6 +71,13 @@ export default function RootLayout({
       <head>
         <link rel="manifest" href="/manifest.webmanifest" crossOrigin="use-credentials" />
         <meta name="google" content="notranslate" />
+        {process.env.NODE_ENV !== "production" && (
+          <script
+            dangerouslySetInnerHTML={{
+              __html: DEV_SERVICE_WORKER_CLEANUP_SCRIPT,
+            }}
+          />
+        )}
         <script
           dangerouslySetInnerHTML={{
             __html: THEME_INIT_SCRIPT,

@@ -374,6 +374,37 @@ test("a cache miss responds before the cache write finishes", async () => {
   await background[0];
 });
 
+test("a no-cache dev response bypasses and drops a stale cached copy, and is not cached", async () => {
+  const withType = (body, headers) => {
+    const response = new Response(body, { status: 200, headers });
+    Object.defineProperty(response, "type", { value: "basic" });
+    return response;
+  };
+  const stale = withType("old chunk", { "Content-Type": "text/javascript", "Cache-Control": "no-cache, must-revalidate" });
+  const deleted = [];
+  const puts = [];
+  globalThis.caches = {
+    match: async () => stale,
+    open: async () => ({
+      put: async (...args) => { puts.push(args); },
+      delete: async (request) => { deleted.push(request); return true; },
+    }),
+  };
+  globalThis.fetch = async () => withType("new chunk", {
+    "Content-Type": "text/javascript",
+    "Cache-Control": "no-cache, must-revalidate",
+  });
+
+  const { pending, background } = dispatchFetch("https://pi.test/_next/static/chunks/app.js");
+  const response = await pending;
+
+  assert.equal(await response.text(), "new chunk");
+  await flushMicrotasks();
+  assert.equal(puts.length, 0, "a no-cache response must stay out of the cache");
+  assert.equal(deleted.length, 1, "the stale cached response must be dropped");
+  await Promise.all(background);
+});
+
 test("a response that arrives in time is not cut off mid-stream", async () => {
   installOfflineStub();
   let signal;

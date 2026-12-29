@@ -180,12 +180,30 @@ async function fetchWithTimeout(request, timeoutMs) {
   }
 }
 
+function isCacheable(response) {
+  if (!response.ok || response.type !== "basic") return false;
+  // Development serves chunks with Cache-Control: no-cache; caching those
+  // cross-poisons the cache with code from another build.
+  const cacheControl = response.headers.get("cache-control") ?? "";
+  return !/(^|,)\s*(no-cache|no-store)\b/i.test(cacheControl);
+}
+
 async function cacheFirst(request, event) {
   const cached = await caches.match(request);
-  if (cached) return cached;
+  if (cached && isCacheable(cached)) return cached;
+  if (cached) {
+    event.waitUntil(
+      caches
+        .open(STATIC_CACHE)
+        .then((cache) => cache.delete(request))
+        .catch(() => {
+          // A failed delete only costs one stale read.
+        }),
+    );
+  }
 
   const response = await fetchWithTimeout(request, ASSET_TIMEOUT_MS);
-  if (response.ok && response.type === "basic") {
+  if (isCacheable(response)) {
     // Deliberately NOT awaited before returning the response.
     //
     // The SW script URL is versioned (?v=<app version>), so every upgrade
