@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
-import { getDesktopOrbState, setDesktopOrbWebActive, startDesktopOrb, stopDesktopOrb, type DesktopOrbState } from "@/lib/desktop-orb-host";
+import { getDesktopOrbState, setDesktopOrbTheme, setDesktopOrbWebActive, startDesktopOrb, stopDesktopOrb, type DesktopOrbState } from "@/lib/desktop-orb-host";
+import { isResolvedTheme } from "@/lib/theme";
 import { loopbackDesktopOrbUrl } from "@/lib/desktop-orb-runtime";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 
@@ -53,5 +54,12 @@ export async function POST(request: Request) {
     }
     return noStore(setDesktopOrbWebActive(record.active, record.pageId));
   }
-  return NextResponse.json({ error: "Provide action \"start\", \"stop\" or \"presence\"" }, { status: 400 });
+  if (action === "theme") {
+    const theme = (body as { theme?: unknown }).theme;
+    if (!isResolvedTheme(theme)) {
+      return NextResponse.json({ error: "theme must be a resolved palette" }, { status: 400 });
+    }
+    return noStore(setDesktopOrbTheme(theme));
+  }
+  return NextResponse.json({ error: "Provide action \"start\", \"stop\", \"presence\" or \"theme\"" }, { status: 400 });
 }

@@ -14,8 +14,11 @@ const subscribe = (channel, callback) => {
   return () => ipcRenderer.removeListener(channel, listener);
 };
 
+const initialTheme = ipcRenderer.sendSync("pi-orb:initial-theme");
+
 contextBridge.exposeInMainWorld("piWebDesktopOrb", {
   platform: process.platform,
+  initialTheme: typeof initialTheme === "string" ? initialTheme : null,
   getState() {
     return ipcRenderer.invoke("pi-orb:state");
   },
@@ -51,6 +54,9 @@ contextBridge.exposeInMainWorld("piWebDesktopOrb", {
   },
   onState(callback) {
     return subscribe("pi-orb:state", callback);
+  },
+  onTheme(callback) {
+    return subscribe("pi-orb:theme", callback);
   },
   onCommand(callback) {
     return subscribe("pi-orb:command", callback);

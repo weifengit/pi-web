@@ -18,6 +18,7 @@ const SERVER_SNAPSHOT: ThemeState = { preference: "auto", theme: "light" };
 const listeners = new Set<() => void>();
 let state: ThemeState | null = null;
 let systemListening = false;
+let forcedTheme: ResolvedTheme | null = null;
 
 function emit(): void {
   listeners.forEach((cb) => cb());
@@ -58,8 +59,28 @@ function applyDomTheme(theme: ResolvedTheme): void {
   });
 }
 
+/**
+ * The desktop orb follows the main app's resolved theme instead of its own
+ * Electron localStorage. Passing null returns it to its stored/system theme.
+ */
+export function setForcedTheme(theme: ResolvedTheme | null): void {
+  forcedTheme = theme;
+  if (typeof window === "undefined" || !theme) return;
+  if (state?.theme === theme) return;
+  applyDomTheme(theme);
+  state = { preference: theme, theme };
+  emit();
+}
+
 function ensureState(): ThemeState {
   if (typeof window === "undefined") return SERVER_SNAPSHOT;
+  if (forcedTheme) {
+    if (state?.theme !== forcedTheme) {
+      applyDomTheme(forcedTheme);
+      state = { preference: forcedTheme, theme: forcedTheme };
+    }
+    return state;
+  }
   if (state) return state;
 
   const preference = readStoredPreference();
@@ -83,6 +104,7 @@ function setThemeState(preference: ThemePreference, theme: ResolvedTheme, persis
 }
 
 function syncAutoThemeFromSystem(): void {
+  if (forcedTheme) return;
   const current = ensureState();
   if (current.preference !== "auto") return;
   const theme = getSystemTheme();
@@ -125,6 +147,7 @@ export function useTheme() {
   const snapshot = useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
 
   const setThemePreference = useCallback((nextPreference: ThemePreference, origin?: ToggleOrigin) => {
+    if (forcedTheme) return;
     const current = ensureState();
     if (current.preference === nextPreference) return;
     const nextTheme = resolveTheme(nextPreference);

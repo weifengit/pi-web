@@ -28,9 +28,15 @@ export function isThemePreference(value: unknown): value is ThemePreference {
   return THEME_OPTIONS.some((option) => option.id === value);
 }
 
+export function isResolvedTheme(value: unknown): value is ResolvedTheme {
+  return LIGHT_THEMES.includes(value as ResolvedTheme) || DARK_THEMES.includes(value as ResolvedTheme);
+}
+
 export function isDarkTheme(theme: ResolvedTheme): boolean {
   return DARK_THEMES.includes(theme);
 }
 
 // Apply the saved palette before first paint, including when storage is blocked.
-export const THEME_INIT_SCRIPT = `(function(){var t="auto";try{var s=localStorage.getItem("pi-theme");if(${JSON.stringify(THEME_OPTIONS.map((option) => option.id))}.includes(s))t=s}catch(e){}if(t==="auto")t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var r=document.documentElement;r.dataset.theme=t;r.classList.toggle("dark",${JSON.stringify(DARK_THEMES)}.includes(t))})();`;
+// The desktop orb's Electron userData has its own storage: its preload exposes
+// the main app's theme so the orb paints the same palette on first load.
+export const THEME_INIT_SCRIPT = `(function(){var t="auto";try{var s=localStorage.getItem("pi-theme");if(${JSON.stringify(THEME_OPTIONS.map((option) => option.id))}.includes(s))t=s}catch(e){}if(t==="auto")t=window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var orb=window.piWebDesktopOrb;if(orb&&${JSON.stringify(THEME_OPTIONS.filter((option) => option.scheme !== null).map((option) => option.id))}.includes(orb.initialTheme))t=orb.initialTheme;var r=document.documentElement;r.dataset.theme=t;r.classList.toggle("dark",${JSON.stringify(DARK_THEMES)}.includes(t))})();`;

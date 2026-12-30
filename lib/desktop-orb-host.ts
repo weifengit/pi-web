@@ -10,6 +10,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { createWebSessionToken } from "./web-auth";
 import { resolveWebPassword, webConfigAgentDir } from "./web-config";
+import type { ResolvedTheme } from "./theme";
 import {
   DESKTOP_ORB_ELECTRON_VERSION,
   desktopOrbDataDir,
@@ -33,6 +34,7 @@ export interface DesktopOrbState {
   electronVersion: string;
   enabled: boolean;
   webActive: boolean;
+  theme?: ResolvedTheme;
 }
 
 interface DesktopOrbRuntime {
@@ -44,6 +46,7 @@ interface DesktopOrbRuntime {
   starting: Promise<void> | null;
   cancel: AbortController | null;
   webPages: Map<string, number>;
+  theme: ResolvedTheme | null;
   runToken: number;
   stopRequested: boolean;
   hooksInstalled: boolean;
@@ -63,6 +66,7 @@ function runtime(): DesktopOrbRuntime {
       starting: null,
       cancel: null,
       webPages: new Map(),
+      theme: null,
       runToken: 0,
       stopRequested: false,
       hooksInstalled: false,
@@ -81,11 +85,39 @@ function desktopOrbWebActive(state: DesktopOrbRuntime, now = Date.now()): boolea
   return active;
 }
 
+function sendToHelper(state: DesktopOrbRuntime, message: Record<string, unknown>): void {
+  const child = state.child;
+  if (!child || !child.connected || child.exitCode !== null) return;
+  try {
+    child.send(message);
+  } catch {
+    // The helper may be closing between the connected check and send.
+  }
+}
+
+function pushHelperState(state: DesktopOrbRuntime): void {
+  sendToHelper(state, { type: "orb-web-active", active: desktopOrbWebActive(state) });
+  if (state.theme) sendToHelper(state, { type: "orb-theme", theme: state.theme });
+}
+
 /** Mark one Pi Web page as focused/visible (true) or not (false); each page has its own id. */
 export function setDesktopOrbWebActive(active: boolean, pageId: string): DesktopOrbState {
   const state = runtime();
+  const wasActive = desktopOrbWebActive(state);
   if (active) state.webPages.set(pageId, Date.now());
   else state.webPages.delete(pageId);
+  const nowActive = desktopOrbWebActive(state);
+  if (nowActive !== wasActive) sendToHelper(state, { type: "orb-web-active", active: nowActive });
+  return getDesktopOrbState();
+}
+
+/** The main Pi Web page's resolved theme, forwarded to the orb window at once. */
+export function setDesktopOrbTheme(theme: ResolvedTheme): DesktopOrbState {
+  const state = runtime();
+  if (state.theme !== theme) {
+    state.theme = theme;
+    sendToHelper(state, { type: "orb-theme", theme });
+  }
   return getDesktopOrbState();
 }
 
@@ -102,6 +134,7 @@ export function getDesktopOrbState(): DesktopOrbState {
     electronVersion: DESKTOP_ORB_ELECTRON_VERSION,
     enabled: readDesktopOrbEnabled(),
     webActive: desktopOrbWebActive(state),
+    ...(state.theme ? { theme: state.theme } : {}),
   };
 }
 
@@ -230,6 +263,9 @@ export function startDesktopOrb(baseUrl: string): DesktopOrbState {
         windowsHide: true,
       });
       state.child = child;
+      child.on("spawn", () => {
+        if (state.child === child) pushHelperState(state);
+      });
       let stdoutBuffer = "";
       child.stdout?.on("data", (chunk: Buffer) => {
         stdoutBuffer += chunk.toString();
@@ -240,6 +276,7 @@ export function startDesktopOrb(baseUrl: string): DesktopOrbState {
           state.phase = undefined;
           state.progress = undefined;
           state.error = undefined;
+          pushHelperState(state);
         }
       });
       child.stderr?.on("data", (chunk: Buffer) => {

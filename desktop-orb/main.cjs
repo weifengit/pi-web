@@ -12,7 +12,7 @@
 //   PI_WEB_DESKTOP_ORB_COOKIE        Pi Web session cookie when a password is set
 //   PI_WEB_DESKTOP_ORB_PARENT_PID    server process, so the orb exits with it
 
-const { app, BrowserWindow, Menu, ipcMain, screen, session, shell } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, nativeTheme, screen, session, shell } = require("electron");
 const { mkdirSync, readFileSync, writeFileSync } = require("node:fs");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
@@ -76,7 +76,66 @@ let drag = null;
 let direction = { horizontal: "left", vertical: "up" };
 let loadRetryTimer = null;
 let quitting = false;
+let orbTheme = null;
+let webActiveHidden = false;
 let savedState = readSavedState();
+const DARK_THEMES = new Set(["dark", "pine", "dusk", "ember", "slate", "contrast-dark", "zenburn"]);
+
+function applyOrbTheme(theme) {
+  if (typeof theme !== "string" || !theme) return;
+  if (orbTheme === theme) return;
+  orbTheme = theme;
+  // Keep Chromium's native controls (scrollbars, form controls, caret) in the
+  // same scheme as the resolved Pi Web palette on both macOS and Windows.
+  try {
+    nativeTheme.themeSource = DARK_THEMES.has(theme) ? "dark" : "light";
+  } catch {
+    // Older/tests without a native theme still get the CSS palette.
+  }
+  if (win && !win.isDestroyed()) {
+    try {
+      win.webContents.send("pi-orb:theme", theme);
+    } catch {
+      // Page may still be loading; the renderer also polls /api/desktop-orb.
+    }
+  }
+}
+
+function showOrbWindow() {
+  if (!win || win.isDestroyed() || webActiveHidden) return;
+  if (process.platform === "darwin") {
+    // A macOS panel ordered out and back in must stay on every Space/fullscreen.
+    win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    win.showInactive();
+  } else {
+    // Windows can drop the topmost z-order when a hidden window is shown again.
+    win.setAlwaysOnTop(true, "screen-saver");
+    win.showInactive();
+  }
+  pushState();
+}
+
+function setOrbHidden(hidden) {
+  webActiveHidden = hidden === true;
+  if (!win || win.isDestroyed()) return;
+  if (webActiveHidden) {
+    if (win.isVisible()) win.hide();
+  } else if (!win.isVisible()) {
+    showOrbWindow();
+  }
+}
+
+async function fetchInitialServerState() {
+  if (!baseUrl) return null;
+  try {
+    const headers = cookieToken ? { cookie: `${COOKIE_NAME}=${cookieToken}` } : {};
+    const response = await fetch(`${baseUrl}/api/desktop-orb`, { headers });
+    if (!response.ok) return null;
+    return await response.json();
+  } catch {
+    return null;
+  }
+}
 
 function readSavedState() {
   try {
@@ -277,8 +336,7 @@ function createWindow(initialBounds) {
   });
   created.once("ready-to-show", () => {
     if (created.isDestroyed()) return;
-    created.showInactive();
-    pushState();
+    if (!webActiveHidden) showOrbWindow();
     // The host watches stdout for this line to flip its status to running.
     process.stdout.write("PI_WEB_DESKTOP_ORB_READY\n");
   });
@@ -327,6 +385,10 @@ function showMenu(labels) {
 
 ipcMain.handle("pi-orb:state", (event) => (fromOrb(event) ? publicState() : null));
 
+ipcMain.on("pi-orb:initial-theme", (event) => {
+  event.returnValue = fromOrb(event) && orbTheme ? orbTheme : null;
+});
+
 ipcMain.handle("pi-orb:hover", (event, active) => {
   if (!fromOrb(event)) return null;
   if (active === true) {
@@ -348,17 +410,18 @@ ipcMain.handle("pi-orb:pin", (event, value) => {
 ipcMain.handle("pi-orb:collapse", (event) => (fromOrb(event) ? collapse() : null));
 
 // The Pi Web browser page is focused/visible: hide the whole orb window until
-// the user leaves Pi Web (the orb renderer polls the server's presence state).
+// the user leaves Pi Web (the host pushes this, and the renderer polls too).
 ipcMain.handle("pi-orb:hidden", (event, hidden) => {
-  if (!fromOrb(event) || !win || win.isDestroyed()) return;
-  if (hidden === true) {
-    if (win.isVisible()) win.hide();
-    return;
-  }
-  if (!win.isVisible()) {
-    win.showInactive();
-    pushState();
-  }
+  if (!fromOrb(event)) return;
+  setOrbHidden(hidden === true);
+});
+
+// The host forwards presence and theme over the Node IPC channel; hiding here
+// avoids waiting for the renderer's poll and works while the window is hidden.
+process.on("message", (message) => {
+  if (!message || typeof message !== "object") return;
+  if (message.type === "orb-theme") applyOrbTheme(message.theme);
+  else if (message.type === "orb-web-active") setOrbHidden(message.active === true);
 });
 
 ipcMain.handle("pi-orb:large", (event, value) => {
@@ -477,6 +540,10 @@ app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(permission === "clipboard-read" || permission === "clipboard-sanitized-write");
   });
+  await setSessionCookie();
+  const serverState = await fetchInitialServerState();
+  if (serverState && typeof serverState.theme === "string") applyOrbTheme(serverState.theme);
+  webActiveHidden = serverState?.webActive === true;
 
   large = savedState.large === true;
   const primaryWorkArea = screen.getPrimaryDisplay().workArea;
@@ -485,7 +552,6 @@ app.whenReady().then(async () => {
     : defaultBallOrigin(primaryWorkArea);
   const initialBounds = collapsedWindowBounds(ball);
   win = createWindow(initialBounds);
-  await setSessionCookie();
   try {
     await win.loadURL(orbUrl);
   } catch (error) {

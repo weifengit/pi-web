@@ -16,3 +16,17 @@ test("the Next.js error overlay portal stays intact", () => {
   assert.ok(source.includes('document.querySelector("nextjs-portal")'));
   assert.doesNotMatch(indicatorStyle, /nextjs-portal/);
 });
+
+test("the orb hides at startup and again whenever Pi Web becomes active", () => {
+  assert.match(source, /webActiveHidden = serverState\?\.webActive === true;/);
+  assert.match(source, /if \(!webActiveHidden\) showOrbWindow\(\);/);
+  assert.match(source, /setOrbHidden\(message\.active === true\)/);
+  assert.match(source, /win\.hide\(\)/);
+});
+
+test("theme and platform window behaviour stay wired across macOS and Windows", () => {
+  assert.match(source, /process\.on\("message", \(message\) => \{/);
+  assert.match(source, /nativeTheme\.themeSource = DARK_THEMES\.has\(theme\) \? "dark" : "light";/);
+  assert.match(source, /process\.platform === "darwin"[\s\S]*setVisibleOnAllWorkspaces/);
+  assert.match(source, /win\.setAlwaysOnTop\(true, "screen-saver"\);\n    win\.showInactive\(\);/);
+});

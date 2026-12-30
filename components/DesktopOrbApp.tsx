@@ -9,7 +9,8 @@ import { replayOutsidePress } from "@/lib/preview-popup-dismiss";
 import { ORB_COLLAPSED_EVENT } from "@/lib/desktop-orb-events";
 import type { SessionInfo } from "@/lib/types";
 import { useI18n } from "@/hooks/useI18n";
-import { useTheme } from "@/hooks/useTheme";
+import { setForcedTheme, useTheme } from "@/hooks/useTheme";
+import { isResolvedTheme } from "@/lib/theme";
 import { useFontPreferences } from "@/hooks/useFontPreferences";
 import { useChatAppearance } from "@/hooks/useChatAppearance";
 import { useViewportHeight } from "@/hooks/useViewportHeight";
@@ -30,6 +31,7 @@ interface BridgeState {
 
 interface DesktopOrbBridge {
   platform: string;
+  initialTheme?: string | null;
   getState(): Promise<BridgeState | null>;
   hover(active: boolean): Promise<BridgeState | null>;
   pin(pinned: boolean): Promise<BridgeState | null>;
@@ -42,6 +44,7 @@ interface DesktopOrbBridge {
   openExternal(url: string): void;
   setHidden(hidden: boolean): Promise<void> | void;
   onState(callback: (state: BridgeState | null) => void): () => void;
+  onTheme?(callback: (theme: string | null) => void): () => void;
   onCommand(callback: (command: string) => void): () => void;
 }
 
@@ -213,6 +216,12 @@ body[data-orb-collapsed="true"] .composer-stats-popover { display: none !importa
  */
 export function DesktopOrbApp() {
   const { t } = useI18n();
+  // Read the preload's initial theme once; later updates arrive by IPC/poll.
+  useState(() => {
+    const value = typeof window === "undefined" ? null : window.piWebDesktopOrb?.initialTheme;
+    if (isResolvedTheme(value)) setForcedTheme(value);
+    return null;
+  });
   useTheme();
   useFontPreferences();
   useChatAppearance();
@@ -275,11 +284,16 @@ export function DesktopOrbApp() {
     if (!api) return;
     let hidden = false;
     let cancelled = false;
+    const applyTheme = (theme: unknown) => {
+      if (isResolvedTheme(theme)) setForcedTheme(theme);
+    };
+    const offTheme = typeof api.onTheme === "function" ? api.onTheme(applyTheme) : undefined;
     const sync = async () => {
       try {
         const response = await fetch("/api/desktop-orb", { cache: "no-store" });
         if (!response.ok || cancelled) return;
-        const data = await response.json() as { webActive?: boolean };
+        const data = await response.json() as { webActive?: boolean; theme?: string };
+        applyTheme(data.theme);
         const next = data.webActive === true;
         if (next === hidden) return;
         hidden = next;
@@ -292,6 +306,7 @@ export function DesktopOrbApp() {
     const timer = window.setInterval(() => { void sync(); }, 800);
     return () => {
       cancelled = true;
+      offTheme?.();
       window.clearInterval(timer);
     };
   }, [api]);
