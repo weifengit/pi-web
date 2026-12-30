@@ -29,18 +29,20 @@ export function toggleSidebarOpen(state: SidebarOpenState, isMobile: boolean): S
 }
 
 /**
- * The query that says whether this tab's sidebar is closed: `sidebar=collapsed`
- * while it is, the parameter gone while it is not. A query per tab, not a store:
- * the address is what a reload reads (`getInitialNavigation()`), so one tab's
- * choice never reaches another's, and nothing has to be restored after the first
- * paint. Null when the query already says it, so a caller replaces nothing.
+ * The query that says whether this tab's sidebar is open: `sidebar=open` while
+ * it is, the parameter gone while it is closed (a fresh tab starts collapsed).
+ * A query per tab, not a store: the address is what a reload reads
+ * (`getInitialNavigation()`), so one tab's choice never reaches another's, and
+ * nothing has to be restored after the first paint. Null when the query already
+ * says it, so a caller replaces nothing.
  */
 export function sidebarSearchQuery(search: string, open: boolean): string | null {
   const params = new URLSearchParams(search);
-  // `sidebar=open` and any other value read as open (getInitialNavigation() tests
-  // for "collapsed"), so only that one value counts here too.
-  if (open === (params.get("sidebar") !== "collapsed")) return null;
-  if (open) params.delete("sidebar");
-  else params.set("sidebar", "collapsed");
+  // Only `sidebar=open` reads as open (getInitialNavigation() tests for that
+  // value); any other or missing value is the default collapsed state.
+  const queryOpen = params.get("sidebar") === "open";
+  if (open === queryOpen) return null;
+  if (open) params.set("sidebar", "open");
+  else params.delete("sidebar");
   return params.toString();
 }

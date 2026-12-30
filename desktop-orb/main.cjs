@@ -234,14 +234,16 @@ function createWindow(initialBounds) {
   created.webContents.on("dom-ready", () => {
     // In `next dev` the Next.js dev indicator is a black "N" badge in the
     // window's corner; on a 72px ball window it would cover the ball itself.
-    // Keep the error overlay working, hide only the indicator inside its shadow root.
+    // Hide its whole container: hiding only the inner mark leaves the badge's
+    // black root pill collapsed to a 4×36 vertical bar. Keep the error overlay
+    // working (it shares the portal, not the indicator container).
     void created.webContents.executeJavaScript(`(() => {
       const styleId = "pi-orb-hide-next-indicator";
       const apply = (root) => {
         if (!root || root.querySelector("style[data-" + styleId + "]")) return;
         const style = document.createElement("style");
         style.setAttribute("data-" + styleId, "");
-        style.textContent = "#next-logo, [data-nextjs-dev-tools-button] { display: none !important; }";
+        style.textContent = "#devtools-indicator, [data-next-badge-root], #next-logo, [data-nextjs-dev-tools-button] { display: none !important; }";
         root.appendChild(style);
       };
       const existing = document.querySelector("nextjs-portal");

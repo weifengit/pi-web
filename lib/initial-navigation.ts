@@ -16,7 +16,8 @@ export function getInitialNavigation(
   return {
     requestedCwd,
     sessionId: requestedCwd ? null : (searchParams.get("session") || null),
-    sidebarCollapsed: searchParams.get("sidebar") === "collapsed",
+    // A fresh tab starts with the sidebar collapsed; only `sidebar=open` opts out.
+    sidebarCollapsed: searchParams.get("sidebar") !== "open",
   };
 }
 

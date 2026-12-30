@@ -25,7 +25,13 @@ export function useDesktopOrbPresence(): void {
       ? crypto.randomUUID()
       : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     let lastSent: boolean | null = null;
-    const isActive = () => document.visibilityState === "visible" && document.hasFocus();
+    // Track the states from the events instead of polling document.hasFocus():
+    // on Windows the focus event can arrive while hasFocus() still reads false
+    // (e.g. returning from an always-on-top Electron window), which left the
+    // orb visible over the Pi Web page until the next heartbeat.
+    let focused = document.hasFocus();
+    let visible = document.visibilityState === "visible";
+    const isActive = () => visible && focused;
     const report = () => {
       const active = isActive();
       if (active === lastSent) return;
@@ -37,21 +43,45 @@ export function useDesktopOrbPresence(): void {
       lastSent = true;
       sendDesktopOrbPresence(pageId, true);
     }, PRESENCE_HEARTBEAT_MS);
+    const onFocus = () => {
+      focused = true;
+      report();
+    };
+    const onBlur = () => {
+      focused = false;
+      report();
+    };
+    const onVisibility = () => {
+      visible = document.visibilityState === "visible";
+      report();
+    };
+    // A press or key inside the page also means the user has returned to Pi Web,
+    // even when the focus event was missed while the desktop orb held foreground.
+    const onInteract = () => {
+      if (focused) return;
+      focused = true;
+      report();
+    };
     const leave = () => {
+      focused = false;
       lastSent = false;
       sendDesktopOrbPresence(pageId, false);
     };
     report();
-    window.addEventListener("focus", report);
-    window.addEventListener("blur", report);
-    document.addEventListener("visibilitychange", report);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("blur", onBlur);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pointerdown", onInteract, true);
+    window.addEventListener("keydown", onInteract, true);
     window.addEventListener("pagehide", leave);
     window.addEventListener("beforeunload", leave);
     return () => {
       window.clearInterval(heartbeat);
-      window.removeEventListener("focus", report);
-      window.removeEventListener("blur", report);
-      document.removeEventListener("visibilitychange", report);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("blur", onBlur);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pointerdown", onInteract, true);
+      window.removeEventListener("keydown", onInteract, true);
       window.removeEventListener("pagehide", leave);
       window.removeEventListener("beforeunload", leave);
       if (lastSent !== false) sendDesktopOrbPresence(pageId, false);

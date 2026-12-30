@@ -7,10 +7,11 @@ import { createJiti } from "jiti";
 const jiti = createJiti(import.meta.url, { tsconfigPaths: true });
 const { SIDEBAR_SETTLE_MS, sidebarOpenAtBreakpoint } = await jiti.import("../lib/sidebar-open.ts");
 
-const shell = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
-const sidebar = await readFile(new URL("./SessionSidebar.tsx", import.meta.url), "utf8");
-const tree = await readFile(new URL("./SessionTree.tsx", import.meta.url), "utf8");
-const globals = await readFile(new URL("../app/globals.css", import.meta.url), "utf8");
+const read = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
+const shell = await read(new URL("./AppShell.tsx", import.meta.url));
+const sidebar = await read(new URL("./SessionSidebar.tsx", import.meta.url));
+const tree = await read(new URL("./SessionTree.tsx", import.meta.url));
+const globals = await read(new URL("../app/globals.css", import.meta.url));
 
 function between(source, start, end) {
   const from = source.indexOf(start);

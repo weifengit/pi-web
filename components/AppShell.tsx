@@ -469,9 +469,10 @@ export function AppShell() {
     const timer = setTimeout(() => setSidebarSettled(true), SIDEBAR_SETTLE_MS);
     return () => clearTimeout(timer);
   }, [sidebarOpen]);
-  // The address carries this tab's choice (`?sidebar=collapsed`), which is what a
-  // reload reads (`getInitialNavigation()`): one tab's toggle never reaches
-  // another's, and nothing has to be restored after the first paint. Keyed on the
+  // The address carries this tab's choice (`?sidebar=open` while open; absent for
+  // the default collapsed state), which is what a reload reads
+  // (`getInitialNavigation()`): one tab's toggle never reaches another's, and
+  // nothing has to be restored after the first paint. Keyed on the
   // query too — a session pick rebuilds it and would otherwise drop the parameter —
   // and the desktop only: a phone's drawer closes on every pick, and that is not a
   // choice to write into its address.

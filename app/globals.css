@@ -5432,8 +5432,16 @@ button.chat-cost-session-row:focus-visible {
   overflow-wrap: anywhere;
 }
 
-/* Source control changed-file rows: file actions show on the row under the pointer (or keyboard focus). */
+/* Source control changed-file rows: file actions show on the row under the pointer (or keyboard focus).
+   Outside hover/focus the action box takes no width, so the file name uses the whole row;
+   on hover/focus the 0-width hidden buttons remain tabbable and reveal on :focus-within. */
 .git-change-row .git-change-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  max-width: 0;
+  overflow: hidden;
   opacity: 0;
   pointer-events: none;
   transition: opacity 90ms ease-out;
@@ -5441,12 +5449,14 @@ button.chat-cost-session-row:focus-visible {
 
 .git-change-row:hover .git-change-actions,
 .git-change-row:focus-within .git-change-actions {
+  max-width: 72px;
   opacity: 1;
   pointer-events: auto;
 }
 
 @media (hover: none) {
   .git-change-row .git-change-actions {
+    max-width: 72px;
     opacity: 1;
     pointer-events: auto;
   }

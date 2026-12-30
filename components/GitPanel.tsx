@@ -1731,7 +1731,7 @@ function ChangeRow({
         </span>
         <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}</span>
       </button>
-      <span className="git-change-actions" style={{ display: "inline-flex", alignItems: "center", gap: 1, flexShrink: 0 }}>
+      <span className="git-change-actions">
         <button
           type="button"
           onClick={onOpenSource}

@@ -10,7 +10,7 @@
 import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream, mkdirSync, readFileSync } from "node:fs";
-import { access, chmod, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, readdir, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -149,10 +149,16 @@ function runCommand(command: string, args: string[]): Promise<void> {
 }
 
 async function extractZip(zipPath: string, targetDir: string): Promise<void> {
+  const windowsSystemRoot = process.env.SystemRoot || process.env.WINDIR || "C:\\Windows";
+  // On Windows, do not resolve `tar` through PATH: Git for Windows and MSYS
+  // put GNU tar first, which cannot read zip files and exits non-zero. Use the
+  // signed-in OS tar.exe at its fixed location, then .NET ZipFile directly
+  // (the Expand-Archive module can pick up a mismatched PowerShell 7 copy).
+  const powershellUnzip = `$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${zipPath.replace(/'/g, "''")}', '${targetDir.replace(/'/g, "''")}')`;
   const attempts: Array<[string, string[]]> = process.platform === "win32"
     ? [
-        ["tar", ["-xf", zipPath, "-C", targetDir]],
-        ["powershell", ["-NoProfile", "-Command", `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${targetDir.replace(/'/g, "''")}' -Force`]],
+        [join(windowsSystemRoot, "System32", "tar.exe"), ["-xf", zipPath, "-C", targetDir]],
+        ["powershell", ["-NoProfile", "-NonInteractive", "-Command", powershellUnzip]],
       ]
     : process.platform === "darwin"
       ? [
@@ -168,9 +174,14 @@ async function extractZip(zipPath: string, targetDir: string): Promise<void> {
   for (const [command, args] of attempts) {
     try {
       await runCommand(command, args);
-      return;
+      // A failed PowerShell command can still exit 0 when its error is not
+      // terminating; an empty target means extraction did not happen.
+      if ((await readdir(targetDir)).length > 0) return;
+      throw new Error(`Extraction left ${targetDir} empty`);
     } catch (error) {
       lastError = error;
+      await rm(targetDir, { recursive: true, force: true }).catch(() => undefined);
+      await mkdir(targetDir, { recursive: true }).catch(() => undefined);
     }
   }
   throw new Error(`Could not extract Electron zip: ${lastError instanceof Error ? lastError.message : String(lastError)}`);

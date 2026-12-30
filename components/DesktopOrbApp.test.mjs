@@ -5,7 +5,7 @@ import test from "node:test";
 const source = await readFile(new URL("./DesktopOrbApp.tsx", import.meta.url), "utf8");
 
 test("the ball and expanded panel have no drop shadow", () => {
-  for (const selector of [".orb-ball", ".orb-panel", ".orb-tooltip-layer"]) {
+  for (const selector of [".orb-ball", ".orb-panel"]) {
     const escaped = selector.replace(/\./g, "\\.");
     const block = source.match(new RegExp(`${escaped} \\{([\\s\\S]*?)\\}`))?.[1] ?? "";
     assert.match(block, /box-shadow:\s*none;/, selector);
@@ -22,7 +22,13 @@ test("hovering the ball waits 2s before expanding, while pressing to drag still 
 test("collapsing hides portaled overlays and closes them via an outside press", () => {
   assert.match(source, /document\.body\.dataset\.orbCollapsed = orb\.expanded \? "false" : "true";/);
   assert.match(source, /if \(!orb\.expanded\) \{[\s\S]*?replayOutsidePress\(document\);\s*document\.dispatchEvent\(new Event\(ORB_COLLAPSED_EVENT\)\);/);
-  assert.match(source, /body\[data-orb-collapsed="true"\] > :not\(\[data-desktop-orb-root\]\):not\(\.orb-tooltip-layer\) \{ display: none !important; \}/);
+  assert.match(source, /body\[data-orb-collapsed="true"\] > :not\(\[data-desktop-orb-root\]\) \{ display: none !important; \}/);
+});
+
+test("orb controls use aria-label only and never render a body tooltip layer", () => {
+  assert.doesNotMatch(source, /orb-tooltip-layer/);
+  assert.doesNotMatch(source, /document\.createElement\("div"\)/);
+  assert.doesNotMatch(source, /\btitle=/);
 });
 
 test("expanding the orb focuses the composer once it is ready", () => {

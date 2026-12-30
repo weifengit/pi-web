@@ -129,7 +129,7 @@ async function defaultOrbCwd(): Promise<string | null> {
 const ORB_CSS = `
 html, body { background: transparent !important; }
 body { overflow: hidden !important; }
-body[data-orb-collapsed="true"] > :not([data-desktop-orb-root]):not(.orb-tooltip-layer) { display: none !important; }
+body[data-orb-collapsed="true"] > :not([data-desktop-orb-root]) { display: none !important; }
 body[data-orb-collapsed="true"] .composer-stats-popover { display: none !important; }
 [data-desktop-orb-root] {
   position: fixed; inset: 0; box-sizing: border-box;
@@ -203,15 +203,6 @@ body[data-orb-collapsed="true"] .composer-stats-popover { display: none !importa
 .orb-history-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .orb-history-empty { padding: 24px 12px; text-align: center; font-size: 12px; color: var(--text-dim); }
 .orb-history-running { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
-.orb-tooltip-layer {
-  position: fixed; z-index: 60; box-sizing: border-box;
-  max-width: min(220px, calc(100vw - 16px));
-  padding: 4px 8px; border: 1px solid var(--border); border-radius: 6px;
-  background: var(--bg-panel); color: var(--text);
-  box-shadow: none;
-  font-size: 11px; line-height: 1.35; white-space: normal; overflow-wrap: anywhere;
-  transform: translateX(-50%); pointer-events: none;
-}
 `;
 
 /**
@@ -304,77 +295,6 @@ export function DesktopOrbApp() {
       window.clearInterval(timer);
     };
   }, [api]);
-
-  // Native title tooltips are drawn by the OS and clipped by the small orb
-  // window; show each title as an in-window tooltip instead (the attribute is
-  // removed while hovered so the native one never appears).
-  useEffect(() => {
-    const root = document.querySelector<HTMLElement>("[data-desktop-orb-root]");
-    if (!root) return;
-    const layer = document.createElement("div");
-    layer.className = "orb-tooltip-layer";
-    layer.setAttribute("role", "tooltip");
-    layer.style.display = "none";
-    document.body.appendChild(layer);
-    let active: { element: HTMLElement; title: string } | null = null;
-
-    const clear = () => {
-      if (!active) return;
-      const { element, title } = active;
-      active = null;
-      layer.style.display = "none";
-      layer.textContent = "";
-      if (element.isConnected && !element.hasAttribute("title")) element.setAttribute("title", title);
-    };
-
-    const show = (target: EventTarget | null) => {
-      const element = target instanceof Element ? target.closest<HTMLElement>("[title]") : null;
-      if (!element || element === active?.element) return;
-      const title = element.getAttribute("title")?.trim();
-      clear();
-      if (!title) return;
-      element.removeAttribute("title");
-      active = { element, title };
-      const rect = element.getBoundingClientRect();
-      const center = Math.min(Math.max(rect.left + rect.width / 2, 110), window.innerWidth - 110);
-      layer.textContent = title;
-      layer.style.left = `${center}px`;
-      if (rect.bottom + 64 <= window.innerHeight) {
-        layer.style.top = `${rect.bottom + 6}px`;
-        layer.style.bottom = "";
-      } else {
-        layer.style.top = "";
-        layer.style.bottom = `${window.innerHeight - rect.top + 6}px`;
-      }
-      layer.style.display = "block";
-    };
-
-    const onOver = (event: Event) => show(event.target);
-    const onOut = (event: Event) => {
-      if (!active) return;
-      const related = (event as PointerEvent).relatedTarget as Node | null;
-      if (related && active.element.contains(related)) return;
-      clear();
-    };
-    const onBlur = () => clear();
-    const onDown = () => clear();
-    root.addEventListener("pointerover", onOver, true);
-    root.addEventListener("pointerout", onOut, true);
-    root.addEventListener("focusin", onOver, true);
-    root.addEventListener("focusout", onOut, true);
-    root.addEventListener("pointerdown", onDown, true);
-    window.addEventListener("blur", onBlur);
-    return () => {
-      root.removeEventListener("pointerover", onOver, true);
-      root.removeEventListener("pointerout", onOut, true);
-      root.removeEventListener("focusin", onOver, true);
-      root.removeEventListener("focusout", onOut, true);
-      root.removeEventListener("pointerdown", onDown, true);
-      window.removeEventListener("blur", onBlur);
-      clear();
-      layer.remove();
-    };
-  }, []);
 
   const refreshRunning = useCallback(async () => {
     try {
@@ -776,14 +696,13 @@ export function DesktopOrbApp() {
               <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
             </svg>
           </span>
-          <span className="orb-title" title={headerTitle}>
+          <span className="orb-title">
             {dragging ? t("desktopOrb.moving") : headerTitle}
           </span>
           <button
             type="button"
             className="orb-icon-button"
             aria-label={t("desktopOrb.history")}
-            title={t("desktopOrb.history")}
             aria-pressed={view === "history"}
             onClick={() => setView((current) => (current === "history" ? "chat" : "history"))}
           >
@@ -796,7 +715,6 @@ export function DesktopOrbApp() {
             type="button"
             className="orb-icon-button"
             aria-label={t("desktopOrb.newChat")}
-            title={t("desktopOrb.newChat")}
             onClick={() => void startNewChat()}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -807,7 +725,6 @@ export function DesktopOrbApp() {
             type="button"
             className="orb-icon-button"
             aria-label={t(orb.pinned ? "desktopOrb.unpin" : "desktopOrb.pin")}
-            title={t(orb.pinned ? "desktopOrb.unpin" : "desktopOrb.pin")}
             aria-pressed={orb.pinned}
             onClick={togglePin}
           >
@@ -820,7 +737,6 @@ export function DesktopOrbApp() {
             type="button"
             className="orb-icon-button"
             aria-label={t(orb.large ? "desktopOrb.restore" : "desktopOrb.expand")}
-            title={t(orb.large ? "desktopOrb.restore" : "desktopOrb.expand")}
             aria-pressed={orb.large}
             onClick={toggleLarge}
           >
@@ -834,7 +750,6 @@ export function DesktopOrbApp() {
             type="button"
             className="orb-icon-button"
             aria-label={t("desktopOrb.open")}
-            title={t("desktopOrb.open")}
             onClick={openMain}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -846,7 +761,6 @@ export function DesktopOrbApp() {
             type="button"
             className="orb-icon-button"
             aria-label={t("desktopOrb.collapse")}
-            title={t("desktopOrb.collapse")}
             onClick={collapseOrb}
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -882,7 +796,6 @@ export function DesktopOrbApp() {
                 type="button"
                 className="orb-icon-button"
                 aria-label={t("desktopOrb.backToChat")}
-                title={t("desktopOrb.backToChat")}
                 onClick={() => setView("chat")}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -894,7 +807,6 @@ export function DesktopOrbApp() {
                 type="button"
                 className="orb-icon-button"
                 aria-label={t("desktopOrb.newChat")}
-                title={t("desktopOrb.newChat")}
                 onClick={() => void startNewChat()}
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

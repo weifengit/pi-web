@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 
-const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const read = async (url) => (await readFile(url, "utf8")).replace(/\r\n/g, "\n");
+const source = await read(new URL("./AppShell.tsx", import.meta.url));
 // The reader the writer has to agree with on the parameter's name.
-const navigation = await readFile(new URL("../lib/initial-navigation.ts", import.meta.url), "utf8");
+const navigation = await read(new URL("../lib/initial-navigation.ts", import.meta.url));
 
 function between(start, end) {
   const from = source.indexOf(start);
@@ -57,5 +58,5 @@ test("a reload reads the address on the first render, so nothing flashes", () =>
   // chat, for as long as the page was busy loading.
   assert.match(source, /const \[sidebarOpen, setSidebarOpen\] = useState\(\(\) => sidebarOpenAtBreakpoint\(isMobile, !initialNavigation\.sidebarCollapsed\)\);/);
   // Writer and reader name the same parameter the same way.
-  assert.match(navigation, /sidebarCollapsed: searchParams\.get\("sidebar"\) === "collapsed",/);
+  assert.match(navigation, /sidebarCollapsed: searchParams\.get\("sidebar"\) !== "open",/);
 });

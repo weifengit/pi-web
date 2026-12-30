@@ -97,12 +97,18 @@ export function parseGeneratedCommitMessage(raw: string): string {
   return characters.length > MAX_MESSAGE_LENGTH ? characters.slice(0, MAX_MESSAGE_LENGTH).join("").trim() : value;
 }
 
-function resolveCommitThinkingLevel(model: Parameters<typeof getSupportedThinkingLevels>[0]): ThinkingLevel {
+export function resolveCommitThinkingLevel(model: Parameters<typeof getSupportedThinkingLevels>[0]): ThinkingLevel {
   if (!model.reasoning) return "off";
   const supported = getSupportedThinkingLevels(model);
+  // `supported` lists "off" first for reasoning models; picking it as the first
+  // usable level made generation take the non-reasoning path (maxTokens: 512),
+  // where a model that still emits reasoning tokens spent the whole budget on
+  // thinking and returned no message (stopReason "length"). A reasoning model
+  // must be asked for a non-off thinking level and left its provider's output budget.
+  const reasoningLevels = supported.filter((level) => level !== "off");
   const rejectsMinimal = model.api === "google-generative-ai" || /gemini/i.test(model.id);
-  const usable = rejectsMinimal ? supported.filter((level) => level !== "off" && level !== "minimal") : supported;
-  return usable[0] ?? supported[0] ?? "off";
+  const usable = rejectsMinimal ? reasoningLevels.filter((level) => level !== "minimal") : reasoningLevels;
+  return usable[0] ?? reasoningLevels[0] ?? "off";
 }
 
 export interface GeneratedCommitMessage {
@@ -136,38 +142,57 @@ export async function generateCommitMessage(cwd: string): Promise<GeneratedCommi
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   try {
-    const message = await runtime.completeSimple(
-      model,
-      normalizeContext({
-        systemPrompt: SYSTEM_PROMPT,
-        messages: [{
-          role: "user",
-          content: [{ type: "text", text: buildCommitMessagePrompt(context) }],
-          timestamp: Date.now(),
-        }],
-      }),
-      {
-        ...(thinkingLevel === "off" ? { maxTokens: 512 } : {}),
-        cacheRetention: oneShotCacheRetention(model),
-        sessionId: randomUUID(),
-        signal: controller.signal,
-        timeoutMs: REQUEST_TIMEOUT_MS,
-        maxRetries: 0,
-        ...(thinkingLevel !== "off" ? { reasoning: thinkingLevel } : {}),
-      },
-    );
-    if (message.stopReason === "error") {
-      throw new Error(message.errorMessage || "The commit message request failed");
-    }
-    if (message.stopReason === "aborted") {
-      throw new Error("Commit message generation timed out");
-    }
-    const text = message.content
+    const requestContext = normalizeContext({
+      systemPrompt: SYSTEM_PROMPT,
+      messages: [{
+        role: "user",
+        content: [{ type: "text", text: buildCommitMessagePrompt(context) }],
+        timestamp: Date.now(),
+      }],
+    });
+    const requestOptions = {
+      cacheRetention: oneShotCacheRetention(model),
+      sessionId: randomUUID(),
+      signal: controller.signal,
+      timeoutMs: REQUEST_TIMEOUT_MS,
+      maxRetries: 0,
+      // Reasoning models keep the provider's output budget (their thinking
+      // still uses tokens even when the level is "off" on some providers).
+      ...(model.reasoning ? {} : { maxTokens: 512 }),
+      ...(model.reasoning && thinkingLevel !== "off" ? { reasoning: thinkingLevel } : {}),
+    };
+    const request = () => runtime.completeSimple(model, requestContext, requestOptions);
+    const readText = (message: Awaited<ReturnType<typeof request>>) => message.content
       .filter((block) => block.type === "text")
       .map((block) => block.text)
       .join("\n")
       .trim();
-    if (!text) throw new Error("The model did not return a commit message");
+    const assertNotFailed = (message: Awaited<ReturnType<typeof request>>) => {
+      if (message.stopReason === "error") {
+        throw new Error(message.errorMessage || "The commit message request failed");
+      }
+      if (message.stopReason === "aborted") {
+        throw new Error("Commit message generation timed out");
+      }
+    };
+
+    let message = await request();
+    assertNotFailed(message);
+    let text = readText(message);
+    if (!text && message.stopReason === "length" && !model.reasoning) {
+      // A provider that emits reasoning tokens for a model not marked as
+      // reasoning can exhaust the small 512-token budget; retry once with room.
+      message = await runtime.completeSimple(model, requestContext, { ...requestOptions, maxTokens: 2048 });
+      assertNotFailed(message);
+      text = readText(message);
+    }
+    if (!text) {
+      throw new Error(
+        message.stopReason === "length"
+          ? "The model reached its output limit before writing a commit message"
+          : "The model did not return a commit message",
+      );
+    }
     return {
       message: parseGeneratedCommitMessage(text),
       model: { provider: model.provider, id: model.id },
