@@ -6,7 +6,7 @@ import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security"
 
 export const dynamic = "force-dynamic";
 
-const ACTIONS: readonly GitOpAction[] = ["stage", "unstage", "commit", "switchBranch", "createBranch", "fetch", "pull", "push", "sync"];
+const ACTIONS: readonly GitOpAction[] = ["stage", "unstage", "discard", "commit", "switchBranch", "createBranch", "fetch", "pull", "push", "sync"];
 
 // POST /api/git/ops - body { cwd, action, paths?, message?, name? }: one source-control action.
 export async function POST(request: NextRequest) {

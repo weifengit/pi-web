@@ -11,6 +11,8 @@ import type { MessageKey } from "@/lib/i18n/types";
 interface Props {
   /** The folder the repository is cloned into (the directory picker's current folder). */
   parentPath: string;
+  /** A repository chosen before the dialog opened. */
+  initialRepoUrl?: string;
   onClose: () => void;
   /** The cloned folder; the dialog closes and the picker selects it as a project folder. */
   onAdd: (path: string) => void;
@@ -74,9 +76,9 @@ function LockIcon() {
   );
 }
 
-export function GitHubCloneDialog({ parentPath, onClose, onAdd }: Props) {
+export function GitHubCloneDialog({ parentPath, initialRepoUrl, onClose, onAdd }: Props) {
   const { t } = useI18n();
-  const [repoUrl, setRepoUrl] = useState("");
+  const [repoUrl, setRepoUrl] = useState(initialRepoUrl ?? "");
   const [folderName, setFolderName] = useState("");
   const [starting, setStarting] = useState(false);
   const [taskId, setTaskId] = useState<string | null>(null);
@@ -140,7 +142,8 @@ export function GitHubCloneDialog({ parentPath, onClose, onAdd }: Props) {
     setReposLoading(true);
     setReposError("");
     try {
-      const response = await fetch("/api/github/repos", { cache: "no-store" });
+      const query = parentPath ? `?cwd=${encodeURIComponent(parentPath)}` : "";
+      const response = await fetch(`/api/github/repos${query}`, { cache: "no-store" });
       const body = await response.json().catch(() => ({})) as { items?: GitHubRepoItem[]; error?: string };
       setRepos(Array.isArray(body.items) ? body.items : []);
       setReposError(body.error ?? (response.ok ? "" : `HTTP ${response.status}`));

@@ -1118,9 +1118,11 @@ html[data-keyboard-open] .terminal-extra-keys {
 
 .scrollbar-subtle::-webkit-scrollbar-thumb {
   background-color: transparent;
+  transition: background-color 260ms ease;
 }
 .scrollbar-subtle.scrollbar-visible::-webkit-scrollbar-thumb {
   background-color: color-mix(in srgb, var(--text-dim) 45%, transparent);
+  transition: background-color 160ms ease;
 }
 .scrollbar-subtle.scrollbar-visible::-webkit-scrollbar-thumb:hover {
   background-color: color-mix(in srgb, var(--text-dim) 72%, transparent);
@@ -5428,4 +5430,202 @@ button.chat-cost-session-row:focus-visible {
   font-size: 11px;
   line-height: 1.35;
   overflow-wrap: anywhere;
+}
+
+/* Source control changed-file rows: file actions show on the row under the pointer (or keyboard focus). */
+.git-change-row .git-change-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+
+.git-change-row:hover .git-change-actions,
+.git-change-row:focus-within .git-change-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .git-change-row .git-change-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* Source control section rows (e.g. "Changes"): batch actions show on hover or keyboard focus. */
+.git-section-row .git-section-actions {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 90ms ease-out;
+}
+
+.git-section-row:hover .git-section-actions,
+.git-section-row:focus-within .git-section-actions {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+@media (hover: none) {
+  .git-section-row .git-section-actions {
+    opacity: 1;
+    pointer-events: auto;
+  }
+}
+
+/* In-page discard confirmation, anchored to the left side of the viewport instead of centered. */
+.git-confirm-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.28);
+}
+
+.git-confirm-dialog {
+  width: min(320px, calc(100vw - 32px));
+  box-sizing: border-box;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-panel);
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.28);
+  outline: none;
+}
+
+.git-confirm-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.git-confirm-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--danger);
+}
+
+.git-confirm-message {
+  margin-top: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.git-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+.git-confirm-button {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.git-confirm-button:hover {
+  background: var(--bg-hover);
+}
+
+.git-confirm-button.is-danger {
+  border-color: var(--danger);
+  background: var(--danger);
+  color: #fff;
+}
+
+.git-confirm-button.is-danger:hover {
+  background: var(--danger);
+  filter: brightness(1.08);
+}
+
+/* Inline source-control action feedback: current operation and last result. */
+.git-status-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+  border-radius: 5px;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.4;
+  word-break: break-word;
+}
+
+.git-status-banner.is-busy {
+  border-left-color: var(--text-muted);
+  color: var(--text-muted);
+}
+
+.git-status-banner.is-error {
+  border-left-color: var(--danger);
+}
+
+.git-status-spinner {
+  width: 10px;
+  height: 10px;
+  margin-top: 2px;
+  border: 1.5px solid var(--border);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  flex-shrink: 0;
+  animation: git-status-spin 0.7s linear infinite;
+}
+
+@keyframes git-status-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .git-status-spinner {
+    animation-duration: 1.8s;
+  }
+}
+
+/* Resizable splitter between the source-control Changes and commit-history panes. */
+.git-pane-resizer {
+  position: relative;
+  height: 7px;
+  flex-shrink: 0;
+  border: none;
+  border-top: 1px solid var(--border);
+  background: transparent;
+  cursor: row-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.git-pane-resizer::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 1px;
+  width: 30px;
+  height: 2px;
+  border-radius: 999px;
+  background: transparent;
+  transform: translateX(-50%);
+  transition: background 120ms ease-out;
+}
+
+.git-pane-resizer:hover::after,
+.git-pane-resizer:focus-visible::after,
+.git-pane-resizer.is-dragging::after {
+  background: var(--accent);
 }

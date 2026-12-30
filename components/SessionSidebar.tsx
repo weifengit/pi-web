@@ -274,7 +274,9 @@ interface Props {
     projectRoot?: string | null,
     projectKey?: string | null,
   ) => void;
-  onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget; commit?: string }) => void;
+  /** Adds a validated project folder and enters it; Source Control's project switcher uses it. */
+  onAddProject?: (target: { cwd: string; root: string; key: string }) => void | Promise<void>;
+  onOpenFile?: (filePath: string, fileName: string, options?: { sourceSessionId?: string | null; modeHint?: "diff" | "source"; target?: FileLinkTarget; commit?: string }) => void;
   /** The explorer moved or renamed an entry (lexical paths, as tabs hold them). */
   onFileEntryMoved?: (from: string, to: string) => void;
   onFileEntryDeleted?: (path: string) => void;
@@ -554,7 +556,7 @@ function buttonAnchor(element: HTMLElement, align: "start" | "end"): SidebarMenu
 
 export { sameIdsOr };
 
-export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesOnly = false, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onUnreadSessionIdsChange, onReadAtChange, onSessionsChange, visible = true }: Props) {
+export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSideChat, onNewSession, controlRef, onNewSessionContextChange, initialSessionId, initialSessionLinked, skipInitialProjectSelection, onInitialRestoreDone, refreshKey, onSessionDeleted, selectedCwd: selectedCwdProp, onCwdChange, onOpenFile, onFileEntryMoved, onFileEntryDeleted, onOpenTerminal, filesOnly = false, explorerRefreshKey, onExplorerRefresh, onAtMention, onAtMentions, onInsertSessionReference, onBackgroundTaskDone, hiddenFinishedSessionIds, onRunningSessionIdsChange, onUnreadSessionIdsChange, onReadAtChange, onSessionsChange, onAddProject, visible = true }: Props) {
   const { t } = useI18n();
   const isMobile = useIsMobile();
   // The session list's touch layout (tall rows, ⋯ always shown) follows a
@@ -3035,7 +3037,15 @@ export function SessionSidebar({ selectedSessionId, onSelectSession, onSelectSid
           <GitPanel
             cwd={explorerCwd}
             refreshKey={explorerKey}
-            onOpenFile={(filePath, options) => onOpenFile?.(filePath, filePath.split(/[\\/]/).pop() ?? filePath, { modeHint: "diff", ...(options?.commit ? { commit: options.commit } : {}) })}
+            projects={projectChoiceList}
+            activeProjectKey={currentProjectKey}
+            onSelectProject={handleFilesPick}
+            onAddProject={onAddProject}
+            onOpenFile={(filePath, options) => onOpenFile?.(filePath, filePath.split(/[\\/]/).pop() ?? filePath, {
+              ...(options?.modeHint && options.modeHint !== "source" ? { modeHint: options.modeHint } : {}),
+              ...(options?.modeHint === "source" ? { modeHint: "source" } : {}),
+              ...(options?.commit ? { commit: options.commit } : {}),
+            })}
           />
         </div>
       )}

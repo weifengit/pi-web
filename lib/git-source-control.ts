@@ -2,7 +2,7 @@ import { execFile } from "node:child_process";
 import path from "node:path";
 import { promisify } from "node:util";
 import { projectGitEnvironment, readOnlyGitEnvironment } from "./git-environment";
-import { commitFileStatus, parseGitNameStatusZ, parseGitNumstatZ } from "./git-status";
+import { commitFileStatus, parseGitNameStatusZ, parseGitNumstatZ, parseGitPorcelainV1 } from "./git-status";
 import type { GitCommitDetail, GitCommitFile } from "./git-types";
 import { resolveExistingPath } from "./paths";
 
@@ -29,6 +29,8 @@ export interface GitOverview {
   branches: string[];
   upstream: string | null;
   remotes: string[];
+  /** Configured remote URLs, used to infer the GitHub owner for repository listings. */
+  remoteUrls: string[];
   ahead: number;
   behind: number;
   commits: GitCommitSummary[];
@@ -39,7 +41,7 @@ export function isValidCommitHash(hash: string): boolean {
   return /^[0-9a-f]{4,64}$/i.test(hash);
 }
 
-export type GitOpAction = "stage" | "unstage" | "commit" | "switchBranch" | "createBranch" | "fetch" | "pull" | "push" | "sync";
+export type GitOpAction = "stage" | "unstage" | "discard" | "commit" | "switchBranch" | "createBranch" | "fetch" | "pull" | "push" | "sync";
 
 export interface GitOpResult {
   ok: true;
@@ -110,19 +112,24 @@ export function repoRelativePath(repositoryRoot: string, filePath: string): stri
 export async function getGitOverview(cwd: string): Promise<GitOverview> {
   const root = await repositoryRoot(cwd);
   if (!root) {
-    return { isGitRepository: false, repositoryRoot: null, branch: null, detached: false, branches: [], upstream: null, remotes: [], ahead: 0, behind: 0, commits: [] };
+    return { isGitRepository: false, repositoryRoot: null, branch: null, detached: false, branches: [], upstream: null, remotes: [], remoteUrls: [], ahead: 0, behind: 0, commits: [] };
   }
-  const [symbolic, branches, upstreamRaw, remotesRaw, commitsRaw] = await Promise.all([
+  const [symbolic, branches, upstreamRaw, remotesRaw, remoteUrlsRaw, commitsRaw] = await Promise.all([
     git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => ""),
     git(root, ["for-each-ref", "--format=%(refname:short)", "refs/heads"]).catch(() => ""),
     git(root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).catch(() => ""),
     git(root, ["remote"]).catch(() => ""),
+    git(root, ["config", "--get-regexp", "^remote\\..*\\.url$"]).catch(() => ""),
     git(root, ["log", "--max-count=30", "--pretty=format:%h%x1f%H%x1f%s%x1f%an%x1f%aI%x1f%D"]).catch(() => ""),
   ]);
   const detached = !symbolic || symbolic === "HEAD";
   const branch = detached ? null : symbolic;
   const upstream = upstreamRaw || null;
   const remotes = remotesRaw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const remoteUrls = remoteUrlsRaw
+    .split(/\r?\n/)
+    .map((line) => line.trim().replace(/^\S+\s+/, ""))
+    .filter(Boolean);
   let ahead = 0;
   let behind = 0;
   if (upstream) {
@@ -156,6 +163,7 @@ export async function getGitOverview(cwd: string): Promise<GitOverview> {
     branches: branchesList,
     upstream,
     remotes,
+    remoteUrls,
     ahead,
     behind,
     commits,
@@ -166,6 +174,46 @@ async function requireRepo(cwd: string): Promise<string> {
   const root = await repositoryRoot(cwd);
   if (!root) throw new GitOperationError("Not a git repository");
   return root;
+}
+
+export interface GitChangeContext {
+  /** Working tree root. */
+  repositoryRoot: string;
+  branch: string;
+  /** The diff is against the index (`git diff --cached`), as the commit would use. */
+  staged: boolean;
+  /** `git status --porcelain=v1` lines, including untracked files. */
+  status: string[];
+  diffStat: string;
+  diff: string;
+  recentCommits: string[];
+}
+
+/** The changes a commit would record, for a commit-message model. */
+export async function getGitChangeContext(cwd: string): Promise<GitChangeContext> {
+  const root = await requireRepo(cwd);
+  const [stagedNamesRaw, branchRaw, statusRaw, recentRaw] = await Promise.all([
+    git(root, ["diff", "--cached", "--name-only"]).catch(() => ""),
+    git(root, ["rev-parse", "--abbrev-ref", "HEAD"]).catch(() => ""),
+    git(root, ["status", "--porcelain=v1"]).catch(() => ""),
+    git(root, ["log", "-8", "--pretty=%s"]).catch(() => ""),
+  ]);
+  const staged = stagedNamesRaw.trim().length > 0;
+  const diffArgs = staged ? ["diff", "--cached", "--no-color"] : ["diff", "--no-color"];
+  const statArgs = staged ? ["diff", "--cached", "--stat"] : ["diff", "--stat"];
+  const [diffStat, diff] = await Promise.all([
+    git(root, statArgs).catch(() => ""),
+    git(root, diffArgs).catch(() => ""),
+  ]);
+  return {
+    repositoryRoot: root,
+    branch: branchRaw && branchRaw !== "HEAD" ? branchRaw : "",
+    staged,
+    status: statusRaw.split(/\r?\n/).map((line) => line.trimEnd()).filter(Boolean),
+    diffStat,
+    diff,
+    recentCommits: recentRaw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean),
+  };
 }
 
 /** Files changed by one commit (its first parent), with per-file line counts when git reports them. */
@@ -237,6 +285,35 @@ export async function runGitOperation(
         } catch {
           // An unborn HEAD (no commit yet) cannot restore from HEAD: drop the index entries.
           await runWrite(paths.length > 0 ? ["rm", "--cached", "-r", "-q", "--", ...paths] : ["rm", "--cached", "-r", "-q", "--", "."]);
+        }
+        return { ok: true };
+      }
+      case "discard": {
+        // Undo working tree changes (and the index entry): tracked files come back from HEAD,
+        // untracked or newly added files are removed. Only paths inside the repo are accepted.
+        const paths = await statusPaths(root, root, options.paths);
+        if (paths.length === 0) throw new GitOperationError("No paths to discard");
+        const entries = parseGitPorcelainV1(await git(root, ["status", "--porcelain=v1", "-z"]));
+        const byPath = new Map<string, (typeof entries)[number]>();
+        for (const entry of entries) {
+          byPath.set(entry.path, entry);
+          if (entry.originalPath) byPath.set(entry.originalPath, entry);
+        }
+        for (const relative of paths) {
+          const entry = byPath.get(relative);
+          if (!entry) continue;
+          if (entry.indexStatus === "?" && entry.worktreeStatus === "?") {
+            await runWrite(["clean", "-fd", "--", relative]);
+            continue;
+          }
+          const related = entry.originalPath ? [entry.originalPath, relative] : [relative];
+          try {
+            await runWrite(["restore", "--source=HEAD", "--staged", "--worktree", "--", ...related]);
+          } catch {
+            // A file added since HEAD has nothing to restore: drop it from the index and remove it.
+            await runWrite(["rm", "--cached", "-f", "-q", "--", ...related]).catch(() => { /* already gone from the index */ });
+            await runWrite(["clean", "-fd", "--", relative]).catch(() => { /* untracked leftovers only */ });
+          }
         }
         return { ok: true };
       }

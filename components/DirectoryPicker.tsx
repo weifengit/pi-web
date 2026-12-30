@@ -116,9 +116,13 @@ interface Props {
   error?: string | null;
   /** Offer cloning a GitHub repository into the listed folder as an alternative to picking one. */
   githubClone?: boolean;
+  /** Open the GitHub clone dialog right away (an "Add Git project" entry). */
+  initialGithubClone?: boolean;
+  /** Repository URL preselected in the clone dialog (a row of the user's repositories). */
+  initialRepoUrl?: string;
 }
 
-export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false, error, githubClone = false }: Props) {
+export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false, error, githubClone = false, initialGithubClone = false, initialRepoUrl }: Props) {
   const { t } = useI18n();
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
   const [currentPath, setCurrentPath] = useState("");
@@ -129,7 +133,7 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [createOpen, setCreateOpen] = useState(false);
-  const [cloneOpen, setCloneOpen] = useState(false);
+  const [cloneOpen, setCloneOpen] = useState(initialGithubClone);
   const [directoryName, setDirectoryName] = useState("");
   const [createError, setCreateError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
@@ -412,6 +416,7 @@ export function DirectoryPicker({ onCancel, onSelect, initialPath, busy = false,
         {cloneOpen && (
           <GitHubCloneDialog
             parentPath={currentPath}
+            initialRepoUrl={initialRepoUrl}
             onClose={() => { if (!busy) setCloneOpen(false); }}
             onAdd={(path) => {
               setCloneOpen(false);

@@ -894,7 +894,7 @@ export function AppShell() {
     /* A dev server can stop/start or change its URL across a restart: ask once
      * for every restored preview tab. Live → use the new address; loopbackOnly
      * → show the notice; gone → clear the stale URL so the panel shows its
-     * empty prompt (在上方输入开发服务器地址。) instead of a dead iframe. */
+     * waiting prompt and keeps checking instead of a dead iframe. */
     for (const tab of restoredPreviews) {
       if (!tab.cwd) continue;
       void probePreview(tab.cwd).then((probed) => {
@@ -1593,7 +1593,7 @@ export function AppShell() {
   const handleOpenFile = useCallback((
     openedPath: string,
     fileName: string,
-    options?: { sourceSessionId?: string | null; modeHint?: "diff"; target?: FileLinkTarget; commit?: string },
+    options?: { sourceSessionId?: string | null; modeHint?: "diff" | "source"; target?: FileLinkTarget; commit?: string },
   ) => {
     // One form per file, so every list opens the same tab and a tree move or
     // delete finds it: a Windows path with `/`, as the tree and chat links write
@@ -2384,6 +2384,7 @@ export function AppShell() {
         onSessionDeleted={handleSessionDeleted}
         selectedCwd={selectedSession?.cwd ?? newSessionCwd ?? null}
         onCwdChange={handleCwdChange}
+        onAddProject={handleAddProject}
         onOpenFile={handleOpenFile}
         onFileEntryMoved={handleFileEntryMoved}
         onFileEntryDeleted={handleFileEntryDeleted}

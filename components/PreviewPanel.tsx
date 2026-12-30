@@ -6,6 +6,9 @@ import { rewriteLoopbackPreviewUrl } from "@/lib/preview-url";
 import { withPiWebHostBridge } from "@/lib/ctrlzone-preview-url";
 import type { PreviewTab } from "./preview-tab-state";
 
+/** How often an active preview tab without an address asks whether a dev server has come up. */
+const DETECT_INTERVAL_MS = 2_000;
+
 interface Props {
   tab: PreviewTab;
   /** The loopback address of a dev server that only answers on this computer, for the notice instead of an iframe. */
@@ -41,6 +44,44 @@ export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
   useEffect(() => {
     if (shownUrl && shownUrl !== tab.url) onUrlChange(tab.id, shownUrl);
   }, [shownUrl, tab.url, tab.id, onUrlChange]);
+
+  // Waiting for a dev server: while the active preview has no address, keep asking
+  // the server so starting the dev server after opening the preview fills it in.
+  useEffect(() => {
+    if (tab.url || blocked || !tab.cwd) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const check = async () => {
+      try {
+        const response = await fetch(`/api/preview?cwd=${encodeURIComponent(tab.cwd as string)}`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        if (response.ok) {
+          const data = await response.json() as { url?: string | null; loopbackOnly?: string | null };
+          if (controller.signal.aborted) return;
+          if (typeof data.url === "string" && data.url) {
+            setBlocked("");
+            onUrlChange(tab.id, rewriteLoopbackPreviewUrl(data.url, remoteHost));
+            return;
+          }
+          if (typeof data.loopbackOnly === "string" && data.loopbackOnly) {
+            setBlocked(data.loopbackOnly);
+            return;
+          }
+        }
+      } catch {
+        // Not answering yet: retried below, unless the tab went away.
+      }
+      if (controller.signal.aborted) return;
+      timer = setTimeout(() => { void check(); }, DETECT_INTERVAL_MS);
+    };
+    void check();
+    return () => {
+      controller.abort();
+      if (timer) clearTimeout(timer);
+    };
+  }, [blocked, onUrlChange, remoteHost, tab.cwd, tab.id, tab.url]);
 
   // Check again after making the dev server listen on all interfaces on this computer.
   const retryDetection = useCallback(async () => {
@@ -107,14 +148,23 @@ export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
         <div style={{
           height: "100%",
           display: "flex",
+          flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
+          gap: 6,
           padding: 24,
           textAlign: "center",
           color: "var(--text-muted)",
           fontSize: 13,
         }}>
-          {t("preview.empty")}
+          {tab.cwd ? (
+            <>
+              <span style={{ color: "var(--text)" }}>{t("preview.waiting")}</span>
+              <span style={{ fontSize: 12, maxWidth: 320 }}>{t("preview.waitingHint")}</span>
+            </>
+          ) : (
+            <span>{t("preview.noProject")}</span>
+          )}
         </div>
       )}
     </div>
