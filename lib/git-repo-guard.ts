@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import {
@@ -22,6 +22,10 @@ const GIT_SETTINGS_FILE = "pi-web-git-guard.json";
 const PREPARE_TIMEOUT_MS = 60_000;
 const FINISH_TIMEOUT_MS = 300_000;
 const GIT_TIMEOUT_MS = 15_000;
+const VERSION_FILES = ["package.json", "composer.json", "pyproject.toml", "Cargo.toml", "VERSION", "version.txt"];
+const VERSION_COMMIT_TYPES = new Set(["feat", "fix", "perf"]);
+const CONVENTIONAL_MESSAGE = /^(feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert)(?:\([A-Za-z0-9._/-]+\))?(!)?: (.+)$/;
+const BANNED_COMMIT_SUBJECTS = new Set(["wip", "tmp", "update", "changes", "stuff", "fixup", "misc"]);
 
 export type GuardExec = (command: string, args: string[], options?: ExecOptions) => Promise<ExecResult>;
 
@@ -283,6 +287,187 @@ export async function isOwnRepository(exec: GuardExec, root: string): Promise<bo
   return isOwnRemoteUrl(url, await gitUserName(exec, root));
 }
 
+async function headCommit(exec: GuardExec, root: string): Promise<string | null> {
+  const result = await git(exec, root, ["rev-parse", "--verify", "HEAD"]);
+  const out = result.stdout.trim();
+  return result.code === 0 && out ? out : null;
+}
+
+async function tagNames(exec: GuardExec, root: string): Promise<Set<string>> {
+  const result = await git(exec, root, ["tag", "--list"]);
+  if (result.code !== 0) return new Set();
+  return new Set(result.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean));
+}
+
+// ---------------------------------------------------------------------------
+// Version iteration helpers
+// ---------------------------------------------------------------------------
+
+export function parseVersionFile(name: string, text: string): string | null {
+  const lower = name.toLowerCase();
+  if (lower.endsWith(".json")) {
+    try {
+      const data = JSON.parse(text) as { version?: unknown };
+      return data && typeof data === "object" && data.version ? String(data.version) : null;
+    } catch {
+      return null;
+    }
+  }
+  if (lower === "pyproject.toml" || lower === "cargo.toml") {
+    const header = lower === "pyproject.toml" ? "project" : "package";
+    const block = new RegExp(`^\\[${header}\\]\\s*([\\s\\S]*?)(?=^\\[|$)`, "m").exec(text);
+    if (!block) return null;
+    const version = /^\s*version\s*=\s*["']([^"']+)["']/m.exec(block[1]);
+    return version?.[1] ?? null;
+  }
+  const firstLine = text.trim().split(/\r?\n/)[0]?.trim();
+  return firstLine || null;
+}
+
+export function findVersionFile(root: string): string | null {
+  for (const name of VERSION_FILES) {
+    const file = join(root, name);
+    if (!existsSync(file)) continue;
+    try {
+      if (!statSync(file).isFile()) continue;
+      if (parseVersionFile(name, readFileSync(file, "utf8"))) return name;
+    } catch {
+      // Ignore unreadable files and try the next candidate.
+    }
+  }
+  return null;
+}
+
+function workingVersion(root: string, relpath: string): string | null {
+  try {
+    return parseVersionFile(relpath, readFileSync(join(root, relpath), "utf8"));
+  } catch {
+    return null;
+  }
+}
+
+async function committedVersion(exec: GuardExec, root: string, relpath: string): Promise<string | null> {
+  const result = await git(exec, root, ["show", `HEAD:${relpath}`]);
+  if (result.code !== 0) return null;
+  return parseVersionFile(relpath, result.stdout);
+}
+
+function changelogPaths(root: string): Set<string> {
+  const found = new Set<string>();
+  const scan = (dir: string, prefix: string) => {
+    try {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.isFile() && entry.name.toLowerCase().includes("changelog")) {
+          found.add(`${prefix}${entry.name}`);
+        }
+      }
+    } catch {
+      // A missing docs directory is fine.
+    }
+  };
+  scan(root, "");
+  scan(join(root, "docs"), "docs/");
+  return found;
+}
+
+export interface CommitMessageInfo {
+  problem: string | null;
+  type: string;
+  breaking: boolean;
+}
+
+export function validateCommitMessage(message: string): CommitMessageInfo {
+  const text = message.trim();
+  const firstLine = text.split(/\r?\n/)[0] ?? "";
+  const match = CONVENTIONAL_MESSAGE.exec(firstLine);
+  if (!match) {
+    return { problem: "提交信息需符合 Conventional Commits", type: "", breaking: false };
+  }
+  const type = match[1];
+  const subject = match[3].trim();
+  if (BANNED_COMMIT_SUBJECTS.has(subject.toLowerCase()) || subject.length < 3) {
+    return { problem: "提交标题过于笼统，请描述具体改动", type, breaking: false };
+  }
+  const breaking = Boolean(match[2]) || text.includes("BREAKING CHANGE");
+  return { problem: null, type, breaking };
+}
+
+function versionNotes(
+  root: string,
+  message: string,
+  stagedPaths: string[],
+  versionFile: string | null,
+): string[] {
+  const notes: string[] = [];
+  if (!versionFile) return notes;
+  const parsed = validateCommitMessage(message);
+  if (!parsed.type || (!VERSION_COMMIT_TYPES.has(parsed.type) && !parsed.breaking)) return notes;
+  const changelogs = changelogPaths(root);
+  const touched = stagedPaths.includes(versionFile) || stagedPaths.some((rel) => changelogs.has(rel));
+  if (touched) return notes;
+  const kind = parsed.breaking ? "breaking" : parsed.type;
+  notes.push(
+    `WARN: ${kind} commit 未更新 ${versionFile} 或 CHANGELOG；` +
+      "若项目按语义化版本迭代，请同步升版（优先走项目发版脚本）",
+  );
+  return notes;
+}
+
+function versionAfterCommitNote(versionFile: string | null, previousVersion: string | null, root: string): string | null {
+  if (!versionFile) return null;
+  const current = workingVersion(root, versionFile);
+  if (!current) return null;
+  if (previousVersion && previousVersion !== current) return `version: ${previousVersion} -> ${current}`;
+  if (previousVersion) return `version: ${current} (unchanged)`;
+  return `version: ${current}`;
+}
+
+/** Warn when commits made by the model or a release script bump features without touching the version file or changelog. */
+async function versionWarningForRange(
+  exec: GuardExec,
+  root: string,
+  fromHead: string | null,
+  toHead: string | null,
+): Promise<string | null> {
+  if (!fromHead || !toHead || fromHead === toHead) return null;
+  const versionFile = findVersionFile(root);
+  if (!versionFile) return null;
+  const log = await git(exec, root, ["log", "--format=%s%x00%B%x1e", `${fromHead}..${toHead}`]);
+  if (log.code !== 0) return null;
+  let kind: string | null = null;
+  for (const record of log.stdout.split("\x1e")) {
+    const [subject = "", body = ""] = record.trim().split("\x00");
+    const parsed = validateCommitMessage(`${subject}\n${body}`);
+    if (!parsed.type) continue;
+    if (parsed.breaking) {
+      kind = "breaking";
+      break;
+    }
+    if (VERSION_COMMIT_TYPES.has(parsed.type)) kind = parsed.type;
+  }
+  if (!kind) return null;
+  const diff = await git(exec, root, ["diff", "--name-only", `${fromHead}..${toHead}`]);
+  if (diff.code !== 0) return null;
+  const paths = diff.stdout.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const changelogs = changelogPaths(root);
+  const touched = paths.includes(versionFile) || paths.some((rel) => changelogs.has(rel));
+  if (touched) return null;
+  return `WARN: ${kind} commit 未更新 ${versionFile} 或 CHANGELOG；若项目按语义化版本迭代，请同步升版（优先走项目发版脚本）`;
+}
+
+async function pushTags(exec: GuardExec, root: string, tags: string[]): Promise<GuardCommandResult> {
+  const unique = [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))].sort();
+  const lines: string[] = [];
+  for (const tag of unique) {
+    const pushed = await git(exec, root, ["push", "origin", `refs/tags/${tag}`], FINISH_TIMEOUT_MS);
+    if (pushed.code !== 0) {
+      return { code: 1, output: `TAG_PUSH_FAILED ${tag}\n${firstLines(combinedOutput(pushed))}` };
+    }
+    lines.push(`已推送标签 ${tag}`);
+  }
+  return { code: 0, output: lines.join("\n") };
+}
+
 // ---------------------------------------------------------------------------
 // prepare / finish
 // ---------------------------------------------------------------------------
@@ -334,6 +519,8 @@ export async function prepareRepository(exec: GuardExec, root: string): Promise<
 export interface FinishOptions {
   /** Defaults to an inferred `docs:` / `test:` / `chore:` auto-commit subject. */
   message?: string;
+  /** Tags created during this run that should be pushed after an own-repository commit. */
+  tags?: string[];
 }
 
 /**
@@ -358,8 +545,9 @@ export async function finishRepository(
   }
 
   const message = options.message?.trim() || buildAutoCommitMessage(paths);
-  if (!/^[a-z]+(?:\([^)]+\))?!?: .+/.test(message)) {
-    return { code: 1, output: `COMMIT_MESSAGE_INVALID 提交信息需符合 Conventional Commits：${message}` };
+  const parsedMessage = validateCommitMessage(message);
+  if (parsedMessage.problem) {
+    return { code: 1, output: `COMMIT_MESSAGE_INVALID ${parsedMessage.problem}：${message}` };
   }
 
   const added = await git(exec, root, ["add", "-A", "--", ...paths], 120_000);
@@ -368,21 +556,29 @@ export async function finishRepository(
   const staged = await git(exec, root, ["diff", "--cached", "--quiet"]);
   if (staged.code === 0) return { code: 0, output: "INFO 给定路径没有可提交的改动" };
 
+  const versionFile = findVersionFile(root);
+  const previousVersion = versionFile ? await committedVersion(exec, root, versionFile) : null;
+  const stagedNames = (await git(exec, root, ["diff", "--cached", "--name-only"])).stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const notes = versionNotes(root, message, stagedNames, versionFile);
+
   const committed = await git(exec, root, ["commit", "-m", message], FINISH_TIMEOUT_MS);
   if (committed.code !== 0) {
     return { code: 1, output: `COMMIT_FAILED\n${firstLines(combinedOutput(committed))}` };
   }
+  const afterNote = versionAfterCommitNote(versionFile, previousVersion, root);
+  if (afterNote) notes.push(afterNote);
 
   const url = await originUrl(exec, root);
   const own = url !== null && isOwnRemoteUrl(url, await gitUserName(exec, root));
   if (!own) {
-    return {
-      code: 0,
-      output: `已本地提交 ${message}（未推送：没有 origin 或不是自己的仓库）`,
-    };
+    const lines = [`已本地提交 ${message}（未推送：没有 origin 或不是自己的仓库）`, ...notes];
+    return { code: 0, output: lines.join("\n") };
   }
 
-  const lines: string[] = [];
+  const lines: string[] = [...notes];
   const fetched = await git(exec, root, ["fetch", "--prune", "origin"], PREPARE_TIMEOUT_MS);
   if (fetched.code !== 0) {
     lines.push(`WARN 推送前拉取远端失败：${firstLines(combinedOutput(fetched))}`);
@@ -414,6 +610,93 @@ export async function finishRepository(
   lines.push(`已提交并推送 ${message}`);
   const pushedOutput = firstLines(combinedOutput(pushed), 3);
   if (pushedOutput) lines.push(pushedOutput);
+  if (options.tags && options.tags.length > 0) {
+    const tagsResult = await pushTags(exec, root, options.tags);
+    if (tagsResult.code !== 0) return { code: 1, output: [lines.join("\n"), tagsResult.output].filter(Boolean).join("\n") };
+    if (tagsResult.output) lines.push(tagsResult.output);
+  }
+  return { code: 0, output: lines.join("\n") };
+}
+
+/**
+ * Push commits and/or tags that the model or a release script created during
+ * the run, when the working tree is already clean. Foreign repositories stay
+ * local-only, exactly like the automatic commit path.
+ */
+export async function publishRepositoryUpdate(
+  exec: GuardExec,
+  root: string,
+  fromHead: string | null,
+  tags: string[] = [],
+): Promise<GuardCommandResult> {
+  const currentHead = await headCommit(exec, root);
+  if (!currentHead) return { code: 0, output: "INFO 当前分支还没有提交" };
+  const newTags = [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))].sort();
+  if (fromHead === currentHead && newTags.length === 0) return { code: 0, output: "" };
+
+  const url = await originUrl(exec, root);
+  const own = url !== null && isOwnRemoteUrl(url, await gitUserName(exec, root));
+  if (!own) {
+    return { code: 0, output: "INFO 本轮提交/标签保留在本地（未推送：没有 origin 或不是自己的仓库）" };
+  }
+  const branch = (await git(exec, root, ["rev-parse", "--abbrev-ref", "HEAD"])).stdout.trim();
+  if (!branch || branch === "HEAD") {
+    return { code: 1, output: "DETACHED_HEAD 本地提交/标签保留，需切回分支后手动推送" };
+  }
+
+  const lines: string[] = [];
+  const warning = await versionWarningForRange(exec, root, fromHead, currentHead);
+  if (warning) lines.push(warning);
+
+  const fetched = await git(exec, root, ["fetch", "--prune", "origin"], PREPARE_TIMEOUT_MS);
+  if (fetched.code !== 0) {
+    lines.push(`WARN 推送前拉取远端失败：${firstLines(combinedOutput(fetched))}`);
+  }
+  const upstream = await git(exec, root, ["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
+  const hasUpstream = upstream.code === 0 && Boolean(upstream.stdout.trim());
+  let ahead = 1;
+  if (hasUpstream && fetched.code === 0) {
+    const counts = await git(exec, root, ["rev-list", "--left-right", "--count", "HEAD...@{u}"]);
+    const [aheadText = "0", behindText = "0"] = counts.code === 0 ? counts.stdout.trim().split(/\s+/) : [];
+    ahead = Number.parseInt(aheadText, 10) || 0;
+    const behind = Number.parseInt(behindText, 10) || 0;
+    if (behind > 0) {
+      if (newTags.length > 0) {
+        return {
+          code: 1,
+          output: `TAG_REBASE_BLOCKED 本地有新标签 ${newTags.join(", ")} 且分支落后远端 ${behind}；不自动 rebase（会改写标签指向），请手动同步后再推送标签`,
+        };
+      }
+      const rebased = await git(exec, root, ["rebase", "@{u}"], PREPARE_TIMEOUT_MS);
+      if (rebased.code !== 0) {
+        await git(exec, root, ["rebase", "--abort"]);
+        return { code: 1, output: `REBASE_FAILED\n${firstLines(combinedOutput(rebased))}` };
+      }
+      ahead = 1;
+    }
+  }
+  if (ahead === 0 && newTags.length === 0) {
+    return { code: 0, output: warning ?? "" };
+  }
+
+  if (ahead > 0 || !hasUpstream) {
+    const pushed = await git(
+      exec,
+      root,
+      hasUpstream ? ["push"] : ["push", "-u", "origin", "HEAD"],
+      FINISH_TIMEOUT_MS,
+    );
+    if (pushed.code !== 0) {
+      return { code: 1, output: `PUSH_FAILED\n${firstLines(combinedOutput(pushed))}` };
+    }
+    const subject = (await git(exec, root, ["log", "-1", "--pretty=%s"])).stdout.trim();
+    lines.push(subject ? `已推送本轮提交 ${subject}` : "已推送本轮提交");
+  }
+  if (newTags.length > 0) {
+    const tagsResult = await pushTags(exec, root, newTags);
+    if (tagsResult.code !== 0) return { code: 1, output: [lines.join("\n"), tagsResult.output].filter(Boolean).join("\n") };
+    if (tagsResult.output) lines.push(tagsResult.output);
+  }
   return { code: 0, output: lines.join("\n") };
 }
 
@@ -424,6 +707,8 @@ export async function finishRepository(
 interface RepoRun {
   baseline: Map<string, string>;
   prepare: GuardCommandResult | null;
+  head: string | null;
+  tags: Set<string>;
 }
 
 function notify(ctx: ExtensionContext, text: string, level: "info" | "warning" = "info"): void {
@@ -461,7 +746,8 @@ export function createGitRepoGuardExtension(pi: ExtensionAPI): void {
     if (!isGitGuardEnabled(root)) return null;
     if (!repos.has(root)) {
       const snapshot = await dirtyMap(exec, root);
-      repos.set(root, { baseline: snapshot.map, prepare: null });
+      const [head, tags] = await Promise.all([headCommit(exec, root), tagNames(exec, root)]);
+      repos.set(root, { baseline: snapshot.map, prepare: null, head, tags });
     }
     return root;
   };
@@ -478,6 +764,11 @@ export function createGitRepoGuardExtension(pi: ExtensionAPI): void {
     const code = result.code;
     const output = firstLines(result.output);
     repo.prepare = { code, output };
+    if (code === 0) {
+      // A safe fast-forward pull is not a commit made during this run.
+      repo.head = await headCommit(exec, root);
+      repo.tags = await tagNames(exec, root);
+    }
     if (code !== 0) {
       notify(ctx, output || `Git 守卫：${root} 未能同步到最新`, "warning");
     } else if (/pulled|WARN/i.test(output)) {
@@ -498,16 +789,31 @@ export function createGitRepoGuardExtension(pi: ExtensionAPI): void {
         failed.push(message);
         continue;
       }
-      if (current.map.size === 0) continue;
+      const currentHead = await headCommit(exec, root);
+      const currentTags = await tagNames(exec, root);
+      const newTags = [...currentTags].filter((tag) => !repo.tags.has(tag)).sort();
+      const headChanged = currentHead !== repo.head;
 
       const changed: string[] = [];
       for (const [path, hash] of current.map) {
         const before = repo.baseline.get(path);
         if (before === undefined || before !== hash) changed.push(path);
       }
-      if (changed.length === 0) continue;
 
-      const result = await finishRepository(exec, root, changed);
+      if (changed.length === 0) {
+        if (!headChanged && newTags.length === 0) continue;
+        const pushed = await publishRepositoryUpdate(exec, root, repo.head, newTags);
+        if (pushed.code !== 0) {
+          const text = firstLines(pushed.output) || "Git 守卫：本轮提交/标签未能推送";
+          notify(ctx, text, "warning");
+          failed.push(`${root}: ${text}`);
+          continue;
+        }
+        if (pushed.output) notify(ctx, firstLines(pushed.output));
+        continue;
+      }
+
+      const result = await finishRepository(exec, root, changed, { tags: newTags });
       if (result.code !== 0) {
         const text = firstLines(result.output) || "Git 守卫：自动收尾失败，改动尚未提交";
         notify(ctx, text, "warning");
