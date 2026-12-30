@@ -178,6 +178,56 @@ const subscribeNowhere = () => () => {};
 /** No toolbar feed to watch (no chat shown, or another session's): its state is the empty one. */
 const subscribeToNothing = () => () => {};
 
+/** Inline title editor in the desktop top bar (Enter/blur commits, Escape cancels). */
+function TopBarTitleEditor({
+  initialValue,
+  label,
+  onCommit,
+  onCancel,
+}: {
+  initialValue: string;
+  label: string;
+  onCommit: (value: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initialValue);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const doneRef = useRef(false);
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+  const commit = (text: string) => {
+    if (doneRef.current) return;
+    doneRef.current = true;
+    onCommit(text);
+  };
+  return (
+    <input
+      ref={inputRef}
+      className="top-bar-session-title-input"
+      dir="auto"
+      value={value}
+      aria-label={label}
+      onChange={(event) => setValue(event.target.value)}
+      onBlur={(event) => commit(event.currentTarget.value)}
+      onKeyDown={(event) => {
+        if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit(event.currentTarget.value);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (doneRef.current) return;
+          doneRef.current = true;
+          onCancel();
+        }
+      }}
+    />
+  );
+}
+
 export function AppShell() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -247,6 +297,10 @@ export function AppShell() {
     if (soundEnabledRef.current && claimDoneChime(sessionIds, since)) playDoneSound();
   }, [playDoneSound, soundEnabledRef]);
   const [selectedSession, setSelectedSession] = useState<SessionInfo | null>(null);
+  const [titleEditing, setTitleEditing] = useState(false);
+  useEffect(() => {
+    setTitleEditing(false);
+  }, [selectedSession?.id]);
   // Latest selection readable from async callbacks whose captured state is
   // stale (e.g. a delete that completes after the user navigated away).
   const selectedSessionRef = useRef(selectedSession);
@@ -685,6 +739,41 @@ export function AppShell() {
     setRightPanelExpanded(false);
     if (isMobile) setRightPanelOpen(false);
   }, [isMobile]);
+
+  // Leaving global search / preview back to the open conversation. Used by the
+  // top-bar arrow, the clickable session title, and the search page's own back.
+  const returnToConversation = useCallback(() => {
+    setGlobalChatSearchOpen(false);
+    returnToChatCenter();
+  }, [returnToChatCenter]);
+
+  const startTitleRename = useCallback(() => {
+    if (selectedSessionRef.current) setTitleEditing(true);
+  }, []);
+
+  const commitSessionTitle = useCallback(async (raw: string) => {
+    const session = selectedSessionRef.current;
+    setTitleEditing(false);
+    if (!session) return;
+    const name = raw.trim();
+    // An empty field cancels; keeping the shown fallback title is a no-op, as
+    // in the sidebar (an unnamed session does not persist its first message).
+    if (!name || name === sessionRowTitle(session) || name === (session.name ?? "")) return;
+    try {
+      const response = await fetch(`/api/sessions/${encodeURIComponent(session.id)}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name }),
+      });
+      if (!response.ok) return;
+      const renamed = (row: SessionInfo) => (row.id === session.id ? { ...row, name } : row);
+      setSessionCatalog((previous) => previous.map(renamed));
+      setSelectedSession((current) => (current?.id === session.id ? { ...current, name } : current));
+      setRefreshKey((key) => key + 1);
+    } catch {
+      // Keep the previous title; the next catalog refresh can retry.
+    }
+  }, []);
 
   const closeMobileMinimap = useCallback(() => {
     setMobileMinimapOpen(false);
@@ -2716,30 +2805,56 @@ export function AppShell() {
     if (isMobile) return null;
     const title = selectedSession ? sessionRowTitle(selectedSession) : "";
     const hasPreview = activePreviewTab !== null;
+    // The top-bar return arrow also serves global search: its page replaces the
+    // conversation, and both the arrow and the clickable title go back to chat.
+    const hasReturn = hasPreview || globalChatSearchOpen;
+    const iconButtonStyle = {
+      display: "inline-flex",
+      alignItems: "center",
+      justifyContent: "center",
+      flexShrink: 0,
+      width: 24,
+      height: 24,
+      padding: 0,
+      border: "none",
+      borderRadius: 6,
+      background: "none",
+      color: "var(--text-muted)",
+      cursor: "pointer",
+    } as const;
     return (
       <span style={{ flex: 1, minWidth: 0, alignSelf: "stretch", display: "flex", alignItems: "center", overflow: "hidden" }}>
-        {hasPreview && (
+        {selectedSession && !titleEditing && (
+          <button
+            type="button"
+            data-top-bar-edit-title="true"
+            onClick={startTitleRename}
+            title={translate("sidebar.rename")}
+            aria-label={`${translate("sidebar.rename")}: ${title}`}
+            style={{ ...iconButtonStyle, marginLeft: 6 }}
+            onMouseEnter={(event) => {
+              event.currentTarget.style.background = "var(--bg-hover)";
+              event.currentTarget.style.color = "var(--text)";
+            }}
+            onMouseLeave={(event) => {
+              event.currentTarget.style.background = "none";
+              event.currentTarget.style.color = "var(--text-muted)";
+            }}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M12 20h9" />
+              <path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z" />
+            </svg>
+          </button>
+        )}
+        {hasReturn && (
           <button
             type="button"
             data-top-bar-return-to-chat="true"
-            onClick={returnToChatCenter}
+            onClick={returnToConversation}
             title={translate("chat.floatingReturnToCenter")}
             aria-label={translate("chat.floatingReturnToCenter")}
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              justifyContent: "center",
-              flexShrink: 0,
-              width: 24,
-              height: 24,
-              marginLeft: 6,
-              padding: 0,
-              border: "none",
-              borderRadius: 6,
-              background: "none",
-              color: "var(--text-muted)",
-              cursor: "pointer",
-            }}
+            style={iconButtonStyle}
             onMouseEnter={(event) => {
               event.currentTarget.style.background = "var(--bg-hover)";
               event.currentTarget.style.color = "var(--text)";
@@ -2755,24 +2870,41 @@ export function AppShell() {
             </svg>
           </button>
         )}
-        {title && (
-          <span
+        {title && (titleEditing ? (
+          <TopBarTitleEditor
+            initialValue={title}
+            label={translate("sidebar.rename")}
+            onCommit={(value) => { void commitSessionTitle(value); }}
+            onCancel={() => setTitleEditing(false)}
+          />
+        ) : (
+          <button
+            type="button"
             className="top-bar-session-title"
+            data-top-bar-session-title="true"
             title={title}
+            onClick={returnToConversation}
             style={{
               minWidth: 0,
-              padding: hasPreview ? "0 12px 0 4px" : "0 12px",
+              height: 26,
+              padding: hasReturn ? "0 12px 0 4px" : "0 12px",
               overflow: "hidden",
               textOverflow: "ellipsis",
               whiteSpace: "nowrap",
+              border: "none",
+              borderRadius: 6,
+              background: "none",
+              color: "var(--text)",
+              font: "inherit",
               fontSize: 12,
               fontWeight: 500,
-              color: "var(--text)",
+              textAlign: "left",
+              cursor: "pointer",
             }}
           >
             {title}
-          </span>
-        )}
+          </button>
+        ))}
       </span>
     );
   };
@@ -3177,14 +3309,14 @@ export function AppShell() {
             floating={rightPanelFullWidth || activePreviewTab !== null}
             running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}
             showBall={showChat}
-            onReturnToCenter={returnToChatCenter}
+            onReturnToCenter={returnToConversation}
             onOpenPreview={currentProjectCwd ? () => { void handleOpenPreview(currentProjectCwd); } : undefined}
           >
         {/* Chat content */}
         <div style={{ flex: 1, overflow: "hidden", position: "relative" }}>
           {globalChatSearchOpen ? (
             <ChatSearchPage
-              onClose={() => setGlobalChatSearchOpen(false)}
+              onClose={returnToConversation}
               onOpenSession={handleChatSearchOpen}
               sessions={sessionCatalog}
             />

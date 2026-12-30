@@ -4,8 +4,9 @@ import test from "node:test";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { jsx: { runtime: "automatic" }, tsconfigPaths: true });
-const source = await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8");
+const source = (await readFile(new URL("./AppShell.tsx", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 const { sessionRowTitle } = await jiti.import("./SessionTree.tsx");
+const css = (await readFile(new URL("../app/globals.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 function body(name, endAnchor) {
   const start = source.indexOf(`const ${name} = `);
@@ -25,25 +26,46 @@ test("the bar names the open conversation on every desktop top bar", () => {
   assert.match(source, /import \{ sessionRowTitle \} from "\.\/SessionTree";/);
 });
 
-test("the title takes the free space and cuts itself, never pushing the cells after it", () => {
-  // The outer span owns the room and may shrink to nothing; the inner one carries the
-  // padding and the cut, so a bar with no room for text costs the cells after it nothing.
+test("the title takes the free space, cuts itself and returns to the conversation when clicked", () => {
+  // The outer span owns the room and may shrink to nothing; the title button
+  // carries the padding and the cut, so a bar with no room costs the cells after it nothing.
   assert.match(title, /flex: 1, minWidth: 0/);
   assert.match(title, /alignSelf: "stretch", display: "flex", alignItems: "center", overflow: "hidden"/);
-  assert.match(title, /padding: hasPreview \? "0 12px 0 4px" : "0 12px",/);
+  assert.match(title, /padding: hasReturn \? "0 12px 0 4px" : "0 12px",/);
   assert.match(title, /overflow: "hidden",/);
   assert.match(title, /textOverflow: "ellipsis",/);
   assert.match(title, /whiteSpace: "nowrap",/);
   // The whole title stays readable where the cut hides it.
   assert.match(title, /title=\{title\}/);
-  // The title text stays plain; only the preview-mode return button is a control.
   assert.match(title, /const hasPreview = activePreviewTab !== null;/);
-  assert.match(title, /\{hasPreview && \(\s*<button/);
+  assert.match(title, /const hasReturn = hasPreview \|\| globalChatSearchOpen;/);
+  assert.match(title, /\{hasReturn && \(\s*<button/);
   assert.match(title, /data-top-bar-return-to-chat="true"/);
-  assert.match(title, /onClick=\{returnToChatCenter\}/);
+  assert.match(title, /onClick=\{returnToConversation\}/);
   assert.match(title, /title=\{translate\("chat\.floatingReturnToCenter"\)\}/);
   assert.match(title, /aria-label=\{translate\("chat\.floatingReturnToCenter"\)\}/);
-  assert.match(title, /<span\s+className="top-bar-session-title"/);
+  // The title itself is a button with the same return action.
+  assert.match(title, /<button\s+type="button"\s+className="top-bar-session-title"\s+data-top-bar-session-title="true"[\s\S]*?onClick=\{returnToConversation\}/);
+  // Edit control sits before the return arrow and opens the inline rename field.
+  assert.ok(title.indexOf('data-top-bar-edit-title="true"') < title.indexOf('data-top-bar-return-to-chat="true"'));
+  assert.match(title, /onClick=\{startTitleRename\}/);
+  assert.match(title, /title=\{translate\("sidebar\.rename"\)\}/);
+  assert.match(title, /<TopBarTitleEditor/);
+});
+
+test("returning from global search closes it before focusing the conversation", () => {
+  assert.match(source, /const returnToConversation = useCallback\(\(\) => \{\s*setGlobalChatSearchOpen\(false\);\s*returnToChatCenter\(\);\s*\}, \[returnToChatCenter\]\);/);
+  assert.match(source, /<ChatSearchPage\s+onClose=\{returnToConversation\}/);
+});
+
+test("the top-bar rename saves through the session rename route and updates the catalog", () => {
+  assert.match(source, /const commitSessionTitle = useCallback[\s\S]*?method: "PATCH"[\s\S]*?JSON\.stringify\(\{ name \}\)[\s\S]*?setSessionCatalog[\s\S]*?setSelectedSession[\s\S]*?setRefreshKey/);
+  assert.match(source, /function TopBarTitleEditor[\s\S]*?onKeyDown[\s\S]*?event\.nativeEvent\.isComposing/);
+});
+
+test("the title hover and inline rename field have their own CSS", () => {
+  assert.match(css, /\.top-bar-session-title:hover \{\s*background: var\(--bg-hover\);\s*\}/);
+  assert.match(css, /\.top-bar-session-title-input \{[\s\S]*?border: 1px solid var\(--accent\);[\s\S]*?background: var\(--bg\);/);
 });
 
 test("the desktop bar shows A, B, D then E in that order", () => {

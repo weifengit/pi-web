@@ -4357,6 +4357,35 @@ span.token.table {
   color: var(--text-dim);
 }
 
+/* The page renders its own clear button; hide Chromium's native search cancel. */
+.chat-search-input::-webkit-search-cancel-button,
+.chat-search-input::-webkit-search-decoration {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
+}
+
+/* Top-bar conversation title and its inline rename field. */
+.top-bar-session-title:hover {
+  background: var(--bg-hover);
+}
+
+.top-bar-session-title-input {
+  flex: 1;
+  min-width: 0;
+  height: 26px;
+  margin: 0 12px 0 4px;
+  padding: 0 6px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  outline: none;
+}
+
 .chat-search-clear {
   flex: none;
   width: 22px;

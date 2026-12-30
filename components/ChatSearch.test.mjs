@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createJiti } from "jiti";
 
@@ -8,8 +9,13 @@ const { renderToStaticMarkup } = await jiti.import("react-dom/server");
 const { I18nProvider } = await jiti.import("@/hooks/useI18n");
 const { ChatSearchPage } = await jiti.import("./ChatSearchPage.tsx");
 const { ChatSearchPanel } = await jiti.import("./ChatSearchPanel.tsx");
+const css = (await readFile(new URL("../app/globals.css", import.meta.url), "utf8")).replace(/\r\n/g, "\n");
 
 const h = React.createElement;
+
+test("the search input hides the native clear control so only the page's × shows", () => {
+  assert.match(css, /\.chat-search-input::-webkit-search-cancel-button,\s*\.chat-search-input::-webkit-search-decoration \{[\s\S]*?display: none;\s*\}/);
+});
 
 test("the global search page renders its input, five scopes and the 14-day / 30-turn filter summary", () => {
   const html = renderToStaticMarkup(h(I18nProvider, null, h(ChatSearchPage, {
