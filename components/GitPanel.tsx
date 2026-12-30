@@ -426,6 +426,8 @@ export function GitPanel({ cwd, onOpenFile, refreshKey = 0, projects = [], activ
   const [preferencesLoaded, setPreferencesLoaded] = useState(false);
   const [discardRequest, setDiscardRequest] = useState<{ title: string; message: string; actionLabel: string; paths: string[] } | null>(null);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
+  const [guardEnabled, setGuardEnabled] = useState(false);
+  const [guardBusy, setGuardBusy] = useState(false);
   const [repos, setRepos] = useState<GitHubRepoItem[] | null>(null);
   const [reposLoading, setReposLoading] = useState(false);
   const [reposError, setReposError] = useState("");
@@ -598,6 +600,21 @@ export function GitPanel({ cwd, onOpenFile, refreshKey = 0, projects = [], activ
     return () => controller.abort();
   }, [cwd, reloadTick, refreshKey]);
 
+  // The guard switch belongs to the repository root, the same key the session hooks use.
+  useEffect(() => {
+    const root = overview?.isGitRepository ? overview.repositoryRoot : null;
+    if (!root) {
+      setGuardEnabled(false);
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`/api/git/guard?cwd=${encodeURIComponent(root)}`, { signal: controller.signal, cache: "no-store" })
+      .then((response) => (response.ok ? response.json() as Promise<{ enabled?: boolean }> : null))
+      .then((body) => { if (!controller.signal.aborted) setGuardEnabled(body?.enabled === true); })
+      .catch(() => { /* stay with the last shown state */ });
+    return () => controller.abort();
+  }, [overview?.isGitRepository, overview?.repositoryRoot]);
+
   const runOp = useCallback(async (action: GitOpAction, label: string, payload: Record<string, unknown> = {}) => {
     if (!cwd || busy) return false;
     setBusy(label);
@@ -748,6 +765,27 @@ export function GitPanel({ cwd, onOpenFile, refreshKey = 0, projects = [], activ
   const reportNotice = (tone: "success" | "error" | "info", text: string) => {
     setNotice({ tone, text });
     setOutput(text);
+  };
+
+  const toggleGuard = async () => {
+    if (guardBusy || !overview?.isGitRepository || !overview.repositoryRoot) return;
+    const next = !guardEnabled;
+    setGuardBusy(true);
+    try {
+      const response = await fetch("/api/git/guard", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cwd: overview.repositoryRoot, enabled: next }),
+      });
+      const body = await response.json().catch(() => ({})) as { enabled?: boolean; error?: string };
+      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
+      setGuardEnabled(body.enabled === true);
+      reportNotice("success", t(body.enabled === true ? "git.guardEnabled" : "git.guardDisabled"));
+    } catch (error) {
+      reportNotice("error", t("git.guardUpdateFailed", { error: error instanceof Error ? error.message : String(error) }));
+    } finally {
+      setGuardBusy(false);
+    }
   };
 
   // Every menu/toolbar action gives visible feedback, including unavailable ones.
@@ -1327,6 +1365,45 @@ export function GitPanel({ cwd, onOpenFile, refreshKey = 0, projects = [], activ
             </button>
             {projectMenuContent}
           </div>
+          {overview?.isGitRepository && (
+            <button
+              type="button"
+              role="switch"
+              aria-checked={guardEnabled}
+              aria-label={t("git.guard")}
+              title={t("git.guardHint")}
+              disabled={guardBusy}
+              onClick={() => { void toggleGuard(); }}
+              style={{
+                position: "relative",
+                width: 30,
+                height: 18,
+                padding: 0,
+                border: `1px solid ${guardEnabled ? "var(--accent)" : "var(--border)"}`,
+                borderRadius: 999,
+                background: guardEnabled ? "var(--accent)" : "var(--bg-hover)",
+                color: "inherit",
+                cursor: guardBusy ? "wait" : "pointer",
+                flexShrink: 0,
+                opacity: guardBusy ? 0.6 : 1,
+                transition: "background 120ms, border-color 120ms",
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  position: "absolute",
+                  top: 1,
+                  left: guardEnabled ? 14 : 1,
+                  width: 14,
+                  height: 14,
+                  borderRadius: "50%",
+                  background: guardEnabled ? "#fff" : "var(--text-muted)",
+                  transition: "left 120ms",
+                }}
+              />
+            </button>
+          )}
           <div ref={headerMoreRef} style={{ position: "relative", flexShrink: 0 }}>
             <button
               type="button"

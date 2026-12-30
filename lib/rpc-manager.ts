@@ -3,6 +3,7 @@ import { createAgentSessionFromServices, createAgentSessionServices, createEvent
 import { randomUUID } from "crypto";
 import { existsSync } from "fs";
 import { llamaCppExtension } from "./pi-sdk-internals";
+import { gitRepoGuardExtension } from "./git-repo-guard";
 import { resolveVisibleModels, selectInitialModelScope } from "./model-scope";
 import { findDeferredModel, findDeferredStartupModel, rememberProviderModels } from "./deferred-provider-models";
 import {
@@ -973,6 +974,7 @@ export async function startRpcSession(
         : {
             extensionFactories: [
               llamaCppExtension,
+              gitRepoGuardExtension,
               ...(builtins?.extensions ?? sideBuiltins),
               createReadOnlyMcpPolicyExtension(),
               ...(sideChatTools
