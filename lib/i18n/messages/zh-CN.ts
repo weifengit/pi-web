@@ -1010,6 +1010,7 @@ export const zhCNLocale: LocalePlugin = {
     "settings.relayUrlPlaceholder": "http://服务器地址:8787",
     "settings.relayTokenPlaceholder": "与中转服务端的 --secret 一致",
     "settings.relayTokenSavedPlaceholder": "已保存，留空保持不变",
+    "settings.relayTokenHint": "中转服务端的 --secret，不是 Pi Web 登录密码", 
     "settings.relayStatusConnecting": "正在连接中转服务…",
     "settings.relayStatusOnline": "已连接中转服务",
     "settings.relayStatusReconnecting": "与中转服务断开，正在重连…",

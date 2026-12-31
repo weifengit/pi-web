@@ -2936,6 +2936,24 @@ select.mcp-add-input {
   gap: 8px;
 }
 
+.settings-relay-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-relay-label {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+.settings-relay-field-hint {
+  color: var(--text-dim);
+  font-size: 11px;
+  line-height: 1.4;
+}
+
 .settings-relay-actions {
   display: flex;
   flex-wrap: wrap;

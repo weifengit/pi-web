@@ -1010,6 +1010,7 @@ export const ruLocale: LocalePlugin = {
     "settings.relayUrlPlaceholder": "http://адрес-сервера:8787",
     "settings.relayTokenPlaceholder": "Совпадает с --secret сервера-реле",
     "settings.relayTokenSavedPlaceholder": "Сохранён; оставьте пустым, чтобы не менять",
+    "settings.relayTokenHint": "Секрет сервера-реле (--secret), не пароль входа в Pi Web",
     "settings.relayStatusConnecting": "Подключение к серверу-реле…",
     "settings.relayStatusOnline": "Подключено к серверу-реле",
     "settings.relayStatusReconnecting": "Связь с сервером-реле потеряна, переподключение…",

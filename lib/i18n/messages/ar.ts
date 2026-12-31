@@ -2108,6 +2108,7 @@ export const arLocale: LocalePlugin = {
     "settings.relayUrlPlaceholder": "http://server-address:8787",
     "settings.relayTokenPlaceholder": "Same as the relay server's --secret",
     "settings.relayTokenSavedPlaceholder": "Saved; leave blank to keep it",
+    "settings.relayTokenHint": "The relay server's --secret, not your Pi Web sign-in password",
     "settings.relayStatusConnecting": "Connecting to the relay server…",
     "settings.relayStatusOnline": "Connected to the relay server",
     "settings.relayStatusReconnecting": "Disconnected from the relay server, reconnecting…",

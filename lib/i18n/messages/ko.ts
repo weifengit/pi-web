@@ -1010,6 +1010,7 @@ export const koLocale: LocalePlugin = {
     "settings.relayUrlPlaceholder": "http://서버-주소:8787",
     "settings.relayTokenPlaceholder": "중계 서버의 --secret과 동일",
     "settings.relayTokenSavedPlaceholder": "저장됨, 비워 두면 유지됩니다",
+    "settings.relayTokenHint": "중계 서버의 --secret이며 Pi Web 로그인 비밀번호가 아닙니다",
     "settings.relayStatusConnecting": "중계 서버에 연결하는 중…",
     "settings.relayStatusOnline": "중계 서버에 연결됨",
     "settings.relayStatusReconnecting": "중계 서버와 끊김, 다시 연결하는 중…",

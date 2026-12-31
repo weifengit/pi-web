@@ -1010,6 +1010,7 @@ export const zhTWLocale: LocalePlugin = {
     "settings.relayUrlPlaceholder": "http://伺服器位址:8787",
     "settings.relayTokenPlaceholder": "與中轉服務端的 --secret 一致",
     "settings.relayTokenSavedPlaceholder": "已儲存，留空保持不變",
+    "settings.relayTokenHint": "中轉服務端的 --secret，不是 Pi Web 登入密碼",
     "settings.relayStatusConnecting": "正在連線中轉服務…",
     "settings.relayStatusOnline": "已連線中轉服務",
     "settings.relayStatusReconnecting": "與中轉服務中斷，正在重新連線…",

@@ -207,40 +207,45 @@ export function RelayAccessForm() {
         }}
       >
         <div className="settings-relay-fields">
-          <input
-            className="config-add-source-input"
-            type="url"
-            inputMode="url"
-            aria-label={t("settings.relayServerUrl")}
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            disabled={!settings || busy}
-            placeholder={t("settings.relayUrlPlaceholder")}
-            value={urlDraft}
-            onChange={(event) => {
-              setUrlDraft(event.target.value);
-              setError(null);
-            }}
-          />
-          <input
-            className="config-add-source-input"
-            type="password"
-            aria-label={t("settings.relayToken")}
-            autoComplete="new-password"
-            autoCapitalize="off"
-            autoCorrect="off"
-            spellCheck={false}
-            disabled={!settings || busy}
-            placeholder={settings?.secretConfigured
-              ? t("settings.relayTokenSavedPlaceholder")
-              : t("settings.relayTokenPlaceholder")}
-            value={secretDraft}
-            onChange={(event) => {
-              setSecretDraft(event.target.value);
-              setError(null);
-            }}
-          />
+          <label className="settings-relay-field">
+            <span className="settings-relay-label">{t("settings.relayServerUrl")}</span>
+            <input
+              className="config-add-source-input"
+              type="url"
+              inputMode="url"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={!settings || busy}
+              placeholder={t("settings.relayUrlPlaceholder")}
+              value={urlDraft}
+              onChange={(event) => {
+                setUrlDraft(event.target.value);
+                setError(null);
+              }}
+            />
+          </label>
+          <label className="settings-relay-field">
+            <span className="settings-relay-label">{t("settings.relayToken")}</span>
+            <input
+              className="config-add-source-input"
+              type="password"
+              autoComplete="new-password"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              disabled={!settings || busy}
+              placeholder={settings?.secretConfigured
+                ? t("settings.relayTokenSavedPlaceholder")
+                : t("settings.relayTokenPlaceholder")}
+              value={secretDraft}
+              onChange={(event) => {
+                setSecretDraft(event.target.value);
+                setError(null);
+              }}
+            />
+            <span className="settings-relay-field-hint">{t("settings.relayTokenHint")}</span>
+          </label>
         </div>
         <div className="settings-relay-actions">
           <ConfigButton type="submit" size="small" disabled={!dirty || busy}>
