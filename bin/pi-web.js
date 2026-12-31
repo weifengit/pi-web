@@ -164,6 +164,7 @@ function startServer({ port, hostname, hostnameSource, openBrowser }) {
       ...process.env,
       PI_WEB_HOSTNAME: hostname,
       PI_WEB_HOSTNAME_SOURCE: hostnameSource ?? "env",
+      PI_WEB_PORT: String(port),
       PI_WEB_LAUNCHER_IPC: "1",
     },
     windowsHide: true,

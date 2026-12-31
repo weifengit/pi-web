@@ -113,10 +113,18 @@ export async function PUT(request: Request) {
     const effectiveHostname = hostnameState.source === "env"
       ? hostnameState.hostname
       : config.hostname ?? LOOPBACK_HOSTNAME;
-    if (isNetworkReachableHostname(effectiveHostname) && !passwordConfigured) {
-      return hasLanAccess && body.lanAccess === true
-        ? refusal(400, "password-required", "Set a sign-in password before allowing access from other devices")
-        : refusal(409, "lan-access-enabled", "Turn off LAN access before removing the password");
+    const relayEnabled = config.relay?.enabled === true;
+    if ((isNetworkReachableHostname(effectiveHostname) || relayEnabled) && !passwordConfigured) {
+      if (hasLanAccess && body.lanAccess === true) {
+        return refusal(400, "password-required", "Set a sign-in password before allowing access from other devices");
+      }
+      return refusal(
+        409,
+        isNetworkReachableHostname(effectiveHostname) ? "lan-access-enabled" : "relay-enabled",
+        isNetworkReachableHostname(effectiveHostname)
+          ? "Turn off LAN access before removing the password"
+          : "Turn off relay access before removing the password",
+      );
     }
 
     if (hasPassword || hasLanAccess) writeWebConfig(config, agentDir);

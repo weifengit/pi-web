@@ -1,4 +1,5 @@
 import { configureHttpDispatcherFromSettings } from "@/lib/http-dispatcher";
+import { stopRelayClient, syncRelayClient } from "@/lib/relay-client";
 import { closeAllAgentEventStreams } from "@/lib/agent-event-stream";
 import { applyCodemodeWorkerDefault } from "@/lib/codemode-workers";
 import { exitWithLauncher, ignoreClosedOutput } from "@/lib/server-process";
@@ -18,10 +19,17 @@ export function registerNodeInstrumentation(): void {
   // that stays quiet for longer, which a CLI session tolerates.
   configureHttpDispatcherFromSettings();
 
+  // Cross-network relay: reconnect outbound if Settings saved one (no-op when off).
+  syncRelayClient();
+
   // In production Next 16 answers SIGINT/SIGTERM with server.close() and waits
   // for every connection to end, without a timeout. SSE streams only end when
-  // the client disconnects, so close them here or the process never exits.
-  const shutdownStreams = () => closeAllAgentEventStreams();
+  // the client disconnects, so close them here or the process never exits. An
+  // open relay WebSocket would hold the process too.
+  const shutdownStreams = () => {
+    stopRelayClient();
+    closeAllAgentEventStreams();
+  };
   process.on("SIGINT", shutdownStreams);
   process.on("SIGTERM", shutdownStreams);
 

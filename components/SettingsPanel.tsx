@@ -44,6 +44,7 @@ import { McpConfig } from "./McpConfig";
 import { ConfigButton, ConfigDetailNavigationContext, ConfigSwitch, type ConfigDetailNavigation } from "./SettingsUi";
 import { FontSettings } from "./FontSettings";
 import { HttpProxyForm } from "./HttpProxyForm";
+import { RelayAccessForm } from "./RelayAccessForm";
 import { WebAccessForm } from "./WebAccessForm";
 import { DesktopOrbSettings } from "./DesktopOrbSettings";
 import { SettingsSectionIcon } from "./SettingsSectionIcon";
@@ -616,6 +617,10 @@ function GeneralSettings({ sessionId, onSessionReloaded, quoteSelectionEnabled, 
 
       <section className="settings-general-section">
         <WebAccessForm />
+      </section>
+
+      <section className="settings-general-section">
+        <RelayAccessForm />
       </section>
 
       <DesktopOrbSettings />

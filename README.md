@@ -87,6 +87,8 @@ Options of the `pi-web` command. A command-line option overrides its environment
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | Milliseconds extensions get to handle `session_shutdown` | `5000` (5 s) |
 | `PI_CODEMODE_MAX_WORKERS` | Codemode scripts running at once, across all sessions; each may use up to 256 MB | `8` |
 
+Relay server (`pi-web-relay`) options: `--port`/`PI_WEB_RELAY_PORT` (default `8787`), `--host`/`PI_WEB_RELAY_HOST` (default `0.0.0.0`), and `--token`/`PI_WEB_RELAY_TOKEN` (required).
+
 For example:
 
 ```bash
@@ -105,6 +107,17 @@ PI_WEB_PASSWORD='a-long-random-password' pi-web --hostname 0.0.0.0
 ```
 
 The password does not encrypt the connection. Over the internet, use the desktop app's **Phone Access from Anywhere** (beta; [Mac](./docs/macos-app.md#phone-access-from-anywhere), [Windows](./docs/windows-app.md#phone-access-from-anywhere)), HTTPS through a reverse proxy, or a VPN; add the proxy's hostname to `PI_WEB_ALLOWED_HOSTS`.
+
+### Cross-network relay
+
+A device that cannot reach the Pi Web computer directly (no VPN, behind home or mobile NAT) can connect through a relay server you run on a machine with a public address. The Pi Web computer opens an outbound WebSocket to the relay; browsers open the relay's address, and the relay streams every request to Pi Web and back without writing anything to disk. The relay binary ships with Pi Web as `pi-web-relay`:
+
+```bash
+node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"   # choose a relay key
+pi-web-relay --token '<relay-key>' --port 8787
+```
+
+Terminate TLS in front of the relay (Caddy, nginx) and use the `https://` address. Then in Pi Web open Settings › General › Relay access, enter the relay server address (`https://relay.example.com`) and the same relay key, and turn the switch on. The relay requires a sign-in password to be set first; saving applies immediately and the panel shows the public link and QR code once connected. Each person running Pi Web uses their own relay server address and key.
 
 Over plain HTTP the browser opens at most six connections, so many open chats, terminals or previews make requests wait; see [Serving Pi Web over HTTP/2](./docs/http2.md).
 

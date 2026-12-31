@@ -2929,6 +2929,23 @@ select.mcp-add-input {
   }
 }
 
+/* Settings › General › Relay access: address/key fields and their save button. */
+.settings-relay-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-relay-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.settings-relay-url {
+  word-break: break-all;
+}
+
 /* Settings › General › Web access: the QR code and the addresses it can hold. */
 .settings-web-access-qr {
   display: flex;

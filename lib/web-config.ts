@@ -1,8 +1,8 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { writePrivateFileAtomicSync } from "./atomic-file";
-import { isRecord } from "./is-record";
+import { writePrivateFileAtomicSync } from "./atomic-file.ts";
+import { isRecord } from "./is-record.ts";
 
 // Pi Web's own settings file in the pi agent directory: the sign-in password
 // and the launcher's bind hostname. pi never reads it; pi's settings.json
@@ -16,11 +16,21 @@ export const LAN_HOSTNAME = "0.0.0.0";
 const MAX_PASSWORD_LENGTH = 512;
 const CONTROL_CHARACTERS = /[\u0000-\u001f\u007f]/;
 
+export interface RelayConfig {
+  enabled: boolean;
+  /** Relay server origin (`http://` or `https://`), no trailing slash. */
+  url: string;
+  /** Shared secret the relay server checks on its control connection. */
+  token: string;
+}
+
 export interface WebConfig {
   /** Sign-in password, used unless `PI_WEB_PASSWORD` is set. */
   password?: string;
   /** Bind hostname the `pi-web` launcher uses unless `--hostname` or `PI_WEB_HOSTNAME` is set. */
   hostname?: string;
+  /** Outbound cross-network relay: pi-web connects to a self-hosted `pi-web-relay` server. */
+  relay?: RelayConfig;
 }
 
 export type PasswordSource = "env" | "settings" | null;
@@ -58,6 +68,39 @@ export function getWebConfigPath(agentDir = webConfigAgentDir()): string {
   return join(agentDir, WEB_CONFIG_FILENAME);
 }
 
+/** A relay server origin the settings may store, or undefined when unusable. */
+export function parseRelayServerUrl(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 2048) return undefined;
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return undefined;
+  }
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return undefined;
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) return undefined;
+  if (parsed.pathname !== "/" && parsed.pathname !== "") return undefined;
+  if (!parsed.hostname) return undefined;
+  return parsed.origin;
+}
+
+/** A relay shared secret the settings may store, or undefined when unusable. */
+export function parseRelayToken(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > 512 || /\s/.test(trimmed) || CONTROL_CHARACTERS.test(trimmed)) return undefined;
+  return trimmed;
+}
+
+/** Hostname a saved relay URL is reached at, added to the Host allow-list while relay is on. */
+export function relayHostname(url: string): string | undefined {
+  const normalized = parseRelayServerUrl(url);
+  if (!normalized) return undefined;
+  return new URL(normalized).hostname.toLowerCase();
+}
+
 function parseWebConfig(path: string, text: string): WebConfig {
   const withoutBom = text.replace(/^\uFEFF/, "");
   if (!withoutBom.trim()) return {};
@@ -81,6 +124,24 @@ function parseWebConfig(path: string, text: string): WebConfig {
       throw new Error(`Invalid ${WEB_CONFIG_FILENAME}: hostname must be a host name without spaces`);
     }
     config.hostname = parsed.hostname.trim();
+  }
+  if (parsed.relay !== undefined) {
+    if (!isRecord(parsed.relay)) {
+      throw new Error(`Invalid ${WEB_CONFIG_FILENAME}: relay must be an object`);
+    }
+    const relay = parsed.relay;
+    if (typeof relay.enabled !== "boolean") {
+      throw new Error(`Invalid ${WEB_CONFIG_FILENAME}: relay.enabled must be a boolean`);
+    }
+    const url = parseRelayServerUrl(relay.url);
+    if (!url) {
+      throw new Error(`Invalid ${WEB_CONFIG_FILENAME}: relay.url must be an http(s) origin`);
+    }
+    const token = parseRelayToken(relay.token);
+    if (!token) {
+      throw new Error(`Invalid ${WEB_CONFIG_FILENAME}: relay.token must be a non-empty secret without spaces`);
+    }
+    config.relay = { enabled: relay.enabled, url, token };
   }
   return config;
 }
@@ -113,6 +174,7 @@ export function writeWebConfig(config: WebConfig, agentDir = webConfigAgentDir()
   const clean: WebConfig = {};
   if (config.password) clean.password = config.password;
   if (config.hostname) clean.hostname = config.hostname;
+  if (config.relay) clean.relay = { enabled: config.relay.enabled, url: config.relay.url, token: config.relay.token };
   mkdirSync(agentDir, { recursive: true });
   writePrivateFileAtomicSync(getWebConfigPath(agentDir), `${JSON.stringify(clean, null, 2)}\n`);
 }

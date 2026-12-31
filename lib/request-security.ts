@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { HTML_PREVIEW_PATH_PREFIX } from "./html-preview-sandbox";
+import { readWebConfig, relayHostname } from "./web-config";
 
 function normalizeHostname(value: string): string {
   const unbracketed = value.startsWith("[") && value.endsWith("]")
@@ -45,10 +46,25 @@ function isLoopbackHostname(hostname: string): boolean {
   return hostname === "localhost" || hostname.endsWith(".localhost");
 }
 
+/** The relay server's public host, allowed while cross-network relay is on. */
+function relayConfiguredHostnames(): string[] {
+  try {
+    const relay = readWebConfig().relay;
+    if (!relay?.enabled) return [];
+    const hostname = relayHostname(relay.url);
+    return hostname ? [hostname] : [];
+  } catch {
+    // A damaged pi-web.json fails closed in the password path; for the host
+    // allow-list it simply adds nothing.
+    return [];
+  }
+}
+
 function configuredHostnamesFromEnvironment(): string[] {
   return [
     process.env.PI_WEB_HOSTNAME,
     ...(process.env.PI_WEB_ALLOWED_HOSTS?.split(",") ?? []),
+    ...relayConfiguredHostnames(),
   ].filter((value): value is string => Boolean(value?.trim()));
 }
 

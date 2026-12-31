@@ -28,6 +28,19 @@ export interface WebSettingsResponse {
   addresses: { name: string; address: string; kind: LanAddressKind; url: string }[];
 }
 
+/** Settings › General › Relay access: the self-hosted relay server this pi-web connects to. */
+export interface RelaySettingsResponse {
+  enabled: boolean;
+  url: string;
+  /** The saved token is never sent back; only whether one exists. */
+  tokenConfigured: boolean;
+  passwordConfigured: boolean;
+  /** The URL other devices open once the tunnel is on. */
+  publicUrl: string;
+  state: "disabled" | "connecting" | "online" | "reconnecting" | "error";
+  error: string;
+}
+
 /** Code mode's one choice (ADR 0006): Automatic writes nothing, Always on adds `+codemode` to the global defaultTools. */
 export type McpCodemodePreference = "automatic" | "always";
 

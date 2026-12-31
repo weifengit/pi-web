@@ -18,6 +18,7 @@ const ERROR_KEYS = {
   "password-from-environment": "settings.webPasswordFromEnvironment",
   "lan-access-from-environment": "settings.lanAccessFromEnvironment",
   "lan-access-enabled": "settings.webPasswordClearBlocked",
+  "relay-enabled": "settings.relayRemoveBlocked",
 } as const;
 
 type WebAccessError = keyof typeof ERROR_KEYS;
