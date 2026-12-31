@@ -880,6 +880,10 @@ export function AppShell() {
   const [terminalTabs, setTerminalTabs] = useState<TerminalTab[]>([]);
   const [terminalsRestored, setTerminalsRestored] = useState(false);
   const [previewTabs, setPreviewTabs] = useState<PreviewTab[]>([]);
+  // Visited previews stay mounted and hidden so switching chat ↔ preview or
+  // between preview tabs never reloads their iframes. Mounting is lazy: a
+  // preview loads the first time its tab becomes active.
+  const [mountedPreviewIds, setMountedPreviewIds] = useState<string[]>([]);
   const [previewTabsRestored, setPreviewTabsRestored] = useState(false);
   // The preview tabs this page has already merged into the browser-wide memory:
   // only real changes are written there, so another tab's previews are never wiped.
@@ -954,6 +958,23 @@ export function AppShell() {
     const open = new Set(panelStripIds);
     setPanelTabOrder((order) => order.every((id) => open.has(id)) ? order : order.filter((id) => open.has(id)));
   }, [panelStripIds]);
+
+  useEffect(() => {
+    if (!activePreviewId) return;
+    setMountedPreviewIds((ids) => ids.includes(activePreviewId) ? ids : [...ids, activePreviewId]);
+  }, [activePreviewId]);
+  useEffect(() => {
+    const open = new Set(previewTabs.map((tab) => tab.id));
+    setMountedPreviewIds((ids) => {
+      const next = ids.filter((id) => open.has(id));
+      return next.length === ids.length ? ids : next;
+    });
+  }, [previewTabs]);
+  const mountedPreviewTabs = useMemo(() => {
+    const kept = new Set(mountedPreviewIds);
+    // Stable previewTabs order: reordering DOM nodes would reload the iframes.
+    return previewTabs.filter((tab) => tab.id === activePreviewId || kept.has(tab.id));
+  }, [previewTabs, activePreviewId, mountedPreviewIds]);
 
   // Before the first paint: a plain effect's update has React's idle priority
   // on load, and the panel came after the chat. Not the states' own start: the
@@ -3297,16 +3318,33 @@ export function AppShell() {
         </div>
 
         <div style={{ flex: 1, minHeight: 0, overflow: "hidden", position: "relative", display: "flex", flexDirection: "column" }}>
-          {activePreviewTab && (
-            <div data-center-preview="true" style={{ position: "absolute", inset: 0, zIndex: 0 }}>
-              <PreviewPanel
-                key={activePreviewTab.id}
-                tab={activePreviewTab}
-                blockedUrl={previewBlockedUrls[activePreviewTab.id]}
-                onUrlChange={handlePreviewUrlChange}
-              />
-            </div>
-          )}
+          <div data-center-preview-stack="true" style={{ position: "absolute", inset: 0, zIndex: 0, pointerEvents: activePreviewTab ? "auto" : "none" }}>
+            {mountedPreviewTabs.map((tab) => {
+              const isActive = tab.id === activePreviewId;
+              return (
+                <div
+                  key={tab.id}
+                  data-center-preview={isActive ? "true" : undefined}
+                  aria-hidden={!isActive}
+                  inert={!isActive}
+                  style={{
+                    position: "absolute",
+                    inset: 0,
+                    zIndex: isActive ? 1 : 0,
+                    visibility: isActive ? "visible" : "hidden",
+                    pointerEvents: isActive ? "auto" : "none",
+                  }}
+                >
+                  <PreviewPanel
+                    tab={tab}
+                    active={isActive}
+                    blockedUrl={previewBlockedUrls[tab.id]}
+                    onUrlChange={handlePreviewUrlChange}
+                  />
+                </div>
+              );
+            })}
+          </div>
           <FloatingChatDock
             floating={rightPanelFullWidth || activePreviewTab !== null}
             running={Boolean(selectedSession && runningSessionIds.has(selectedSession.id))}

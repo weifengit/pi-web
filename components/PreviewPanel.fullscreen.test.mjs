@@ -16,3 +16,9 @@ test("an active preview without an address keeps probing until a dev server answ
   assert.match(source, /t\("preview\.waitingHint"\)/);
   assert.doesNotMatch(source, /t\("preview\.empty"\)/);
 });
+
+test("hidden kept-alive previews do not poll until they are active again", () => {
+  assert.match(source, /active = true/);
+  assert.match(source, /if \(!active \|\| tab\.url \|\| blocked \|\| !tab\.cwd\) return;/);
+  assert.match(source, /\}, \[active, blocked, onUrlChange, remoteHost, tab\.cwd, tab\.id, tab\.url\]\);/);
+});

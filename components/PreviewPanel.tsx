@@ -11,6 +11,8 @@ const DETECT_INTERVAL_MS = 2_000;
 
 interface Props {
   tab: PreviewTab;
+  /** Whether this preview is the visible center view; hidden kept-alive previews stop polling. */
+  active?: boolean;
   /** The loopback address of a dev server that only answers on this computer, for the notice instead of an iframe. */
   blockedUrl?: string;
   onUrlChange: (id: string, url: string) => void;
@@ -27,7 +29,7 @@ interface Props {
  * sandboxed: a dev server's page is the user's own code and needs its own
  * origin, storage and module loading.
  */
-export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
+export function PreviewPanel({ tab, active = true, blockedUrl, onUrlChange }: Props) {
   const { t } = useI18n();
   const [blocked, setBlocked] = useState(blockedUrl ?? "");
   // The host this browser reached Pi Web by: a phone needs the computer's LAN
@@ -48,7 +50,7 @@ export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
   // Waiting for a dev server: while the active preview has no address, keep asking
   // the server so starting the dev server after opening the preview fills it in.
   useEffect(() => {
-    if (tab.url || blocked || !tab.cwd) return;
+    if (!active || tab.url || blocked || !tab.cwd) return;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const check = async () => {
@@ -81,7 +83,7 @@ export function PreviewPanel({ tab, blockedUrl, onUrlChange }: Props) {
       controller.abort();
       if (timer) clearTimeout(timer);
     };
-  }, [blocked, onUrlChange, remoteHost, tab.cwd, tab.id, tab.url]);
+  }, [active, blocked, onUrlChange, remoteHost, tab.cwd, tab.id, tab.url]);
 
   // Check again after making the dev server listen on all interfaces on this computer.
   const retryDetection = useCallback(async () => {

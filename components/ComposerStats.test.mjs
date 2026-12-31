@@ -124,13 +124,18 @@ test("desktop project preview tabs live in the center top bar E zone, not the ri
   assert.match(shell, /<TabBar\s+tabs=\{rightPanelTabs\}\s+activeTabId=\{rightPanelActiveTabId\}/);
 });
 
-test("a center preview renders the project UI in the middle and turns the chat into a floating dock", () => {
-  const centerStart = shell.indexOf("data-center-preview=\"true\"");
+test("a center preview renders the project UI in the middle and keeps visited views mounted", () => {
+  const centerStart = shell.indexOf("data-center-preview-stack=\"true\"");
   assert.notEqual(centerStart, -1, "the center preview host exists");
-  const center = shell.slice(shell.lastIndexOf("{activePreviewTab && (", centerStart), shell.indexOf("</FloatingChatDock>", centerStart));
+  const center = shell.slice(centerStart, shell.indexOf("</FloatingChatDock>", centerStart));
   assert.match(center, /<PreviewPanel/);
-  assert.match(shell, /<FloatingChatDock\s+floating=\{rightPanelFullWidth \|\| activePreviewTab !== null\}/);
+  assert.match(center, /mountedPreviewTabs\.map/);
+  assert.match(center, /visibility: isActive \? "visible" : "hidden"/);
+  assert.match(center, /inert=\{!isActive\}/);
+  assert.match(center, /active=\{isActive\}/);
   assert.match(shell, /const activePreviewTab = previewTabs\.find\(\(tab\) => tab\.id === activePreviewId\) \?\? null;/);
+  assert.match(shell, /<FloatingChatDock\s+floating=\{rightPanelFullWidth \|\| activePreviewTab !== null\}/);
+  assert.match(shell, /const \[mountedPreviewIds, setMountedPreviewIds\] = useState<string\[\]>\(\[\]\);/);
   // No preview iframe remains in the right panel's body.
   const rightPanel = shell.slice(shell.indexOf('id="file-panel"'));
   assert.doesNotMatch(rightPanel, /<PreviewPanel/);
