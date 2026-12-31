@@ -32,10 +32,14 @@ export interface WebSettingsResponse {
 export interface RelaySettingsResponse {
   enabled: boolean;
   url: string;
-  /** The saved token is never sent back; only whether one exists. */
-  tokenConfigured: boolean;
+  /** The saved server secret is never sent back; only whether one exists. */
+  secretConfigured: boolean;
+  /** Dynamic browser access key; the shared link carries it as `/k/<accessKey>`. */
+  accessKey: string;
+  /** Access-link expiry epoch ms; `0` means never. */
+  expiresAt: number;
   passwordConfigured: boolean;
-  /** The URL other devices open once the tunnel is on. */
+  /** The link other devices open once the tunnel is on. */
   publicUrl: string;
   state: "disabled" | "connecting" | "online" | "reconnecting" | "error";
   error: string;

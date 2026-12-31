@@ -87,7 +87,7 @@ Options of the `pi-web` command. A command-line option overrides its environment
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | Milliseconds extensions get to handle `session_shutdown` | `5000` (5 s) |
 | `PI_CODEMODE_MAX_WORKERS` | Codemode scripts running at once, across all sessions; each may use up to 256 MB | `8` |
 
-Relay server (`pi-web-relay`) options: `--port`/`PI_WEB_RELAY_PORT` (default `8787`), `--host`/`PI_WEB_RELAY_HOST` (default `0.0.0.0`), and `--token`/`PI_WEB_RELAY_TOKEN` (required).
+Relay server (`pi-web-relay`) options: `--port`/`PI_WEB_RELAY_PORT` (default `8787`), `--host`/`PI_WEB_RELAY_HOST` (default `0.0.0.0`), and `--secret`/`PI_WEB_RELAY_SECRET` (required; `--token`/`PI_WEB_RELAY_TOKEN` is accepted as an older alias).
 
 For example:
 
@@ -113,11 +113,11 @@ The password does not encrypt the connection. Over the internet, use the desktop
 A device that cannot reach the Pi Web computer directly (no VPN, behind home or mobile NAT) can connect through a relay server you run on a machine with a public address. The Pi Web computer opens an outbound WebSocket to the relay; browsers open the relay's address, and the relay streams every request to Pi Web and back without writing anything to disk. The relay binary ships with Pi Web as `pi-web-relay`:
 
 ```bash
-node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"   # choose a relay key
-pi-web-relay --token '<relay-key>' --port 8787
+node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"   # choose a server secret once
+pi-web-relay --secret '<server-secret>' --port 8787
 ```
 
-Terminate TLS in front of the relay (Caddy, nginx) and use the `https://` address. Then in Pi Web open Settings › General › Relay access, enter the relay server address (`https://relay.example.com`) and the same relay key, and turn the switch on. The relay requires a sign-in password to be set first; saving applies immediately and the panel shows the public link and QR code once connected. Each person running Pi Web uses their own relay server address and key.
+Terminate TLS in front of the relay (Caddy, nginx) and use the `https://` address. Then in Pi Web open Settings › General › Relay access, enter the relay server address (`https://relay.example.com`) and the same server secret, and turn the switch on. The server secret stays fixed on the relay; Pi Web generates the browser access link itself and can change that link's expiry or regenerate it from Settings at any time — no relay server edit or restart. The relay requires a sign-in password to be set first; saving applies immediately and the panel shows the public link, expiry and QR code. Each person running Pi Web uses their own relay server address and server secret.
 
 Over plain HTTP the browser opens at most six connections, so many open chats, terminals or previews make requests wait; see [Serving Pi Web over HTTP/2](./docs/http2.md).
 

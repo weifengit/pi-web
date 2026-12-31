@@ -10,33 +10,54 @@ import { ConfigButton, ConfigDetailActions, ConfigSwitch } from "./SettingsUi";
 
 const STATUS_REFRESH_MS = 2000;
 
+const EXPIRY_OPTIONS = [
+  { seconds: 3600, key: "settings.relayExpiryHour" },
+  { seconds: 86400, key: "settings.relayExpiryDay" },
+  { seconds: 604800, key: "settings.relayExpiryWeek" },
+  { seconds: 2592000, key: "settings.relayExpiryMonth" },
+  { seconds: 0, key: "settings.relayExpiryNever" },
+] as const;
+
 const ERROR_KEYS = {
   load: "settings.relayLoadFailed",
   save: "settings.relaySaveFailed",
   "password-required": "settings.relayPasswordRequired",
   "url-required": "settings.relayUrlRequired",
   "token-required": "settings.relayTokenRequired",
+  "secret-required": "settings.relayTokenRequired",
   "invalid-url": "settings.relayInvalidUrl",
   "invalid-token": "settings.relayInvalidToken",
   "invalid-request": "settings.relaySaveFailed",
+  "invalid-expiry": "settings.relaySaveFailed",
 } as const;
 
 type RelayError = keyof typeof ERROR_KEYS;
-type RelayUpdate = { enabled?: boolean; url?: string; token?: string };
+type RelayUpdate = { enabled?: boolean; url?: string; secret?: string; expiresInSeconds?: number; rotateKey?: boolean };
+
+function initialExpirySeconds(expiresAt: number, now: number): number {
+  if (!expiresAt) return 0;
+  const remaining = Math.max(0, (expiresAt - now) / 1000);
+  const positive = EXPIRY_OPTIONS.filter((option) => option.seconds > 0);
+  return positive.reduce((best, option) =>
+    Math.abs(option.seconds - remaining) < Math.abs(best.seconds - remaining) ? option : best,
+  ).seconds;
+}
 
 /**
  * Settings › General › Relay access: pi-web's outbound connection to a
- * self-hosted relay server. Saving applies at once; the status line and QR
- * code follow the connection while the section is open.
+ * self-hosted relay server. The browser link uses a local access key whose
+ * expiry and rotation are pushed over the live connection, so keys never
+ * require touching the relay server.
  */
 export function RelayAccessForm() {
   const { t } = useI18n();
   const [settings, setSettings] = useState<RelaySettingsResponse | null>(null);
   const [urlDraft, setUrlDraft] = useState("");
-  const [tokenDraft, setTokenDraft] = useState("");
+  const [secretDraft, setSecretDraft] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<RelayError | null>(null);
   const [copied, setCopied] = useState(false);
+  const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
     let cancelled = false;
@@ -54,6 +75,11 @@ export function RelayAccessForm() {
   }, []);
 
   const enabled = settings?.enabled === true;
+  useEffect(() => {
+    if (!enabled) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [enabled]);
   useEffect(() => {
     if (!enabled) return;
     let cancelled = false;
@@ -80,7 +106,7 @@ export function RelayAccessForm() {
     };
   }, [enabled]);
 
-  const dirty = Boolean(settings) && (urlDraft.trim() !== settings?.url || tokenDraft.trim().length > 0);
+  const dirty = Boolean(settings) && (urlDraft.trim() !== settings?.url || secretDraft.trim().length > 0);
 
   async function save(update: RelayUpdate) {
     if (!settings || busy) return;
@@ -100,7 +126,8 @@ export function RelayAccessForm() {
       const next = await readJsonOrThrow<RelaySettingsResponse>(response);
       setSettings(next);
       setUrlDraft(next.url);
-      if (typeof update.token === "string") setTokenDraft("");
+      if (typeof update.secret === "string") setSecretDraft("");
+      if (next.publicUrl !== settings.publicUrl) setCopied(false);
     } catch {
       setError("save");
     } finally {
@@ -110,10 +137,10 @@ export function RelayAccessForm() {
 
   function toggle(nextEnabled: boolean) {
     const update: RelayUpdate = { enabled: nextEnabled };
-    // Turning on commits the address/key typed here so the switch needs no separate save first.
+    // Turning on commits the address/secret typed here so the switch needs no separate save first.
     if (nextEnabled && dirty) {
       update.url = urlDraft.trim();
-      if (tokenDraft.trim()) update.token = tokenDraft.trim();
+      if (secretDraft.trim()) update.secret = secretDraft.trim();
     }
     void save(update);
   }
@@ -121,12 +148,17 @@ export function RelayAccessForm() {
   function submit() {
     if (!dirty) return;
     const update: RelayUpdate = { url: urlDraft.trim() };
-    if (tokenDraft.trim()) update.token = tokenDraft.trim();
+    if (secretDraft.trim()) update.secret = secretDraft.trim();
     void save(update);
   }
 
-  const publicUrl = enabled && settings?.state === "online" ? settings.publicUrl : "";
+  const publicUrl = enabled ? settings?.publicUrl ?? "" : "";
   const qrSvg = useMemo(() => publicUrl ? generateQrSvg(publicUrl) : "", [publicUrl]);
+  const expiresAt = settings?.expiresAt ?? 0;
+  const expired = expiresAt > 0 && expiresAt <= now;
+  const expiryText = expiresAt > 0
+    ? t("settings.relayExpiresAt").replace("{time}", new Date(expiresAt).toLocaleString())
+    : t("settings.relayExpiryNever");
 
   const statusLine = (() => {
     if (!enabled || !settings) return null;
@@ -200,12 +232,12 @@ export function RelayAccessForm() {
             autoCorrect="off"
             spellCheck={false}
             disabled={!settings || busy}
-            placeholder={settings?.tokenConfigured
+            placeholder={settings?.secretConfigured
               ? t("settings.relayTokenSavedPlaceholder")
               : t("settings.relayTokenPlaceholder")}
-            value={tokenDraft}
+            value={secretDraft}
             onChange={(event) => {
-              setTokenDraft(event.target.value);
+              setSecretDraft(event.target.value);
               setError(null);
             }}
           />
@@ -237,11 +269,33 @@ export function RelayAccessForm() {
           <div className="settings-web-access-links">
             <p className="settings-general-description">{t("settings.relayPublicUrlHint")}</p>
             <span className="settings-web-access-url settings-relay-url">{publicUrl}</span>
-            <div>
+            <div className="settings-relay-actions">
               <ConfigButton size="small" onClick={() => void copyLink(publicUrl)}>
                 {copied ? t("i18n.copied") : t("i18n.copy")}
               </ConfigButton>
+              <ConfigButton size="small" disabled={busy} onClick={() => void save({ rotateKey: true })}>
+                {t("settings.relayRotateKey")}
+              </ConfigButton>
             </div>
+            <label className="settings-relay-expiry">
+              <span>{t("settings.relayLinkExpiry")}</span>
+              <select
+                className="config-add-source-input"
+                disabled={busy}
+                value={initialExpirySeconds(expiresAt, now)}
+                onChange={(event) => void save({ expiresInSeconds: Number(event.target.value) })}
+              >
+                {EXPIRY_OPTIONS.map((option) => (
+                  <option key={option.seconds} value={option.seconds}>{t(option.key)}</option>
+                ))}
+              </select>
+            </label>
+            <p
+              className={expired ? "settings-general-error" : "settings-general-description"}
+              role={expired ? "alert" : undefined}
+            >
+              {expired ? t("settings.relayExpired") : expiryText}
+            </p>
           </div>
         </div>
       )}

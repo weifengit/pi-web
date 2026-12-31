@@ -35,7 +35,9 @@ export interface RelayClientInfo {
 
 export interface RelayClientOptions {
   url: string;
-  token: string;
+  secret: string;
+  accessKey: string;
+  expiresAt: number;
   localHost?: string;
   localPort?: number;
   localTarget?: () => { host: string; port: number };
@@ -46,6 +48,8 @@ export interface RelayClient {
   start(): Promise<RelayClientInfo>;
   stop(): Promise<void>;
   info(): RelayClientInfo;
+  /** Push a rotated access key / expiry over the live tunnel (no reconnect). */
+  updateAccess(accessKey: string, expiresAt: number): void;
 }
 
 interface PendingRequest {
@@ -306,7 +310,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
       endpoint.protocol = endpoint.protocol === "https:" ? "wss:" : "ws:";
       endpoint.pathname = RELAY_CONTROL_PATH;
       endpoint.search = "";
-      endpoint.searchParams.set("token", options.token);
+      endpoint.searchParams.set("secret", options.secret);
       let current: WebSocket;
       try {
         current = new WebSocket(endpoint.toString());
@@ -365,6 +369,7 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
         clearTimeout(timer);
         if (ws !== current) return;
         opened = true;
+        sendJson({ type: "register", key: options.accessKey, expiresAt: options.expiresAt });
         state = "online";
         error = "";
         reconnectDelay = RECONNECT_MIN_MS;
@@ -384,11 +389,11 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
         }
       });
       current.addEventListener("close", () => {
-        handleDown("连接中转服务失败，请检查服务地址和密钥。");
+        handleDown("连接中转服务失败，请检查服务地址和服务器密钥。");
       });
       current.addEventListener("error", () => {
         if (opened) return;
-        handleDown("连接中转服务失败，请检查服务地址和密钥。");
+        handleDown("连接中转服务失败，请检查服务地址和服务器密钥。");
       });
     });
   }
@@ -440,7 +445,14 @@ export function createRelayClient(options: RelayClientOptions): RelayClient {
     emit();
   }
 
-  return { start, stop, info };
+  function updateAccess(accessKey: string, expiresAt: number): void {
+    if (options.accessKey === accessKey && options.expiresAt === expiresAt) return;
+    options.accessKey = accessKey;
+    options.expiresAt = expiresAt;
+    sendJson({ type: "register", key: accessKey, expiresAt });
+  }
+
+  return { start, stop, info, updateAccess };
 }
 
 // ---------------------------------------------------------------------------
@@ -512,12 +524,18 @@ export function syncRelayClient(): RelayClientInfo {
     hub.status = { state: "disabled", url: relay?.url ?? "", error: "" };
     return hub.status;
   }
-  const key = `${relay.url}\u0000${relay.token}`;
-  if (hub.client && hub.configKey === key) return hub.status;
+  const key = `${relay.url}\u0000${relay.secret}`;
+  if (hub.client && hub.configKey === key) {
+    // Access-key rotation and expiry changes apply over the existing tunnel.
+    hub.client.updateAccess(relay.accessKey, relay.expiresAt);
+    return hub.status;
+  }
   if (hub.client) void hub.client.stop();
   const client = createRelayClient({
     url: relay.url,
-    token: relay.token,
+    secret: relay.secret,
+    accessKey: relay.accessKey,
+    expiresAt: relay.expiresAt,
     localTarget: () => ({ host: localServerHost(), port: localServerPort() }),
     onUpdate: (next) => {
       hub.status = next;

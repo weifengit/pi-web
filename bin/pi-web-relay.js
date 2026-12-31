@@ -3,12 +3,15 @@
 
 // Pi Web cross-network relay server (self-hosted).
 //
-// A Pi Web on a private machine (behind home NAT or a mobile network) opens an
-// outbound WebSocket to this server's control path. Browsers on other networks
-// open this server's public HTTP address instead of the Pi Web machine; every
-// request is streamed through that WebSocket to the Pi Web instance and back
-// (responses, SSE streams and uploads included). Nothing is written to disk.
-// Zero dependencies: WebSocket framing is implemented over node:http upgrade.
+// Pi Webs on private machines (behind home NAT or a mobile network) open
+// outbound control WebSockets to this server's control path, authenticated by
+// one fixed server secret. Each Pi Web registers the current browser access
+// key and its expiry in memory; browsers open the link Pi Web shows
+// (`<public-url>/k/<access-key>`), and the relay maps requests, SSE streams and
+// uploads to that computer over its control socket. Rotating keys or changing
+// expiry happens live from Pi Web — the server never needs reconfiguring.
+// Nothing is written to disk. Zero dependencies: WebSocket framing over
+// node:http upgrade.
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const crypto = require("node:crypto");
@@ -16,10 +19,13 @@ const crypto = require("node:crypto");
 const http = require("node:http");
 
 const CONTROL_PATH = "/_pi-web_relay/control";
+const ACCESS_PATH_PREFIX = "/k/";
+const ACCESS_COOKIE = "pi_web_relay_access";
 const WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 const MAX_WS_PAYLOAD = 16 * 1024 * 1024;
 const SUPPORT_HIGH_WATER = 4 * 1024 * 1024;
 const PING_INTERVAL_MS = 25_000;
+const ACCESS_KEY_PATTERN = /^[A-Za-z0-9_-]{8,256}$/;
 const HOP_BY_HOP_HEADERS = new Set([
   "connection",
   "keep-alive",
@@ -30,33 +36,48 @@ const HOP_BY_HOP_HEADERS = new Set([
   "upgrade",
 ]);
 
+const MESSAGES = {
+  noKey: "缺少访问密钥，请使用电脑端 Pi Web 提供的访问链接。\nAccess key required: open the link shown in Pi Web.",
+  unknownKey: "访问链接无效，请在电脑端 Pi Web 重新生成。\nInvalid access link.",
+  expired: "访问链接已过期，请在电脑端 Pi Web 重新生成。\nThis access link has expired.",
+  offline: "Pi Web 中转服务当前没有已连接的电脑端，请确认电脑上的 Pi Web 已开启跨网中转。",
+  disconnected: "电脑端中转连接已断开，请稍后重试。",
+  replaced: "电脑端已重新连接，请稍后重试。",
+  stopped: "中转服务已停止。",
+};
+
 const HELP_TEXT = `Pi Web cross-network relay server
 
 Usage:
-  pi-web-relay --token <secret> [--port 8787] [--host 0.0.0.0]
+  pi-web-relay --secret <secret> [--port 8787] [--host 0.0.0.0]
 
 Options:
-  -p, --port <port>    Public HTTP port for browsers and the control WebSocket (default 8787)
-  -H, --host <host>    Listen address (default 0.0.0.0)
-      --token <secret> Shared secret; Pi Web's Relay access key must match
-  -h, --help           Show this help
+  -p, --port <port>      Public HTTP port for browsers and the control WebSocket (default 8787)
+  -H, --host <host>      Listen address (default 0.0.0.0)
+      --secret <secret>  Fixed server secret; Pi Web's Relay settings use the same secret once
+      --token <secret>   Alias of --secret (older deployments)
+  -h, --help             Show this help
 
 Environment:
-  PI_WEB_RELAY_PORT, PI_WEB_RELAY_HOST, PI_WEB_RELAY_TOKEN
+  PI_WEB_RELAY_PORT, PI_WEB_RELAY_HOST, PI_WEB_RELAY_SECRET (or PI_WEB_RELAY_TOKEN)
 
-Generate a secret:
+Generate a server secret once:
   node -e "console.log(require('crypto').randomBytes(24).toString('base64url'))"
 
 Put HTTPS in front (Caddy, nginx) with a reverse proxy to this port and use the
 https:// address as Pi Web's relay server address; WebSocket upgrades pass through.
+Browser access links and their expiry are generated and rotated inside Pi Web.
 `;
 
 function parseArgs(argv, env = process.env) {
   const options = {
     port: Number(env.PI_WEB_RELAY_PORT) || 8787,
     host: env.PI_WEB_RELAY_HOST || "0.0.0.0",
-    token: env.PI_WEB_RELAY_TOKEN || "",
+    secret: env.PI_WEB_RELAY_SECRET || env.PI_WEB_RELAY_TOKEN || "",
     help: false,
+  };
+  const setSecret = (value) => {
+    options.secret = value;
   };
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
@@ -70,18 +91,20 @@ function parseArgs(argv, env = process.env) {
     else if (arg.startsWith("--port=")) options.port = Number(arg.slice("--port=".length));
     else if (arg === "-H" || arg === "--host") options.host = next();
     else if (arg.startsWith("--host=")) options.host = arg.slice("--host=".length);
-    else if (arg === "--token") options.token = next();
-    else if (arg.startsWith("--token=")) options.token = arg.slice("--token=".length);
+    else if (arg === "--secret") setSecret(next());
+    else if (arg.startsWith("--secret=")) setSecret(arg.slice("--secret=".length));
+    else if (arg === "--token") setSecret(next());
+    else if (arg.startsWith("--token=")) setSecret(arg.slice("--token=".length));
     else throw new Error(`Unknown option: ${arg}`);
   }
   if (!options.help) {
     if (!Number.isInteger(options.port) || options.port < 1 || options.port > 65535) {
       throw new Error("Port must be an integer between 1 and 65535");
     }
-    if (!options.token.trim() || /\s/.test(options.token.trim())) {
-      throw new Error("--token is required and must not contain whitespace");
+    if (!options.secret.trim() || /\s/.test(options.secret.trim())) {
+      throw new Error("--secret is required and must not contain whitespace");
     }
-    options.token = options.token.trim();
+    options.secret = options.secret.trim();
   }
   return options;
 }
@@ -226,29 +249,123 @@ function filterRequestHeaders(headers) {
   return out;
 }
 
-function createRelayServer({ token }) {
-  let client = null;
-  const pending = new Map();
-  const pausedRequests = new Set();
+function parseCookie(header, name) {
+  if (typeof header !== "string" || !header) return "";
+  for (const part of header.split(";")) {
+    const index = part.indexOf("=");
+    if (index < 0) continue;
+    if (part.slice(0, index).trim() !== name) continue;
+    const value = part.slice(index + 1).trim();
+    try {
+      return decodeURIComponent(value);
+    } catch {
+      return value;
+    }
+  }
+  return "";
+}
+
+function isExpired(record, now = Date.now()) {
+  return record.expiresAt > 0 && now >= record.expiresAt;
+}
+
+function accessCookie(record, key, req) {
+  const forwardedProto = String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim();
+  const secure = req.socket.encrypted || forwardedProto === "https";
+  // The cookie only remembers which link was opened; expiry and rotation are
+  // checked on every request, so extending the link needs no re-open.
+  return [
+    `${ACCESS_COOKIE}=${key}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${31_536_000}`,
+    secure ? "Secure" : "",
+  ].filter(Boolean).join("; ");
+}
+
+function createRelayServer({ secret, token }) {
+  const serverSecret = String(secret ?? token ?? "");
+  const sessions = new Set();
+  // key -> { session: session | null, expiresAt, timer }
+  const accessKeys = new Map();
   let nextId = 1;
+  const pending = new Map();
+  const pausedEntries = new Set();
+
+  function clearExpiryTimer(record) {
+    if (record?.timer) {
+      clearTimeout(record.timer);
+      record.timer = null;
+    }
+  }
+
+  function expireKey(key) {
+    for (const [id, entry] of pending) {
+      if (entry.key !== key) continue;
+      pending.delete(id);
+      pausedEntries.delete(entry);
+      if (entry.session && !entry.session.closed) wsSendJson(entry.session, { type: "abort", id });
+      try {
+        if (!entry.res.headersSent && !entry.res.writableEnded) respondText(entry.res, 410, MESSAGES.expired);
+        else if (!entry.res.writableEnded) entry.res.destroy();
+      } catch {
+        // Browser already gone.
+      }
+    }
+    // Keep the tunnel connected: Pi Web can extend expiry or rotate the link
+    // live from Settings, which reuses this control socket.
+  }
+
+  function armExpiry(key, record) {
+    clearExpiryTimer(record);
+    if (!record.expiresAt) return;
+    const remaining = record.expiresAt - Date.now();
+    if (remaining <= 0) {
+      expireKey(key);
+      return;
+    }
+    const step = Math.min(remaining, 0x7fffffff);
+    record.timer = setTimeout(() => {
+      record.timer = null;
+      if (accessKeys.get(key) !== record) return;
+      if (Date.now() >= record.expiresAt) expireKey(key);
+      else armExpiry(key, record);
+    }, step);
+    record.timer.unref?.();
+  }
 
   function respondError(res, status, text) {
     respondText(res, status, text);
   }
 
-  function abortPending(id, tellClient = true) {
+  function abortPending(id, session, tellClient = true) {
     const entry = pending.get(id);
-    if (!entry) return;
+    if (!entry || (session && entry.session !== session)) return;
     pending.delete(id);
-    pausedRequests.delete(entry.req);
+    pausedEntries.delete(entry);
     try { entry.req.pause(); } catch { /* already closed */ }
-    if (tellClient && client) wsSendJson(client, { type: "abort", id });
+    if (tellClient && entry.session) wsSendJson(entry.session, { type: "abort", id });
   }
 
-  function failPending(message) {
-    pausedRequests.clear();
+  function failPendingForSession(session, message) {
+    for (const [id, entry] of pending) {
+      if (entry.session !== session) continue;
+      pending.delete(id);
+      pausedEntries.delete(entry);
+      try {
+        if (!entry.headersSent && !entry.res.headersSent) respondError(entry.res, 502, message);
+        else if (!entry.res.writableEnded) entry.res.end();
+      } catch {
+        // Browser already gone.
+      }
+    }
+  }
+
+  function failAllPending(message) {
     for (const [id, entry] of pending) {
       pending.delete(id);
+      pausedEntries.delete(entry);
       try {
         if (!entry.headersSent && !entry.res.headersSent) respondError(entry.res, 502, message);
         else if (!entry.res.writableEnded) entry.res.end();
@@ -259,20 +376,80 @@ function createRelayServer({ token }) {
     }
   }
 
+  function handleRegister(session, data) {
+    const key = typeof data.key === "string" ? data.key.trim() : "";
+    if (!ACCESS_KEY_PATTERN.test(key)) {
+      wsSendJson(session, { type: "registerError", error: "invalid-key" });
+      return;
+    }
+    const rawExpiresAt = data.expiresAt === undefined ? 0 : Number(data.expiresAt);
+    if (!Number.isFinite(rawExpiresAt) || rawExpiresAt < 0) {
+      wsSendJson(session, { type: "registerError", error: "invalid-expires-at" });
+      return;
+    }
+    const expiresAt = Math.trunc(rawExpiresAt);
+    const previousKey = sessionKey.get(session);
+    if (previousKey === key) {
+      const existing = accessKeys.get(key);
+      if (existing && existing.session === session) {
+        existing.expiresAt = expiresAt;
+        armExpiry(key, existing);
+        wsSendJson(session, { type: "registered", key, expiresAt });
+        return;
+      }
+    }
+    if (previousKey) {
+      sessionKey.delete(session);
+      const previous = accessKeys.get(previousKey);
+      if (previous && previous.session === session) {
+        clearExpiryTimer(previous);
+        accessKeys.delete(previousKey);
+      }
+    }
+    const existing = accessKeys.get(key);
+    if (existing) {
+      clearExpiryTimer(existing);
+      if (existing.session && existing.session !== session && !existing.session.closed) {
+        try { existing.session.close(4000, "replaced"); } catch { /* closed */ }
+      }
+      accessKeys.delete(key);
+    }
+    const record = { session, expiresAt, timer: null };
+    accessKeys.set(key, record);
+    sessionKey.set(session, key);
+    armExpiry(key, record);
+    wsSendJson(session, { type: "registered", key, expiresAt });
+  }
+
   function handleClientMessage(session, message) {
     if (typeof message === "string") {
       let data;
       try { data = JSON.parse(message); } catch { return; }
       if (!data || typeof data !== "object") return;
+      if (data.type === "register") {
+        handleRegister(session, data);
+        return;
+      }
       const id = Number(data.id) || 0;
       const entry = pending.get(id);
-      if (!entry) return;
+      if (!entry || entry.session !== session) return;
       if (data.type === "res") {
         const status = Number(data.status) || 200;
         const headers = {};
         for (const [key, value] of Object.entries(data.headers || {})) {
           if (value == null || HOP_BY_HOP_HEADERS.has(key.toLowerCase())) continue;
           headers[key] = value;
+        }
+        if (entry.setCookie) {
+          const cookieKey = Object.keys(headers).find((name) => name.toLowerCase() === "set-cookie");
+          if (cookieKey) {
+            const previous = headers[cookieKey];
+            headers[cookieKey] = [...(Array.isArray(previous) ? previous : [previous]), entry.setCookie];
+            entry.setCookie = "";
+          } else {
+            headers["Set-Cookie"] = entry.setCookie;
+            entry.setCookie = "";
+          }
         }
         if (status === 204 || status === 304) {
           pending.delete(id);
@@ -321,33 +498,80 @@ function createRelayServer({ token }) {
     if (!Buffer.isBuffer(message) || message.length < 4) return;
     const id = message.readUInt32BE(0);
     const entry = pending.get(id);
-    if (!entry || entry.res.writableEnded) return;
+    if (!entry || entry.session !== session || entry.res.writableEnded) return;
     const chunk = message.subarray(4);
     if (!chunk.length) return;
     try {
       const canContinue = entry.res.write(chunk);
-      if (!canContinue && session && !entry.resPaused) {
+      if (!canContinue && !entry.resPaused) {
         entry.resPaused = true;
         wsSendJson(session, { type: "pause", id });
         entry.res.once("drain", () => {
           entry.resPaused = false;
-          if (client) wsSendJson(client, { type: "resume", id });
+          if (entry.session && !entry.session.closed) wsSendJson(entry.session, { type: "resume", id });
         });
       }
     } catch {
-      abortPending(id);
+      abortPending(id, session);
     }
   }
 
   function handleHttpRequest(req, res) {
-    if (!client || client.closed) {
-      respondError(res, 503, "Pi Web 中转服务当前没有已连接的电脑端，请确认电脑上的 Pi Web 已开启跨网中转。");
+    const rawUrl = req.url || "/";
+    const queryIndex = rawUrl.indexOf("?");
+    const rawPath = queryIndex >= 0 ? rawUrl.slice(0, queryIndex) : rawUrl;
+    const query = queryIndex >= 0 ? rawUrl.slice(queryIndex) : "";
+    let key = "";
+    let forwardPath = rawUrl;
+    let setCookie = "";
+    if (rawPath.startsWith(ACCESS_PATH_PREFIX)) {
+      const rest = rawPath.slice(ACCESS_PATH_PREFIX.length);
+      const slash = rest.indexOf("/");
+      const keyPart = slash === -1 ? rest : rest.slice(0, slash);
+      const after = slash === -1 ? "/" : rest.slice(slash) || "/";
+      try {
+        key = decodeURIComponent(keyPart);
+      } catch {
+        key = keyPart;
+      }
+      forwardPath = `${after}${query}`;
+    } else {
+      key = parseCookie(req.headers.cookie, ACCESS_COOKIE);
+    }
+
+    if (!key) {
+      respondError(res, 403, MESSAGES.noKey);
       return;
     }
+    const record = accessKeys.get(key);
+    if (!record) {
+      respondError(res, 403, MESSAGES.unknownKey);
+      return;
+    }
+    if (isExpired(record)) {
+      respondError(res, 410, MESSAGES.expired);
+      return;
+    }
+    if (!record.session || record.session.closed) {
+      respondError(res, 503, MESSAGES.offline);
+      return;
+    }
+    if (rawPath.startsWith(ACCESS_PATH_PREFIX)) setCookie = accessCookie(record, key, req);
+
     const id = nextId;
     nextId = (nextId + 1) >>> 0;
     if (nextId === 0) nextId = 1;
-    const entry = { req, res, headersSent: false, reqEnded: false, resPaused: false };
+    const entry = {
+      id,
+      key,
+      session: record.session,
+      req,
+      res,
+      headersSent: false,
+      reqEnded: false,
+      resPaused: false,
+      setCookie,
+    };
     pending.set(id, entry);
 
     const headers = filterRequestHeaders(req.headers);
@@ -358,27 +582,31 @@ function createRelayServer({ token }) {
         : remote;
     }
     if (!headers["x-forwarded-proto"]) headers["x-forwarded-proto"] = "http";
-    wsSendJson(client, { type: "req", id, method: req.method, url: req.url, headers });
+    wsSendJson(entry.session, { type: "req", id, method: req.method, url: forwardPath, headers });
 
     req.on("data", (chunk) => {
-      if (!pending.has(id) || !client) return;
-      sendBinary(client, id, chunk);
-      if (client.socket.writableLength > SUPPORT_HIGH_WATER) {
-        pausedRequests.add(req);
+      if (pending.get(id) !== entry || !entry.session || entry.session.closed) return;
+      sendBinary(entry.session, id, chunk);
+      if (entry.session.socket.writableLength > SUPPORT_HIGH_WATER) {
+        pausedEntries.add(entry);
         req.pause();
       }
     });
     req.on("end", () => {
       entry.reqEnded = true;
-      if (pending.has(id) && client) wsSendJson(client, { type: "reqEnd", id });
+      if (pending.get(id) === entry && entry.session && !entry.session.closed) {
+        wsSendJson(entry.session, { type: "reqEnd", id });
+      }
     });
     req.on("close", () => {
-      if (!entry.reqEnded) abortPending(id);
+      if (!entry.reqEnded) abortPending(id, entry.session);
     });
     res.on("close", () => {
-      if (!res.writableEnded) abortPending(id);
+      if (!res.writableEnded) abortPending(id, entry.session);
     });
   }
+
+  const sessionKey = new WeakMap();
 
   function attachClient(socket, head) {
     const session = {
@@ -390,7 +618,6 @@ function createRelayServer({ token }) {
       close(code = 1000, reason = "") {
         if (this.closed) return;
         this.closed = true;
-        if (client === session) client = null;
         if (this.pingTimer) {
           clearInterval(this.pingTimer);
           this.pingTimer = null;
@@ -413,14 +640,7 @@ function createRelayServer({ token }) {
         }
       },
     };
-    const previous = client;
-    if (previous) {
-      previous.closed = true;
-      try { previous.socket.destroy(); } catch { /* closed */ }
-      client = null;
-      failPending("电脑端已重新连接，请稍后重试。");
-    }
-    client = session;
+    sessions.add(session);
     socket.on("data", (chunk) => {
       try {
         parseWsFrames(session, chunk);
@@ -429,21 +649,29 @@ function createRelayServer({ token }) {
       }
     });
     socket.on("drain", () => {
-      for (const req of [...pausedRequests]) {
-        pausedRequests.delete(req);
-        if (!req.destroyed) req.resume();
+      for (const entry of [...pausedEntries]) {
+        if (entry.session !== session) continue;
+        pausedEntries.delete(entry);
+        if (entry.req && !entry.req.destroyed) entry.req.resume();
       }
     });
+    let dropped = false;
     const onDrop = () => {
+      if (dropped) return;
+      dropped = true;
       session.closed = true;
       if (session.pingTimer) {
         clearInterval(session.pingTimer);
         session.pingTimer = null;
       }
-      if (client === session) {
-        client = null;
-        failPending("电脑端中转连接已断开，请稍后重试。");
+      sessions.delete(session);
+      const boundKey = sessionKey.get(session);
+      if (boundKey) {
+        sessionKey.delete(session);
+        const record = accessKeys.get(boundKey);
+        if (record && record.session === session) record.session = null;
       }
+      failPendingForSession(session, MESSAGES.disconnected);
     };
     socket.on("error", onDrop);
     socket.on("close", onDrop);
@@ -451,7 +679,6 @@ function createRelayServer({ token }) {
       if (!session.closed) wsSend(session, 0x9, Buffer.alloc(0));
     }, PING_INTERVAL_MS);
     session.pingTimer.unref?.();
-    wsSendJson(session, { type: "ready" });
     if (head && head.length) {
       try {
         parseWsFrames(session, head);
@@ -475,7 +702,8 @@ function createRelayServer({ token }) {
       socket.destroy();
       return;
     }
-    if (!tokenMatches(token, url.searchParams.get("token") || "")) {
+    const provided = url.searchParams.get("secret") || url.searchParams.get("token") || "";
+    if (!tokenMatches(serverSecret, provided)) {
       socket.write("HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
       socket.destroy();
       return;
@@ -502,8 +730,13 @@ function createRelayServer({ token }) {
   return {
     server,
     close() {
-      if (client) client.close(1001, "server closing");
-      failPending("中转服务已停止。");
+      for (const session of [...sessions]) {
+        try { session.close(1001, "server closing"); } catch { /* closed */ }
+      }
+      sessions.clear();
+      for (const record of accessKeys.values()) clearExpiryTimer(record);
+      accessKeys.clear();
+      failAllPending(MESSAGES.stopped);
       server.close();
     },
   };
@@ -521,7 +754,7 @@ function main() {
     process.stdout.write(HELP_TEXT);
     process.exit(0);
   }
-  const hub = createRelayServer({ token: options.token });
+  const hub = createRelayServer({ secret: options.secret });
   hub.server.on("error", (error) => {
     process.stderr.write(`pi-web-relay failed to listen on ${options.host}:${options.port}: ${error.message}\n`);
     process.exit(1);
@@ -529,8 +762,8 @@ function main() {
   hub.server.listen(options.port, options.host, () => {
     process.stdout.write([
       `pi-web-relay listening on http://${options.host}:${options.port}`,
-      `  public URL (other devices open this): http://${options.host}:${options.port}`,
-      "  Put Pi Web's Relay server address to this origin and its Relay key to the configured token.",
+      `  public URL (other devices open the link Pi Web shows): http://${options.host}:${options.port}`,
+      "  Put Pi Web's Relay server address to this origin and its server secret to the configured --secret.",
       "",
     ].join("\n"));
   });

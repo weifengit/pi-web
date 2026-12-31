@@ -2938,8 +2938,18 @@ select.mcp-add-input {
 
 .settings-relay-actions {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
   justify-content: flex-end;
   margin-top: 8px;
+}
+
+.settings-relay-expiry {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 
 .settings-relay-url {

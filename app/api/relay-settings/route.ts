@@ -1,9 +1,10 @@
 import { NextResponse } from "next/server";
 import type { RelaySettingsResponse } from "@/lib/api-types";
 import { isRecord } from "@/lib/is-record";
-import { applyRelayConfig, getRelayStatus, syncRelayClient } from "@/lib/relay-client";
+import { getRelayStatus, syncRelayClient } from "@/lib/relay-client";
 import { hasJsonContentType, isApiRequestAllowed } from "@/lib/request-security";
 import {
+  generateRelayAccessKey,
   parseRelayServerUrl,
   parseRelayToken,
   readWebConfig,
@@ -14,6 +15,8 @@ import {
 } from "@/lib/web-config";
 
 export const dynamic = "force-dynamic";
+
+const MAX_EXPIRES_IN_SECONDS = 10 * 365 * 24 * 60 * 60;
 
 function noStore(data: RelaySettingsResponse): NextResponse {
   return NextResponse.json(data, { headers: { "Cache-Control": "no-store" } });
@@ -26,13 +29,16 @@ function refusal(status: number, reason: string, error: string): NextResponse {
 function settingsResponse(agentDir = webConfigAgentDir()): RelaySettingsResponse {
   const config = readWebConfig(agentDir);
   const relay = config.relay;
+  const enabled = relay?.enabled === true;
   const status = getRelayStatus();
   return {
-    enabled: relay?.enabled === true,
+    enabled,
     url: relay?.url ?? "",
-    tokenConfigured: Boolean(relay?.token),
+    secretConfigured: Boolean(relay?.secret),
+    accessKey: relay?.accessKey ?? "",
+    expiresAt: relay?.expiresAt ?? 0,
     passwordConfigured: Boolean(resolveWebPassword(agentDir)),
-    publicUrl: relay?.enabled ? relay.url : "",
+    publicUrl: enabled && relay?.url && relay.accessKey ? `${relay.url}/k/${relay.accessKey}` : "",
     state: status.state,
     error: status.error,
   };
@@ -53,10 +59,10 @@ export async function GET() {
 }
 
 /**
- * Save the relay server origin, shared secret and/or switch. Enabling requires
- * a sign-in password: whoever reaches the relay URL can run commands through
- * the agent. Changes apply at once (no restart), and an incomplete setup is
- * refused with a reason the form shows.
+ * Save relay settings or apply one live action. Browser links use a dynamic
+ * access key generated here; rotating it (`rotateKey`) or changing expiry
+ * (`expiresInSeconds`, counted from now or 0 for never) pushes the new state
+ * over the existing control connection — never a relay-server edit or restart.
  */
 export async function PUT(request: Request) {
   if (!isApiRequestAllowed(request)) {
@@ -76,9 +82,11 @@ export async function PUT(request: Request) {
   }
   const hasEnabled = "enabled" in body;
   const hasUrl = "url" in body;
-  const hasToken = "token" in body;
-  if (!hasEnabled && !hasUrl && !hasToken) {
-    return refusal(400, "invalid-request", "Provide enabled, url or token");
+  const hasSecret = "secret" in body || "token" in body;
+  const hasExpiresIn = "expiresInSeconds" in body;
+  const hasRotate = "rotateKey" in body;
+  if (!hasEnabled && !hasUrl && !hasSecret && !hasExpiresIn && !hasRotate) {
+    return refusal(400, "invalid-request", "Provide enabled, url, secret, expiresInSeconds or rotateKey");
   }
   if (hasEnabled && typeof body.enabled !== "boolean") {
     return refusal(400, "invalid-request", "enabled must be a boolean");
@@ -86,8 +94,18 @@ export async function PUT(request: Request) {
   if (hasUrl && typeof body.url !== "string") {
     return refusal(400, "invalid-url", "url must be a string");
   }
-  if (hasToken && typeof body.token !== "string") {
-    return refusal(400, "invalid-token", "token must be a string");
+  const rawSecret = "secret" in body ? body.secret : body.token;
+  if (hasSecret && typeof rawSecret !== "string") {
+    return refusal(400, "invalid-token", "secret must be a string");
+  }
+  if (hasExpiresIn) {
+    const value = body.expiresInSeconds;
+    if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > MAX_EXPIRES_IN_SECONDS) {
+      return refusal(400, "invalid-expiry", "expiresInSeconds must be 0 or a valid number of seconds");
+    }
+  }
+  if (hasRotate && typeof body.rotateKey !== "boolean") {
+    return refusal(400, "invalid-request", "rotateKey must be a boolean");
   }
 
   try {
@@ -95,7 +113,9 @@ export async function PUT(request: Request) {
     const config = readWebConfig(agentDir);
     const existing = config.relay;
     let url = existing?.url ?? "";
-    let token = existing?.token ?? "";
+    let secret = existing?.secret ?? "";
+    let accessKey = existing?.accessKey ?? "";
+    let expiresAt = existing?.expiresAt ?? 0;
 
     if (hasUrl) {
       const raw = (body.url as string).trim();
@@ -107,44 +127,46 @@ export async function PUT(request: Request) {
         url = "";
       }
     }
-    if (hasToken) {
-      const raw = (body.token as string).trim();
+    if (hasSecret) {
+      const raw = (rawSecret as string).trim();
       // The form leaves the field empty to keep the saved secret.
       if (raw) {
         const parsed = parseRelayToken(raw);
-        if (!parsed) return refusal(400, "invalid-token", "Relay key must not contain spaces");
-        token = parsed;
+        if (!parsed) return refusal(400, "invalid-token", "Server secret must not contain spaces");
+        secret = parsed;
       }
     }
+    if (hasExpiresIn) {
+      const seconds = body.expiresInSeconds as number;
+      expiresAt = seconds === 0 ? 0 : Date.now() + seconds * 1000;
+    }
+    const rotateKey = hasRotate && body.rotateKey === true;
+    if (rotateKey) accessKey = generateRelayAccessKey();
 
     const enabled = hasEnabled ? body.enabled === true : existing?.enabled === true;
     if (enabled) {
       if (!url) return refusal(400, "url-required", "Set the relay server address first");
-      if (!token) return refusal(400, "token-required", "Set the relay access key first");
+      if (!secret) return refusal(400, "secret-required", "Set the relay server secret first");
       if (!resolveWebPassword(agentDir)) {
         return refusal(400, "password-required", "Set a sign-in password before turning on relay access");
       }
-    }
-
-    if (enabled) {
-      config.relay = { enabled: true, url, token } satisfies RelayConfig;
-    } else if (hasUrl || hasToken) {
-      // A saved edit: clearing the address removes a disabled setup; any other
-      // half-filled form is refused instead of silently dropping what was typed.
-      if (hasUrl && !url && !token) {
-        delete config.relay;
-      } else {
-        if (!url) return refusal(400, "url-required", "Set the relay server address first");
-        if (!token) return refusal(400, "token-required", "Set the relay access key first");
-        config.relay = { enabled: false, url, token } satisfies RelayConfig;
-      }
+      if (!accessKey) accessKey = generateRelayAccessKey();
+      config.relay = { enabled: true, url, secret, accessKey, expiresAt } satisfies RelayConfig;
+    } else if (hasUrl && !url && !hasSecret) {
+      // Clearing the address removes a disabled setup.
+      delete config.relay;
+    } else if (hasUrl || hasSecret || hasExpiresIn || rotateKey) {
+      if (!url) return refusal(400, "url-required", "Set the relay server address first");
+      if (!secret) return refusal(400, "secret-required", "Set the relay server secret first");
+      if (!accessKey) accessKey = generateRelayAccessKey();
+      config.relay = { enabled: false, url, secret, accessKey, expiresAt } satisfies RelayConfig;
     } else if (existing) {
-      config.relay = { enabled: false, url: existing.url, token: existing.token };
+      config.relay = { ...existing, enabled: false };
     } else {
       delete config.relay;
     }
     writeWebConfig(config, agentDir);
-    applyRelayConfig();
+    syncRelayClient();
     return noStore(settingsResponse(agentDir));
   } catch (error) {
     return errorResponse(error);
