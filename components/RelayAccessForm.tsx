@@ -75,6 +75,7 @@ export function RelayAccessForm() {
   }, []);
 
   const enabled = settings?.enabled === true;
+  const serverConfigured = Boolean(settings?.url.trim() && settings?.secretConfigured);
   useEffect(() => {
     if (!enabled) return;
     const timer = window.setInterval(() => setNow(Date.now()), 1000);
@@ -199,6 +200,7 @@ export function RelayAccessForm() {
         </p>
       </div>
 
+      {settings && !serverConfigured && (
       <form
         className="settings-chat-option"
         onSubmit={(event) => {
@@ -253,6 +255,7 @@ export function RelayAccessForm() {
           </ConfigButton>
         </div>
       </form>
+      )}
 
       {statusLine && (
         <p
