@@ -236,7 +236,15 @@ export function buildAutoCommitMessage(paths: string[]): string {
 export function remoteOwner(url: string): "local" | string | null {
   const raw = url.trim();
   if (!raw) return null;
-  if (raw.startsWith("file://") || raw.startsWith("/") || raw.startsWith("./") || raw.startsWith("../") || raw.startsWith("~/")) {
+  if (
+    raw.startsWith("file://") ||
+    raw.startsWith("/") ||
+    raw.startsWith("./") ||
+    raw.startsWith("../") ||
+    raw.startsWith("~/") ||
+    /^[A-Za-z]:[\\/]/.test(raw) ||
+    raw.startsWith("\\\\")
+  ) {
     return "local";
   }
   if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(raw)) {
@@ -455,6 +463,33 @@ async function versionWarningForRange(
   return `WARN: ${kind} commit 未更新 ${versionFile} 或 CHANGELOG；若项目按语义化版本迭代，请同步升版（优先走项目发版脚本）`;
 }
 
+let powerShellProbe: Promise<string | null> | null = null;
+
+/** Find a PowerShell executable the first time a scripts/check.ps1 needs running. */
+async function findPowerShell(exec: GuardExec): Promise<string | null> {
+  if (!powerShellProbe) {
+    const candidates = process.platform === "win32" ? ["powershell", "pwsh"] : ["pwsh"];
+    powerShellProbe = (async () => {
+      for (const candidate of candidates) {
+        try {
+          const probe = await exec(candidate, ["-NoProfile", "-Command", "exit 0"], { timeout: 15_000 });
+          if (probe.code === 0) return candidate;
+        } catch {
+          // Missing executable; try the next candidate.
+        }
+      }
+      return null;
+    })();
+  }
+  return powerShellProbe;
+}
+
+function checkScriptArgs(script: string): string[] {
+  return process.platform === "win32"
+    ? ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script]
+    : ["-NoProfile", "-File", script];
+}
+
 async function pushTags(exec: GuardExec, root: string, tags: string[]): Promise<GuardCommandResult> {
   const unique = [...new Set(tags.map((tag) => tag.trim()).filter(Boolean))].sort();
   const lines: string[] = [];
@@ -535,12 +570,25 @@ export async function finishRepository(
 ): Promise<GuardCommandResult> {
   if (paths.length === 0) return { code: 0, output: "INFO 本轮没有需要提交的改动" };
 
-  const checkPath = join(root, "scripts", "check.sh");
-  if (existsSync(checkPath) && (statSync(checkPath).mode & 0o111) !== 0) {
-    const checked = await exec(checkPath, [], { cwd: root, timeout: FINISH_TIMEOUT_MS });
-    if (checked.killed) return { code: 1, output: "CHECK_TIMEOUT scripts/check.sh 超时" };
+  const shCheck = join(root, "scripts", "check.sh");
+  const ps1Check = join(root, "scripts", "check.ps1");
+  let checkLabel: string | null = null;
+  let checkCommand: [string, string[]] | null = null;
+  if (existsSync(shCheck) && (statSync(shCheck).mode & 0o111) !== 0) {
+    checkLabel = "scripts/check.sh";
+    checkCommand = [shCheck, []];
+  } else if (existsSync(ps1Check)) {
+    const shell = await findPowerShell(exec);
+    if (shell) {
+      checkLabel = "scripts/check.ps1";
+      checkCommand = [shell, checkScriptArgs(ps1Check)];
+    }
+  }
+  if (checkLabel && checkCommand) {
+    const checked = await exec(checkCommand[0], checkCommand[1], { cwd: root, timeout: FINISH_TIMEOUT_MS });
+    if (checked.killed) return { code: 1, output: `CHECK_TIMEOUT ${checkLabel} 超时` };
     if (checked.code !== 0) {
-      return { code: 1, output: `CHECK_FAILED scripts/check.sh\n${firstLines(combinedOutput(checked))}` };
+      return { code: 1, output: `CHECK_FAILED ${checkLabel}\n${firstLines(combinedOutput(checked))}` };
     }
   }
 
